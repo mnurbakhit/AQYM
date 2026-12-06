@@ -7,6 +7,7 @@ import {
   ChevronLeft,
   ChevronRight,
   FolderKanban,
+  Headphones,
   GitBranch,
   Globe,
   KeyRound,
@@ -26,6 +27,7 @@ import {
   Workflow as WorkflowIcon,
 } from 'lucide-react';
 import { AiErrorFixModal } from './components/AiErrorFixModal';
+import { SupportView } from './components/SupportView';
 import { AiUsageSidebarCard } from './components/AiUsageSidebarCard';
 import { AqymHomePage } from './components/AqymHomePage';
 import { AuthModal } from './components/AuthModal';
@@ -72,6 +74,7 @@ type MainSection =
   | 'executions'
   | 'insights'
   | 'credentials'
+  | 'support'
   | 'super_admin';
 type EditorSubTab = 'canvas' | 'executions';
 
@@ -248,10 +251,10 @@ export default function App() {
           executions?: ExecutionRecord[];
           logs?: WorkflowLogEntry[];
           limits?: PlanLimits;
-          plan?: string;
+          plan?: string | null;
         };
         if (signal?.aborted) return;
-        if (data.plan) setCurrentUser((user) => user && user.plan !== data.plan ? { ...user, plan: data.plan } : user);
+        if (data.plan !== undefined) setCurrentUser((user) => user && user.plan !== data.plan ? { ...user, plan: data.plan } : user);
         if (data.limits) setWorkspaceLimits(data.limits);
         if (Array.isArray(data.executions) && data.executions.length > 0) {
           setExecutions((prev) => {
@@ -868,7 +871,7 @@ export default function App() {
     (targetId: string) => {
       const target = workflows.find((w) => w.id === targetId);
       const currentPublished = workflows.filter((w) => w.active).length;
-      if (target && !target.active && currentPublished >= userLimits.maxPublishedWorkflows) {
+      if (target && !target.active && userLimits.maxPublishedWorkflows > 0 && currentPublished >= userLimits.maxPublishedWorkflows) {
         setRunNotice({
           type: 'error',
           text: `Published workflow limit reached (${currentPublished}/${userLimits.maxPublishedWorkflows}). Upgrade your plan in Insights.`,
@@ -1007,7 +1010,7 @@ export default function App() {
   };
 
   const handleCreateBlankWorkflow = () => {
-    if (workflows.length >= userLimits.maxWorkflows) {
+    if (userLimits.maxWorkflows > 0 && workflows.length >= userLimits.maxWorkflows) {
       setRunNotice({
         type: 'error',
         text: `Workflow limit reached (${workflows.length}/${userLimits.maxWorkflows}). Upgrade your plan in Insights.`,
@@ -1040,7 +1043,7 @@ export default function App() {
   };
 
   const handleCloneTemplate = (tpl: WorkflowTemplate) => {
-    if (workflows.length >= userLimits.maxWorkflows) {
+    if (userLimits.maxWorkflows > 0 && workflows.length >= userLimits.maxWorkflows) {
       setRunNotice({
         type: 'error',
         text: `Workflow limit reached (${workflows.length}/${userLimits.maxWorkflows}). Upgrade your plan in Insights.`,
@@ -1073,7 +1076,7 @@ export default function App() {
   };
 
   const handleDuplicateWorkflow = (wf: Workflow) => {
-    if (workflows.length >= userLimits.maxWorkflows) {
+    if (userLimits.maxWorkflows > 0 && workflows.length >= userLimits.maxWorkflows) {
       setRunNotice({
         type: 'error',
         text: `Workflow limit reached (${workflows.length}/${userLimits.maxWorkflows}). Upgrade your plan in Insights.`,
@@ -1135,6 +1138,7 @@ export default function App() {
     },
     { id: 'insights', label: t('nav.insights'), icon: <BarChart3 className="w-4 h-4" /> },
     { id: 'credentials', label: t('nav.credentials'), icon: <KeyRound className="w-4 h-4" /> },
+    { id: 'support', label: currentUser?.role === 'super_admin' ? 'Support Inbox' : 'Support', icon: <Headphones className="w-4 h-4" /> },
     ...(currentUser?.role === 'super_admin'
       ? [
           {
@@ -1698,7 +1702,7 @@ export default function App() {
               publishWorkflowById(id);
             }}
             onImportWorkflow={(wf) => {
-              if (workflows.length >= userLimits.maxWorkflows) {
+              if (userLimits.maxWorkflows > 0 && workflows.length >= userLimits.maxWorkflows) {
                 setRunNotice({
                   type: 'error',
                   text: `Workflow limit reached (${workflows.length}/${userLimits.maxWorkflows}). Upgrade your plan in Insights.`,
@@ -1763,10 +1767,7 @@ export default function App() {
             }}
             onOpenAuth={() => setAuthModalState({ open: true, mode: 'login' })}
             canExportCsv={platformSettings?.insightsCsvEnabled !== false}
-            onPlanUpdated={(updatedUser, limits) => {
-              setCurrentUser(updatedUser);
-              if (limits) setWorkspaceLimits(limits);
-            }}
+            onOpenSupport={() => setSection('support')}
           />
         )}
 
@@ -1782,6 +1783,8 @@ export default function App() {
             }
           />
         )}
+
+        {section === 'support' && authToken && <SupportView key={authToken} authToken={authToken} isSuperAdmin={currentUser.role === 'super_admin'} />}
 
         {section === 'super_admin' && authToken && currentUser.role === 'super_admin' && (
           <SuperAdminView

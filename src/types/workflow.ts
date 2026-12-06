@@ -248,12 +248,15 @@ export interface PlanLimits {
   minScheduleIntervalSeconds: number;
 }
 
+export type SupportTier = 'none' | 'standard' | 'priority';
+
 export interface UsagePlanDefinition {
   id: UsagePlanId;
   name: string;
   audience: string;
   monthlyPriceUsd: number;
   description: string;
+  supportTier?: SupportTier;
   limits: PlanLimits;
 }
 
@@ -273,7 +276,7 @@ export interface WorkspaceCreatorSummary {
   email: string;
   role: UserRole;
   status: UserStatus;
-  plan: UsagePlanId;
+  plan: UsagePlanId | null;
   limits: PlanLimits;
   usage: UserUsageCounters;
   workflowCount: number;
@@ -290,7 +293,7 @@ export interface AuthUser {
   email: string;
   role: UserRole;
   status: UserStatus;
-  plan?: UsagePlanId;
+  plan?: UsagePlanId | null;
   customLimits?: Partial<PlanLimits>;
   preferredLocale?: AppLocale;
   createdAt: string;

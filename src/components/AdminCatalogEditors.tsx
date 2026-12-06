@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { formatQuota, USAGE_PLAN_CATALOG } from '../data/usagePlans';
-import type { PlanLimits, UsagePlanDefinition, WorkspaceLanguage } from '../types/workflow';
+import { SUPPORT_TIER_LABELS } from '../data/support';
+import type { PlanLimits, SupportTier, UsagePlanDefinition, WorkspaceLanguage } from '../types/workflow';
 import { STATIC_TRANSLATIONS } from '../i18n/translations';
 
 const fieldClass = 'w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-[#262D3D] dark:bg-[#0D1017]';
@@ -39,6 +40,11 @@ export function UsagePlanEditor({ plans, busy, onSave, onRemove }: {
           <label>Plan name<input className={fieldClass} required maxLength={80} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
           <label>Audience<input className={fieldClass} maxLength={120} value={draft.audience} onChange={(event) => setDraft({ ...draft, audience: event.target.value })} /></label>
           <label>Monthly price (USD)<input className={fieldClass} type="number" required min={0} max={1000000} step="0.01" value={draft.monthlyPriceUsd} onChange={(event) => setDraft({ ...draft, monthlyPriceUsd: event.target.valueAsNumber })} /></label>
+          <label>Ticket support
+            <select className={fieldClass} value={draft.supportTier ?? 'standard'} onChange={(event) => setDraft({ ...draft, supportTier: event.target.value as SupportTier })}>
+              {Object.entries(SUPPORT_TIER_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
           <label className="sm:col-span-2">Description<textarea className={fieldClass} maxLength={500} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></label>
           {limitFields.map(({ key, label, minimum }) => <label key={key}>{label}<input className={fieldClass} type="number" required min={minimum ?? 1} value={Number.isNaN(draft.limits[key]) ? '' : draft.limits[key]} onChange={(event) => setDraft({ ...draft, limits: { ...draft.limits, [key]: event.target.valueAsNumber } })} /></label>)}
         </div>
@@ -51,7 +57,7 @@ export function UsagePlanEditor({ plans, busy, onSave, onRemove }: {
         <h2 className="font-semibold">Plan catalog</h2>
         {plans.map((plan) => (
           <div key={plan.id} className="flex items-start justify-between gap-3 border-b border-slate-100 pb-2 dark:border-[#262D3D]">
-            <div><p className="font-medium">{plan.name}</p><p className="text-xs text-slate-500">{formatQuota(plan.limits.dailyExecutionsLimit)} runs/day · {formatQuota(plan.limits.dailyAiRequestsLimit)} AI requests/day</p></div>
+            <div><p className="font-medium">{plan.name}</p><p className="text-xs text-slate-500">{formatQuota(plan.limits.dailyExecutionsLimit)} runs/day · {formatQuota(plan.limits.dailyAiRequestsLimit)} AI requests/day</p><p className="text-xs text-slate-500">{SUPPORT_TIER_LABELS[plan.supportTier ?? 'standard']}</p></div>
             <div className="flex flex-wrap justify-end gap-3 text-xs font-semibold">
               <button type="button" className="text-[#EA4B2B]" onClick={() => { setDraft(plan); setEditing(true); }}>Edit {plan.name}</button>
               <button type="button" className="text-red-600 disabled:opacity-50" disabled={busy || plans.length < 2}

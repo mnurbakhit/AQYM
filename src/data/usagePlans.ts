@@ -6,6 +6,7 @@ export const USAGE_PLAN_CATALOG: UsagePlanDefinition[] = [
   {
     id: 'free',
     name: 'Free',
+    supportTier: 'standard',
     audience: 'For individual builders',
     monthlyPriceUsd: 0,
     description: 'Core visual canvas, manual runs, and limited background triggers.',
@@ -21,6 +22,7 @@ export const USAGE_PLAN_CATALOG: UsagePlanDefinition[] = [
   {
     id: 'starter',
     name: 'Starter',
+    supportTier: 'standard',
     audience: 'For small teams',
     monthlyPriceUsd: 19,
     description: 'Higher daily execution quota, 1-minute server schedules, and expanded AI error fixing.',
@@ -36,6 +38,7 @@ export const USAGE_PLAN_CATALOG: UsagePlanDefinition[] = [
   {
     id: 'pro',
     name: 'Pro',
+    supportTier: 'priority',
     audience: 'For scaling operations',
     monthlyPriceUsd: 49,
     description: 'High-throughput webhook pipelines, sub-minute triggers, and priority Gemini quotas.',
@@ -51,6 +54,7 @@ export const USAGE_PLAN_CATALOG: UsagePlanDefinition[] = [
   {
     id: 'enterprise',
     name: 'Enterprise',
+    supportTier: 'priority',
     audience: 'For multi-team governance',
     monthlyPriceUsd: 149,
     description: 'Dedicated high-volume capacity, rapid 10-second polling, and custom per-user overrides.',
@@ -73,16 +77,18 @@ export const USAGE_PLAN_MAP: Record<UsagePlanId, UsagePlanDefinition> = {
 };
 
 export function resolvePlanLimits(
-  planId: UsagePlanId = 'free',
+  planId: UsagePlanId | null = 'free',
   customLimits?: Partial<PlanLimits>,
   customPlans: UsagePlanDefinition[] = [],
   unlimited = false
 ): PlanLimits {
   const base = customPlans.find((plan) => plan.id === planId)?.limits ??
     USAGE_PLAN_CATALOG.find((plan) => plan.id === planId)?.limits ?? USAGE_PLAN_MAP.free.limits;
-  const limits = applyPlanOverrides(base, customLimits);
-  if (!unlimited) return limits;
-  return { ...limits, dailyExecutionsLimit: 0, dailyAiRequestsLimit: 0, monthlyAiTokensLimit: 0 };
+  if (unlimited) {
+    return { maxWorkflows: 0, maxPublishedWorkflows: 0, dailyExecutionsLimit: 0,
+      dailyAiRequestsLimit: 0, monthlyAiTokensLimit: 0, minScheduleIntervalSeconds: 0 };
+  }
+  return applyPlanOverrides(base, customLimits);
 }
 
 export function formatQuota(limit: number): string {

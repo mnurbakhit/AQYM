@@ -4,7 +4,8 @@ import path from 'path';
 import vm from 'vm';
 import { fileURLToPath } from 'url';
 import { LANGUAGE_OPTIONS, STATIC_TRANSLATIONS } from './src/i18n/translations.ts';
-import type { UsagePlanDefinition, WorkspaceLanguage } from './src/types/workflow.ts';
+import type { SupportTicket, TicketMessage } from './src/data/support.ts';
+import type { SupportTier, UsagePlanDefinition, WorkspaceLanguage } from './src/types/workflow.ts';
 import { GoogleGenAI } from '@google/genai';
 import {
   PlanLimits,
@@ -59,7 +60,7 @@ export interface PublicUser {
   email: string;
   role: UserRole;
   status: UserStatus;
-  plan: UsagePlanId;
+  plan: UsagePlanId | null;
   customLimits?: Partial<PlanLimits>;
   preferredLocale?: AppLocale;
   createdAt: string;
@@ -206,6 +207,7 @@ interface PersistedStore {
   platformSettings: PlatformModuleSettings;
   adminAuditLogs: AdminAuditEntry[];
   translationCache: Record<string, Record<string, string>>;
+  supportTickets: SupportTicket[];
 }
 
 function todayDateKey(): string {
@@ -266,7 +268,7 @@ function ensureStoreLoaded(): PersistedStore {
         ...u,
         role: u.role || (idx === 0 ? 'super_admin' : 'member'),
         status: u.status || 'active',
-        plan: u.plan || ((u.role || (idx === 0 ? 'super_admin' : 'member')) === 'super_admin' ? 'pro' : 'free'),
+        plan: (u.role || (idx === 0 ? 'super_admin' : 'member')) === 'super_admin' ? undefined : u.plan,
         preferredLocale: u.preferredLocale || 'en',
       }));
       const defSettings = defaultPlatformSettings();
@@ -285,6 +287,7 @@ function ensureStoreLoaded(): PersistedStore {
           },
         },
         adminAuditLogs: Array.isArray(parsed.adminAuditLogs) ? parsed.adminAuditLogs : [],
+        supportTickets: Array.isArray(parsed.supportTickets) ? parsed.supportTickets : [],
         translationCache:
           parsed.translationCache && typeof parsed.translationCache === 'object'
             ? parsed.translationCache
@@ -300,6 +303,7 @@ function ensureStoreLoaded(): PersistedStore {
     workspaces: {},
     platformSettings: defaultPlatformSettings(),
     adminAuditLogs: [],
+    supportTickets: [],
     translationCache: {},
   };
   return storeCache;
@@ -314,7 +318,7 @@ function toPublicUser(user: StoredUser): PublicUser {
     role: user.role || 'member',
     status: user.status || 'active',
     plan,
-    ...(user.customLimits ? { customLimits: user.customLimits } : {}),
+    ...(user.role !== 'super_admin' && user.customLimits ? { customLimits: user.customLimits } : {}),
     preferredLocale: user.preferredLocale || 'en',
     createdAt: user.createdAt,
   };
@@ -333,19 +337,91 @@ function recordAudit(actorEmail: string, action: string, details: string, target
   store.adminAuditLogs = store.adminAuditLogs.slice(0, 150);
 }
 
-function saveStore(): void {
+function saveStore(): boolean {
   const store = ensureStoreLoaded();
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
     }
     const tmpFile = path.resolve(DATA_DIR, `store.${process.pid}.tmp.json`);
-    if (!tmpFile.startsWith(DATA_DIR + path.sep)) return;
+    if (!tmpFile.startsWith(DATA_DIR + path.sep)) return false;
     fs.writeFileSync(tmpFile, JSON.stringify(store, null, 2), 'utf-8');
     fs.renameSync(tmpFile, STORE_FILE);
+    return true;
   } catch {
-    // Ignore transient disk write failures
+    return false;
   }
+}
+
+function getSupportTier(user: PublicUser): SupportTier {
+  if (user.role === 'super_admin') return 'priority';
+  return getUsagePlans().find(({ id }) => id === user.plan)?.supportTier ?? 'standard';
+}
+
+export function listSupportTickets(user: PublicUser) {
+  const tickets = ensureStoreLoaded().supportTickets.filter((ticket) => user.role === 'super_admin' || ticket.ownerId === user.id);
+  return {
+    supportTier: getSupportTier(user),
+    tickets: tickets.map(({ messages, ...summary }) => summary).sort((a, b) =>
+      Number(a.status !== 'open') - Number(b.status !== 'open') ||
+      Number(b.priority === 'priority') - Number(a.priority === 'priority') ||
+      b.updatedAt.localeCompare(a.updatedAt)),
+  };
+}
+
+export function findSupportTicket(user: PublicUser, id: string): SupportTicket | undefined {
+  return ensureStoreLoaded().supportTickets.find((ticket) =>
+    ticket.id === id && (user.role === 'super_admin' || ticket.ownerId === user.id));
+}
+
+function supportMessage(user: PublicUser, text: string, fromSupport = false): TicketMessage {
+  return { id: crypto.randomUUID(), author: user.name, fromSupport, text, createdAt: new Date().toISOString() };
+}
+
+export function createSupportTicket(user: PublicUser, subject: unknown, body: unknown) {
+  const priority = getSupportTier(user);
+  if (priority === 'none') return { error: 'Your usage plan does not include new support tickets.', status: 403 };
+  const title = typeof subject === 'string' ? subject.trim() : '';
+  const text = typeof body === 'string' ? body.trim() : '';
+  if (!title || title.length > 120 || !text || text.length > 4000) {
+    return { error: 'Enter a subject of up to 120 characters and a message of up to 4,000 characters.', status: 400 };
+  }
+  const message = supportMessage(user, text);
+  const ticket: SupportTicket = {
+    id: crypto.randomUUID(), ownerId: user.id, requester: user.name, subject: title, status: 'open', priority,
+    createdAt: message.createdAt, updatedAt: message.createdAt, messages: [message],
+  };
+  const tickets = ensureStoreLoaded().supportTickets;
+  tickets.push(ticket);
+  if (!saveStore()) {
+    tickets.pop();
+    return { error: 'Could not save the ticket. Try again.', status: 503 };
+  }
+  return { ticket };
+}
+
+export function updateSupportTicket(user: PublicUser, id: string, change: { message?: unknown; status?: unknown }) {
+  const ticket = findSupportTicket(user, id);
+  if (!ticket) return { error: 'Ticket not found.', status: 404 };
+  const previous = { status: ticket.status, updatedAt: ticket.updatedAt, messageCount: ticket.messages.length };
+  if (change.message !== undefined) {
+    const text = typeof change.message === 'string' ? change.message.trim() : '';
+    if (!text || text.length > 4000) return { error: 'Enter a reply of up to 4,000 characters.', status: 400 };
+    if (ticket.status !== 'open') return { error: 'Reopen this ticket before replying.', status: 409 };
+    ticket.messages.push(supportMessage(user, text, user.role === 'super_admin'));
+  } else if (change.status === 'open' || change.status === 'resolved') {
+    ticket.status = change.status;
+  } else {
+    return { error: 'Choose a valid ticket update.', status: 400 };
+  }
+  ticket.updatedAt = new Date().toISOString();
+  if (!saveStore()) {
+    ticket.status = previous.status;
+    ticket.updatedAt = previous.updatedAt;
+    ticket.messages.length = previous.messageCount;
+    return { error: 'Could not save the ticket update. Try again.', status: 503 };
+  }
+  return { ticket };
 }
 
 export function ensureUserUsage(ws: UserWorkspaceData): UserUsageCounters {
@@ -370,15 +446,13 @@ export function ensureUserUsage(ws: UserWorkspaceData): UserUsageCounters {
 }
 
 export function getUserEffectiveLimits(user: StoredUser): {
-  plan: UsagePlanId;
+  plan: UsagePlanId | null;
   limits: PlanLimits;
 } {
+  if (user.role === 'super_admin') return { plan: null, limits: resolvePlanLimits(null, undefined, undefined, true) };
   const plans = getUsagePlans();
-  const definition = plans.find(({ id }) => id === user.plan) ?? getDefaultPlan(user.role);
-  return {
-    plan: definition.id,
-    limits: resolvePlanLimits(definition.id, user.customLimits, plans, user.role === 'super_admin'),
-  };
+  const definition = plans.find(({ id }) => id === user.plan) ?? getDefaultPlan();
+  return { plan: definition.id, limits: resolvePlanLimits(definition.id, user.customLimits, plans) };
 }
 
 export function getOrCreateWorkspace(userId: string): UserWorkspaceData {
@@ -408,7 +482,7 @@ export function checkExecutionQuota(userId: string): {
   reason?: string;
   usage: UserUsageCounters;
   limits: PlanLimits;
-  plan: UsagePlanId;
+  plan: UsagePlanId | null;
 } {
   const store = ensureStoreLoaded();
   const user = store.users.find((u) => u.id === userId);
@@ -421,7 +495,7 @@ export function checkExecutionQuota(userId: string): {
   if (limits.dailyExecutionsLimit > 0 && usage.dailyExecutions >= limits.dailyExecutionsLimit) {
     return {
       allowed: false,
-      reason: `Daily execution quota reached (${usage.dailyExecutions}/${limits.dailyExecutionsLimit} on ${plan.toUpperCase()} plan). Upgrade plan in Insights to continue.`,
+      reason: `Daily execution quota reached (${usage.dailyExecutions}/${limits.dailyExecutionsLimit} on ${plan?.toUpperCase() ?? 'FREE'} plan). Upgrade plan in Insights to continue.`,
       usage,
       limits,
       plan,
@@ -444,7 +518,7 @@ export function checkAiQuota(userId: string): {
   reason?: string;
   usage: UserUsageCounters;
   limits: PlanLimits;
-  plan: UsagePlanId;
+  plan: UsagePlanId | null;
 } {
   const store = ensureStoreLoaded();
   const user = store.users.find((u) => u.id === userId);
@@ -457,7 +531,7 @@ export function checkAiQuota(userId: string): {
   if (limits.dailyAiRequestsLimit > 0 && usage.dailyAiRequests >= limits.dailyAiRequestsLimit) {
     return {
       allowed: false,
-      reason: `Daily AI request limit reached (${usage.dailyAiRequests}/${limits.dailyAiRequestsLimit} on ${plan.toUpperCase()} plan).`,
+      reason: `Daily AI request limit reached (${usage.dailyAiRequests}/${limits.dailyAiRequestsLimit} on ${plan?.toUpperCase() ?? 'FREE'} plan).`,
       usage,
       limits,
       plan,
@@ -578,7 +652,7 @@ export function registerUser(
     email: cleanEmail,
     role: assignedRole,
     status: 'active',
-    plan: getDefaultPlan(assignedRole).id,
+    plan: assignedRole === 'super_admin' ? undefined : getDefaultPlan().id,
     preferredLocale,
     passwordHash: hash,
     salt,
@@ -660,6 +734,8 @@ export function claimSuperAdminAccess(
   }
 
   user.role = 'super_admin';
+  delete user.plan;
+  delete user.customLimits;
   recordAudit(user.email, 'SUPER_ADMIN_CLAIMED', 'User elevated to Super Admin', user.email);
   saveStore();
   const publicUser = toPublicUser(user);
@@ -681,9 +757,9 @@ export function getUsagePlans(): UsagePlanDefinition[] {
   return mergeCatalog(USAGE_PLAN_CATALOG, settings.customPlans, settings.removedPlanIds, ({ id }) => id);
 }
 
-function getDefaultPlan(role: UserRole): UsagePlanDefinition {
+function getDefaultPlan(): UsagePlanDefinition {
   const plans = getUsagePlans();
-  return plans.find(({ id }) => id === (role === 'super_admin' ? 'pro' : 'free')) ?? plans[0] ?? USAGE_PLAN_CATALOG[0];
+  return plans.find(({ id }) => id === 'free') ?? plans[0] ?? USAGE_PLAN_CATALOG[0];
 }
 
 export function savePreferredLocale(userId: string, locale: unknown): boolean {
@@ -700,7 +776,8 @@ export function getWorkspaceLanguages(): WorkspaceLanguage[] {
 }
 
 export function saveUsagePlan(actorEmail: string, input: Partial<UsagePlanDefinition>) {
-  const { id, name, audience, description, monthlyPriceUsd, limits } = input;
+  const { id, name, audience, description, monthlyPriceUsd, limits, supportTier = 'standard' } = input;
+  if (!['none', 'standard', 'priority'].includes(supportTier)) return { error: 'Choose a valid support tier.' };
   if (typeof id !== 'string' || !/^[a-z][a-z0-9-]{1,31}$/.test(id)) {
     return { error: 'Choose a plan ID using 2–32 lowercase letters, digits or hyphens.' };
   }
@@ -717,7 +794,7 @@ export function saveUsagePlan(actorEmail: string, input: Partial<UsagePlanDefini
       limits.maxPublishedWorkflows > limits.maxWorkflows) {
     return { error: 'Enter positive whole limits, at least 10 seconds between runs, and no more published than total workflows.' };
   }
-  const plan = { id, name: name.trim(), audience: audience.trim(), description: description.trim(), monthlyPriceUsd, limits: resolvePlanLimits('free', limits) };
+  const plan = { id, name: name.trim(), audience: audience.trim(), description: description.trim(), monthlyPriceUsd, supportTier, limits: resolvePlanLimits('free', limits) };
   const settings = getPlatformSettings();
   settings.customPlans = [...(settings.customPlans ?? []).filter((entry) => entry.id !== id), plan];
   settings.removedPlanIds = settings.removedPlanIds?.filter((removed) => removed !== id);
@@ -900,6 +977,7 @@ export function changeUserPlan(
   const target = store.users.find((u) => u.id === targetUserId);
   if (!target) return { error: 'User not found.', status: 404 };
 
+  if (target.role === 'super_admin') return { error: 'Super Admins have unlimited access without a usage plan.', status: 409 };
   target.plan = plan;
   if (customLimits && typeof customLimits === 'object') target.customLimits = customLimits;
 
@@ -1013,8 +1091,15 @@ export function adminUpdateUser(
     }
   }
 
+  if ((patch.role ?? target.role) === 'super_admin' && (patch.plan !== undefined || patch.customLimits !== undefined)) {
+    return { error: 'Super Admins have unlimited access without a usage plan.', status: 409 };
+  }
   if (patch.role && ['super_admin', 'admin', 'member'].includes(patch.role)) {
     target.role = patch.role;
+    if (target.role === 'super_admin') {
+      delete target.plan;
+      delete target.customLimits;
+    }
   }
   if (patch.status && ['active', 'suspended'].includes(patch.status)) {
     target.status = patch.status;
@@ -1032,7 +1117,7 @@ export function adminUpdateUser(
   recordAudit(
     actor.email,
     'USER_UPDATED',
-    `Updated role=${target.role}, status=${target.status}, plan=${target.plan || 'free'}`,
+    `Updated role=${target.role}, status=${target.status}, plan=${getUserEffectiveLimits(target).plan ?? 'unlimited'}`,
     target.email
   );
   saveStore();
@@ -1138,13 +1223,13 @@ export function syncUserWorkspace(
     let availableSlots = Math.max(0, limits.maxWorkflows - ws.workflows.filter(({ id }) => incomingIds.has(id)).length);
     let publishedSeen = payload.workflows.filter((workflow) => workflow.active && previous.get(workflow.id)?.active).length;
     ws.workflows = payload.workflows.filter(({ id }) => {
-      if (previous.has(id)) return true;
+      if (limits.maxWorkflows === 0 || previous.has(id)) return true;
       if (availableSlots <= 0) return false;
       availableSlots--;
       return true;
     }).map((wf) => {
       const alreadyPublished = Boolean(previous.get(wf.id)?.active);
-      const nextActive = Boolean(wf.active) && (alreadyPublished || publishedSeen < limits.maxPublishedWorkflows);
+      const nextActive = Boolean(wf.active) && (limits.maxPublishedWorkflows === 0 || alreadyPublished || publishedSeen < limits.maxPublishedWorkflows);
       if (nextActive && !alreadyPublished) publishedSeen++;
       return {
         ...wf,

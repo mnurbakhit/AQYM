@@ -29,6 +29,10 @@ import {
   removeWorkspaceLanguage,
   WORKSPACE_LANGUAGE_CODE,
   getWebhookOwners,
+  listSupportTickets,
+  findSupportTicket,
+  createSupportTicket,
+  updateSupportTicket,
   getPublicPlatformConfig,
   loginUser,
   PublicUser,
@@ -613,6 +617,52 @@ async function startServer() {
       const { status, message } = extractGeminiError(err, 'Translation failed');
       res.status(status).json({ error: message, durationMs: Date.now() - startedAt });
     }
+  });
+
+  const supportStreams = new Set<(ownerId: string) => void>();
+  const notifySupport = (ownerId: string) => supportStreams.forEach((send) => send(ownerId));
+
+  app.get('/api/support/events', requireAuth, (req, res) => {
+    res.set({ 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store, no-transform', 'X-Accel-Buffering': 'no' });
+    res.flushHeaders();
+    res.write('data: ready\n\n');
+    const send = (ownerId: string) => {
+      const user = getOptionalAuthUser(req);
+      if (user && (user.id === ownerId || user.role === 'super_admin')) res.write('data: update\n\n');
+    };
+    supportStreams.add(send);
+    const heartbeat = setInterval(() => {
+      if (!getOptionalAuthUser(req)) res.end();
+      else res.write(': heartbeat\n\n');
+    }, 15000);
+    res.on('close', () => {
+      supportStreams.delete(send);
+      clearInterval(heartbeat);
+    });
+  });
+
+  app.get('/api/support/tickets', requireAuth, (req, res) => {
+    res.json(listSupportTickets((req as AuthenticatedRequest).authUser!));
+  });
+
+  app.get('/api/support/tickets/:id', requireAuth, (req, res) => {
+    const ticket = findSupportTicket((req as AuthenticatedRequest).authUser!, req.params.id);
+    if (!ticket) res.status(404).json({ error: 'Ticket not found.' });
+    else res.json(ticket);
+  });
+
+  app.post('/api/support/tickets', requireAuth, (req, res) => {
+    const result = createSupportTicket((req as AuthenticatedRequest).authUser!, req.body?.subject, req.body?.message);
+    if ('error' in result) { res.status(result.status!).json({ error: result.error }); return; }
+    res.status(201).json(result.ticket);
+    notifySupport(result.ticket.ownerId);
+  });
+
+  app.patch('/api/support/tickets/:id', requireAuth, (req, res) => {
+    const result = updateSupportTicket((req as AuthenticatedRequest).authUser!, req.params.id, req.body ?? {});
+    if ('error' in result) { res.status(result.status!).json({ error: result.error }); return; }
+    res.json(result.ticket);
+    notifySupport(result.ticket.ownerId);
   });
 
   app.get('/api/insights/summary', requireAuth, (req, res) => {

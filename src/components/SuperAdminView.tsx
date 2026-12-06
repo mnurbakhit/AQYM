@@ -52,7 +52,7 @@ interface AdminOverviewResponse {
   };
   users: {
     user: AuthUser;
-    plan?: UsagePlanId;
+    plan?: UsagePlanId | null;
     limits?: PlanLimits;
     usage?: UserUsageCounters;
     workflowCount: number;
@@ -607,7 +607,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                           </select>
                         </td>
                         <td className="py-3 px-4">
-                          <select
+                          {entry.user.role === 'super_admin' ? <span className="text-xs font-medium">Unlimited</span> : <select
                             disabled={busyAction === `user_${entry.user.id}`}
                             value={activePlan}
                             onChange={(e) =>
@@ -622,7 +622,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                                 {p.name}
                               </option>
                             ))}
-                          </select>
+                          </select>}
                         </td>
                         <td className="py-3 px-4">
                           <button
@@ -642,7 +642,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                           </button>
                         </td>
                         <td className="py-3 px-4 text-right tabular-nums">
-                          {entry.workflowCount}/{entry.limits?.maxWorkflows ?? '—'} ({entry.publishedCount} live)
+                          {entry.workflowCount}/{entry.limits ? formatQuota(entry.limits.maxWorkflows) : '—'} ({entry.publishedCount} live)
                         </td>
                         <td className="py-3 px-4 text-right font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-300 whitespace-nowrap">
                           {entry.usage?.dailyExecutions ?? 0}/{entry.limits ? formatQuota(entry.limits.dailyExecutionsLimit) : '—'} runs ·{' '}

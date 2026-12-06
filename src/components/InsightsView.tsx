@@ -14,11 +14,11 @@ import {
   RefreshCw,
   Search,
   Server,
-  ShieldCheck,
   Users,
   Zap,
 } from 'lucide-react';
 import { formatQuota, USAGE_PLAN_CATALOG, USAGE_PLAN_MAP, resolvePlanLimits } from '../data/usagePlans';
+import { SUPPORT_TIER_LABELS } from '../data/support';
 import { quotaPercentage, UsagePressure } from './UsagePressure';
 import {
   AuthUser,
@@ -35,7 +35,7 @@ import { NodeIcon } from './NodeIcon';
 
 interface InsightsSummaryResponse {
   currentUser: AuthUser;
-  currentPlan: UsagePlanId;
+  currentPlan: UsagePlanId | null;
   limits: PlanLimits;
   usage: UserUsageCounters;
   plans: UsagePlanDefinition[];
@@ -53,7 +53,7 @@ interface InsightsViewProps {
   onFixWorkflowError?: (workflowId: string, nodeId?: string) => void;
   onOpenAuth: () => void;
   canExportCsv?: boolean;
-  onPlanUpdated?: (user: AuthUser, limits?: PlanLimits) => void;
+  onOpenSupport: () => void;
 }
 
 type InsightsTab = 'overview' | 'creators' | 'plans';
@@ -83,7 +83,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
   onFixWorkflowError,
   onOpenAuth,
   canExportCsv = true,
-  onPlanUpdated,
+  onOpenSupport,
 }) => {
   const [activeTab, setActiveTab] = useState<InsightsTab>('overview');
   const [timeWindow, setTimeWindow] = useState<TimeWindow>('all');
@@ -158,9 +158,6 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
       } else {
         await loadInsightsSummary();
       }
-      if (json.user && currentUser && json.user.id === currentUser.id && onPlanUpdated) {
-        onPlanUpdated(json.user, json.summary?.limits);
-      }
       setPlanNotice({
         type: 'success',
         text: `Updated usage limits plan to ${json.summary?.plans.find((plan) => plan.id === planId)?.name ?? planId}.`,
@@ -175,9 +172,8 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
     }
   };
 
-  const activePlanId: UsagePlanId =
-    summary?.currentPlan || currentUser?.plan || (currentUser?.role === 'super_admin' ? 'pro' : 'free');
-  const activePlanDef = summary?.plans.find(({ id }) => id === activePlanId) ?? USAGE_PLAN_MAP[activePlanId] ?? USAGE_PLAN_MAP.free;
+  const activePlanId = currentUser?.role === 'super_admin' ? null : summary?.currentPlan ?? currentUser?.plan ?? 'free';
+  const activePlanDef = activePlanId ? summary?.plans.find(({ id }) => id === activePlanId) ?? USAGE_PLAN_MAP[activePlanId] ?? USAGE_PLAN_MAP.free : null;
   const activeLimits: PlanLimits =
     summary?.limits || resolvePlanLimits(activePlanId, currentUser?.customLimits, undefined, currentUser?.role === 'super_admin');
 
@@ -393,7 +389,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
       (c) =>
         c.name.toLowerCase().includes(q) ||
         c.email.toLowerCase().includes(q) ||
-        c.plan.toLowerCase().includes(q)
+        (c.plan ?? 'unlimited').toLowerCase().includes(q)
     );
   }, [
     summary?.creators,
@@ -487,7 +483,6 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
   const availablePlans = isSuperAdmin
     ? summary?.plans ?? USAGE_PLAN_CATALOG
     : (summary?.plans ?? []).filter(({ id }) => id === activePlanId);
-  const canSwitchSelfPlan = isSuperAdmin;
 
   return (
     <div className="flex-1 overflow-y-auto p-6 md:p-8">
@@ -533,7 +528,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
               <div className="px-3 py-2 rounded-lg border border-emerald-500/30 bg-emerald-500/8 text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-2 tabular-nums whitespace-nowrap">
                 <Server className="w-3.5 h-3.5" />
                 <span className="font-medium">
-                  {activePlanDef.name} Plan · {stats.publishedCount}/{activeLimits.maxPublishedWorkflows} live
+                  {activePlanDef ? `${activePlanDef.name} Plan` : 'Unlimited access'} · {stats.publishedCount}/{formatQuota(activeLimits.maxPublishedWorkflows)} live
                 </span>
               </div>
             ) : (
@@ -554,7 +549,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
             {[
               { id: 'overview' as InsightsTab, label: 'Overview & Telemetry', icon: <BarChart3 className="w-3.5 h-3.5" /> },
               { id: 'creators' as InsightsTab, label: 'Creators & Usage Limits', icon: <Users className="w-3.5 h-3.5" /> },
-              { id: 'plans' as InsightsTab, label: isSuperAdmin ? 'Usage Plans' : 'My Plan', icon: <CreditCard className="w-3.5 h-3.5" /> },
+              { id: 'plans' as InsightsTab, label: isSuperAdmin ? 'My Usage' : 'My Plan', icon: <CreditCard className="w-3.5 h-3.5" /> },
             ].filter(({ id }) => isSuperAdmin || id !== 'creators').map((item) => (
               <button
                 key={item.id}
@@ -672,13 +667,13 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
               </span>
             </div>
             <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-              Across {workflows.length}/{activeLimits.maxWorkflows} workflows
+              Across {workflows.length}/{formatQuota(activeLimits.maxWorkflows)} workflows
             </div>
           </div>
 
           <div className="p-5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821]">
             <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-              <span>{activePlanDef.name} Plan Quotas</span>
+              <span>{activePlanDef ? `${activePlanDef.name} Plan Quotas` : 'Unlimited Usage'}</span>
               <Gauge className="w-4 h-4 text-violet-500" />
             </div>
             <div className="mt-2 text-2xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
@@ -693,7 +688,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                 onClick={() => setActiveTab('plans')}
                 className="text-[#EA4B2B] hover:underline font-medium cursor-pointer"
               >
-                Manage Plan
+                {isSuperAdmin ? 'View Usage' : 'View My Plan'}
               </button>
             </div>
           </div>
@@ -1072,13 +1067,12 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                       {creatorsList.map((creator) => {
                         const wfPct = Math.min(
                           100,
-                          Math.round((creator.workflowCount / creator.limits.maxWorkflows) * 100)
+                          quotaPercentage(creator.workflowCount, creator.limits.maxWorkflows)
                         );
                         const runPct = Math.min(100, quotaPercentage(creator.usage.dailyExecutions, creator.limits.dailyExecutionsLimit));
                         const aiPct = Math.min(100, quotaPercentage(creator.usage.dailyAiRequests, creator.limits.dailyAiRequestsLimit));
                         const canEditRowPlan =
-                          currentUser?.role === 'super_admin' ||
-                          (currentUser?.id === creator.userId && canSwitchSelfPlan);
+                          currentUser?.role === 'super_admin' && creator.role !== 'super_admin';
 
                         return (
                           <tr
@@ -1097,7 +1091,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                             <td className="py-3 px-4 whitespace-nowrap">
                               {canEditRowPlan ? (
                                 <select
-                                  value={creator.plan}
+                                  value={creator.plan ?? ''}
                                   disabled={Boolean(switchingPlanKey)}
                                   onChange={(e) =>
                                     handleChangePlan(
@@ -1117,17 +1111,17 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                                 </select>
                               ) : (
                                 <span className="font-medium text-slate-800 dark:text-slate-200">
-                                  {availablePlans.find(({ id }) => id === creator.plan)?.name || creator.plan}
+                                  {availablePlans.find(({ id }) => id === creator.plan)?.name ?? creator.plan ?? 'Unlimited'}
                                 </span>
                               )}
                             </td>
                             <td className="py-3 px-4 min-w-[155px]">
                               <div className="flex items-center justify-between text-[11px] tabular-nums mb-1">
                                 <span className="text-slate-700 dark:text-slate-200">
-                                  {creator.workflowCount}/{creator.limits.maxWorkflows} flows
+                                  {creator.workflowCount}/{formatQuota(creator.limits.maxWorkflows)} flows
                                 </span>
                                 <span className="text-emerald-600 dark:text-emerald-400">
-                                  {creator.publishedCount}/{creator.limits.maxPublishedWorkflows} live
+                                  {creator.publishedCount}/{formatQuota(creator.limits.maxPublishedWorkflows)} live
                                 </span>
                               </div>
                               <div className="h-1.5 rounded-full bg-slate-100 dark:bg-[#0D1017] overflow-hidden">
@@ -1241,16 +1235,16 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    Current Account Usage vs {activePlanDef.name} Limits
+                    {activePlanDef ? `Current Account Usage vs ${activePlanDef.name} Limits` : 'Current Account Usage · Unlimited'}
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Enforced automatically across manual runs, schedules, webhooks, and AI requests.
+                    {activePlanDef ? 'Limits apply to manual runs, schedules, webhooks, and AI requests.' : 'Super Admin access includes unlimited workflows, publishing, runs, and AI usage.'}
                   </p>
                 </div>
                 <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                  Min schedule interval:{' '}
+                  Plan schedule minimum{' '}
                   <span className="font-semibold text-slate-800 dark:text-slate-200">
-                    {formatIntervalLabel(activeLimits.minScheduleIntervalSeconds)}
+                    {activeLimits.minScheduleIntervalSeconds ? formatIntervalLabel(activeLimits.minScheduleIntervalSeconds) : 'None'}
                   </span>
                 </div>
               </div>
@@ -1287,17 +1281,13 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
 
             {/* 4 Usage Limits Plan Cards */}
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-              {availablePlans.map((plan) => {
+              {(!isSuperAdmin ? availablePlans : []).map((plan) => {
                 const isCurrent = plan.id === activePlanId;
                 const isBusy = switchingPlanKey === `self:${plan.id}`;
                 return (
                   <div
                     key={plan.id}
-                    className={`p-5 rounded-xl border flex flex-col justify-between transition-colors ${
-                      isCurrent
-                        ? 'border-[#EA4B2B] bg-[#EA4B2B]/5 dark:bg-[#EA4B2B]/8'
-                        : 'border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821]'
-                    }`}
+                    className="p-5 rounded-xl border border-[#EA4B2B] bg-[#EA4B2B]/5 dark:bg-[#EA4B2B]/8"
                   >
                     <div>
                       <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
@@ -1347,6 +1337,14 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                             {plan.limits.monthlyAiTokensLimit.toLocaleString()}
                           </dd>
                         </div>
+                        <div className="flex items-center justify-between gap-3">
+                          <dt className="text-slate-500 dark:text-slate-400">Support</dt>
+                          <dd className="text-right font-semibold">
+                            {plan.supportTier === 'none' ? SUPPORT_TIER_LABELS.none : (
+                              <button type="button" onClick={onOpenSupport} className="text-[#EA4B2B] underline-offset-2 hover:underline">{SUPPORT_TIER_LABELS[plan.supportTier ?? 'standard']}</button>
+                            )}
+                          </dd>
+                        </div>
                         <div className="flex items-center justify-between">
                           <dt className="text-slate-500 dark:text-slate-400">Min schedule</dt>
                           <dd className="font-mono tabular-nums font-semibold">
@@ -1356,27 +1354,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                       </dl>
                     </div>
 
-                    <div className="mt-5">
-                      {isCurrent ? (
-                        <div className="w-full py-2 px-3 rounded-lg border border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 text-xs font-semibold text-center">
-                          Active Plan
-                        </div>
-                      ) : canSwitchSelfPlan ? (
-                        <button
-                          onClick={() => handleChangePlan(plan.id)}
-                          disabled={Boolean(switchingPlanKey)}
-                          className="w-full py-2 px-3 rounded-lg bg-[#EA4B2B] hover:bg-[#D43F21] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
-                        >
-                          {isBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                          <span>Switch to {plan.name}</span>
-                        </button>
-                      ) : (
-                        <div className="w-full py-2 px-3 rounded-lg border border-slate-200 dark:border-[#262D3D] text-slate-500 text-xs text-center inline-flex items-center justify-center gap-1.5">
-                          <ShieldCheck className="w-3.5 h-3.5" />
-                          <span>Assigned by Super Admin</span>
-                        </div>
-                      )}
-                    </div>
+
                   </div>
                 );
               })}

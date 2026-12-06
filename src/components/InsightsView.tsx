@@ -21,7 +21,6 @@ import {
 import { formatQuota, USAGE_PLAN_CATALOG, USAGE_PLAN_MAP, resolvePlanLimits } from '../data/usagePlans';
 import { quotaPercentage, UsagePressure } from './UsagePressure';
 import {
-  AiUsageStats,
   AuthUser,
   ExecutionRecord,
   PlanLimits,
@@ -40,7 +39,6 @@ interface InsightsSummaryResponse {
   limits: PlanLimits;
   usage: UserUsageCounters;
   plans: UsagePlanDefinition[];
-  selfServePlanSwitchEnabled: boolean;
   creators: WorkspaceCreatorSummary[];
 }
 
@@ -48,14 +46,14 @@ interface InsightsViewProps {
   workflows: Workflow[];
   executions: ExecutionRecord[];
   logs: WorkflowLogEntry[];
-  aiUsage: AiUsageStats;
   isSignedIn: boolean;
   authToken?: string | null;
   currentUser?: AuthUser | null;
   onOpenWorkflow: (id: string) => void;
   onFixWorkflowError?: (workflowId: string, nodeId?: string) => void;
   onOpenAuth: () => void;
-  onPlanUpdated?: (user: AuthUser) => void;
+  canExportCsv?: boolean;
+  onPlanUpdated?: (user: AuthUser, limits?: PlanLimits) => void;
 }
 
 type InsightsTab = 'overview' | 'creators' | 'plans';
@@ -78,13 +76,13 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
   workflows,
   executions,
   logs,
-  aiUsage,
   isSignedIn,
   authToken,
   currentUser,
   onOpenWorkflow,
   onFixWorkflowError,
   onOpenAuth,
+  canExportCsv = true,
   onPlanUpdated,
 }) => {
   const [activeTab, setActiveTab] = useState<InsightsTab>('overview');
@@ -161,7 +159,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
         await loadInsightsSummary();
       }
       if (json.user && currentUser && json.user.id === currentUser.id && onPlanUpdated) {
-        onPlanUpdated(json.user);
+        onPlanUpdated(json.user, json.summary?.limits);
       }
       setPlanNotice({
         type: 'success',
@@ -184,8 +182,8 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
     summary?.limits || resolvePlanLimits(activePlanId, currentUser?.customLimits, undefined, currentUser?.role === 'super_admin');
 
   const effectiveDailyRuns = summary?.usage.dailyExecutions ?? executions.length;
-  const effectiveDailyAiReq = summary?.usage.dailyAiRequests ?? aiUsage.totalRequests;
-  const effectiveMonthlyAiTokens = summary?.usage.monthlyAiTokens ?? aiUsage.totalTokens;
+  const effectiveDailyAiReq = summary?.usage.dailyAiRequests ?? 0;
+  const effectiveMonthlyAiTokens = summary?.usage.monthlyAiTokens ?? 0;
 
   const filteredWorkflows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -375,7 +373,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                 dailyDateKey: new Date().toISOString().slice(0, 10),
                 dailyExecutions: effectiveDailyRuns,
                 dailyAiRequests: effectiveDailyAiReq,
-                dailyAiTokens: aiUsage.totalTokens,
+                dailyAiTokens: 0,
                 monthKey: new Date().toISOString().slice(0, 7),
                 monthlyExecutions: executions.length,
                 monthlyAiTokens: effectiveMonthlyAiTokens,
@@ -404,7 +402,6 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
     activeLimits,
     effectiveDailyRuns,
     effectiveDailyAiReq,
-    aiUsage.totalTokens,
     executions,
     effectiveMonthlyAiTokens,
     workflows.length,
@@ -486,9 +483,11 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
     },
   ];
 
-  const availablePlans = summary?.plans || USAGE_PLAN_CATALOG;
-  const canSwitchSelfPlan =
-    currentUser?.role === 'super_admin' || summary?.selfServePlanSwitchEnabled !== false;
+  const isSuperAdmin = currentUser?.role === 'super_admin';
+  const availablePlans = isSuperAdmin
+    ? summary?.plans ?? USAGE_PLAN_CATALOG
+    : (summary?.plans ?? []).filter(({ id }) => id === activePlanId);
+  const canSwitchSelfPlan = isSuperAdmin;
 
   return (
     <div className="flex-1 overflow-y-auto p-6 md:p-8">
@@ -509,13 +508,13 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 text-xs">
-            <button
+            {canExportCsv && <button
               onClick={handleExportCsv}
               className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] text-slate-700 dark:text-slate-200 hover:border-[#EA4B2B] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Export CSV</span>
-            </button>
+            </button>}
             {isSignedIn && (
               <button
                 onClick={loadInsightsSummary}
@@ -555,8 +554,8 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
             {[
               { id: 'overview' as InsightsTab, label: 'Overview & Telemetry', icon: <BarChart3 className="w-3.5 h-3.5" /> },
               { id: 'creators' as InsightsTab, label: 'Creators & Usage Limits', icon: <Users className="w-3.5 h-3.5" /> },
-              { id: 'plans' as InsightsTab, label: 'Usage Limits Plans', icon: <CreditCard className="w-3.5 h-3.5" /> },
-            ].map((item) => (
+              { id: 'plans' as InsightsTab, label: isSuperAdmin ? 'Usage Plans' : 'My Plan', icon: <CreditCard className="w-3.5 h-3.5" /> },
+            ].filter(({ id }) => isSuperAdmin || id !== 'creators').map((item) => (
               <button
                 key={item.id}
                 onClick={() => setActiveTab(item.id)}
@@ -1035,7 +1034,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
         )}
 
         {/* CREATORS & USAGE LIMITS TAB */}
-        {activeTab === 'creators' && (
+        {isSuperAdmin && activeTab === 'creators' && (
           <div className="space-y-6">
             <div className="rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] overflow-hidden">
               <div className="px-5 py-4 border-b border-slate-200 dark:border-[#242B3A] flex flex-wrap items-center justify-between gap-3">

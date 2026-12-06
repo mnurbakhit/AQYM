@@ -298,7 +298,9 @@ export interface AuthUser {
 
 export interface PlatformModuleSettings {
   registrationEnabled: boolean;
-  selfServePlanSwitchEnabled?: boolean;
+  manualRunsEnabled?: boolean;
+  httpProxyEnabled?: boolean;
+  insightsCsvEnabled?: boolean;
   realtimeSchedulerEnabled: boolean;
   webhookIngestionEnabled: boolean;
   aiErrorFixerEnabled: boolean;
@@ -313,8 +315,11 @@ export interface PlatformModuleSettings {
     flow: boolean;
     utility: boolean;
   };
+  supportedLanguages?: WorkspaceLanguage[];
   defaultLanguage: AppLocale;
   customPlans?: UsagePlanDefinition[];
+  removedPlanIds?: string[];
+  removedLanguageCodes?: string[];
   customLanguages?: WorkspaceLanguage[];
   updatedAt: string;
 }

@@ -12,7 +12,6 @@ import {
   KeyRound,
   LayoutTemplate,
   Loader2,
-  LogIn,
   LogOut,
   Moon,
   PauseCircle,
@@ -49,8 +48,8 @@ import { useI18n } from './i18n/I18nContext';
 import { setApiSessionToken } from './utils/apiClient';
 import {
   AiFixResult,
-  AiUsageStats,
   AppLocale,
+  PlanLimits,
   AuthUser,
   Credential,
   ExecutionRecord,
@@ -64,7 +63,6 @@ import {
   WorkflowLogEntry,
   WorkflowNode,
 } from './types/workflow';
-import { AI_USAGE_EVENT, loadAiUsageStats } from './utils/aiUsage';
 import { applyAiFixToWorkflow, validateWorkflowIssues } from './utils/workflowValidator';
 
 type MainSection =
@@ -86,16 +84,6 @@ const STORAGE_KEYS = {
   theme: 'flowcraft_theme_v1',
 };
 
-function loadJsonStorage<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
-
 export default function App() {
   const { setLocale, configureLanguages, translateTexts, t } = useI18n();
   const [darkMode, setDarkMode] = useState<boolean>(() => {
@@ -109,43 +97,20 @@ export default function App() {
   const [showPublicHome, setShowPublicHome] = useState(false);
 
   // In-memory account session (never stored in localStorage)
+  const [workspaceLimits, setWorkspaceLimits] = useState<PlanLimits>();
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
-  const [hasSuperAdmin, setHasSuperAdmin] = useState<boolean>(true);
   const [platformSettings, setPlatformSettings] = useState<PlatformModuleSettings | null>(null);
   const [authModalState, setAuthModalState] = useState<{
     open: boolean;
     mode: 'login' | 'register';
   }>({ open: false, mode: 'login' });
 
-  const [workflows, setWorkflows] = useState<Workflow[]>(() => {
-    const stored = loadJsonStorage<Workflow[]>(STORAGE_KEYS.workflows, STARTER_WORKFLOWS);
-    const starterById = new Map(STARTER_WORKFLOWS.map((s) => [s.id, s]));
-    const hydrated = stored.map((w) => {
-      const starter = starterById.get(w.id);
-      return {
-        ...w,
-        flowType: w.flowType ?? starter?.flowType ?? 'standard',
-        groups: w.groups ?? starter?.groups ?? [],
-      };
-    });
-    const existingIds = new Set(hydrated.map((w) => w.id));
-    const missingStarters = STARTER_WORKFLOWS.filter((s) => !existingIds.has(s.id));
-    return missingStarters.length > 0 ? [...hydrated, ...missingStarters] : hydrated;
-  });
-  const [activeWorkflowId, setActiveWorkflowId] = useState<string>(() => {
-    const savedId = localStorage.getItem(STORAGE_KEYS.activeId);
-    return savedId || STARTER_WORKFLOWS[0].id;
-  });
-  const [executions, setExecutions] = useState<ExecutionRecord[]>(() =>
-    loadJsonStorage(STORAGE_KEYS.executions, [])
-  );
-  const [credentials, setCredentials] = useState<Credential[]>(() =>
-    loadJsonStorage(STORAGE_KEYS.credentials, [])
-  );
-  const [workflowLogs, setWorkflowLogs] = useState<WorkflowLogEntry[]>(() =>
-    loadJsonStorage(STORAGE_KEYS.logs, [])
-  );
+  const [workflows, setWorkflows] = useState<Workflow[]>(STARTER_WORKFLOWS);
+  const [activeWorkflowId, setActiveWorkflowId] = useState(STARTER_WORKFLOWS[0].id);
+  const [executions, setExecutions] = useState<ExecutionRecord[]>([]);
+  const [credentials, setCredentials] = useState<Credential[]>([]);
+  const [workflowLogs, setWorkflowLogs] = useState<WorkflowLogEntry[]>([]);
   const [logsOpen, setLogsOpen] = useState(false);
 
   // Canvas & Execution states
@@ -158,7 +123,6 @@ export default function App() {
     null
   );
   const [dirty, setDirty] = useState(false);
-  const [aiUsage, setAiUsage] = useState<AiUsageStats>(() => loadAiUsageStats());
   const [aiFixModalState, setAiFixModalState] = useState<{
     open: boolean;
     mode: 'fix' | 'publish';
@@ -174,43 +138,31 @@ export default function App() {
 
   // Prevent sync races when loading workspace from server
   const skipNextSyncRef = useRef(false);
+  const pendingWorkspaceSync = useRef(false);
+  const sessionController = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    const onUsageUpdate = (e: Event) => {
-      const detail = (e as CustomEvent<AiUsageStats>).detail;
-      setAiUsage(detail ?? loadAiUsageStats());
+    const controller = new AbortController();
+    const refresh = async () => {
+      try {
+        const response = await fetch('/api/platform/public', { signal: controller.signal, cache: 'no-store' });
+        if (!response.ok) return;
+        const data = await response.json() as { settings?: PlatformModuleSettings };
+        if (!controller.signal.aborted && data.settings) setPlatformSettings(data.settings);
+      } catch {
+        // Keep current feature settings during temporary network errors.
+      }
     };
-    window.addEventListener(AI_USAGE_EVENT, onUsageUpdate);
-    return () => window.removeEventListener(AI_USAGE_EVENT, onUsageUpdate);
-  }, []);
-
-  useEffect(() => {
-    fetch('/api/platform/public')
-      .then((res) => (res.ok ? res.json() : null))
-      .then(
-        (
-          data: {
-            hasSuperAdmin?: boolean;
-            settings?: PlatformModuleSettings;
-          } | null
-        ) => {
-          if (!data) return;
-          if (typeof data.hasSuperAdmin === 'boolean') {
-            setHasSuperAdmin(data.hasSuperAdmin);
-          }
-          if (data.settings) {
-            setPlatformSettings(data.settings);
-          }
-        }
-      )
-      .catch(() => {
-        // Ignore silent probe error
-      });
+    void refresh();
+    const timer = window.setInterval(refresh, 15000);
+    return () => { controller.abort(); window.clearInterval(timer); };
   }, [currentUser?.id]);
 
   useEffect(() => {
     if (!platformSettings) return;
-    configureLanguages(platformSettings.customLanguages ?? [], platformSettings.defaultLanguage);
+    if (platformSettings.supportedLanguages) {
+      configureLanguages(platformSettings.supportedLanguages, platformSettings.defaultLanguage);
+    }
   }, [platformSettings, configureLanguages]);
 
   useEffect(() => {
@@ -221,24 +173,14 @@ export default function App() {
   }, [darkMode]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.workflows, JSON.stringify(workflows));
-  }, [workflows]);
+    Object.entries(STORAGE_KEYS).forEach(([name, key]) => {
+      if (name !== 'theme') localStorage.removeItem(key);
+    });
+  }, []);
 
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.executions, JSON.stringify(executions.slice(0, 60)));
-  }, [executions]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.credentials, JSON.stringify(credentials));
-  }, [credentials]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.logs, JSON.stringify(workflowLogs.slice(0, 200)));
-  }, [workflowLogs]);
-
-  useEffect(() => {
-    localStorage.setItem(STORAGE_KEYS.activeId, activeWorkflowId);
-  }, [activeWorkflowId]);
+  const handleAdminSettingsUpdated = useCallback((settings: PlatformModuleSettings) => {
+    setPlatformSettings(settings);
+  }, []);
 
   const pushWorkspaceToServer = useCallback(
     async (
@@ -273,7 +215,9 @@ export default function App() {
       skipNextSyncRef.current = false;
       return;
     }
+    pendingWorkspaceSync.current = true;
     const timer = window.setTimeout(() => {
+      pendingWorkspaceSync.current = false;
       pushWorkspaceToServer(authToken, {
         workflows,
         credentials,
@@ -281,23 +225,34 @@ export default function App() {
         logs: workflowLogs.slice(0, 120),
       });
     }, 650);
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      pendingWorkspaceSync.current = false;
+    };
   }, [authToken, workflows, credentials, executions, workflowLogs, pushWorkspaceToServer]);
 
   // Poll server workspace every 6 seconds while signed in so background runs & logs stream into UI
   useEffect(() => {
     if (!authToken) return;
+    const signal = sessionController.current?.signal;
     const pollServer = async () => {
+      if (signal?.aborted) return;
       if (document.visibilityState !== 'visible') return;
       try {
         const res = await fetch('/api/workspace/state', {
           headers: { Authorization: `Bearer ${authToken}` },
+          signal,
         });
         if (!res.ok) return;
         const data = (await res.json()) as {
           executions?: ExecutionRecord[];
           logs?: WorkflowLogEntry[];
+          limits?: PlanLimits;
+          plan?: string;
         };
+        if (signal?.aborted) return;
+        if (data.plan) setCurrentUser((user) => user && user.plan !== data.plan ? { ...user, plan: data.plan } : user);
+        if (data.limits) setWorkspaceLimits(data.limits);
         if (Array.isArray(data.executions) && data.executions.length > 0) {
           setExecutions((prev) => {
             const seen = new Set(prev.map((e) => e.id));
@@ -341,7 +296,9 @@ export default function App() {
       credentials: Credential[];
       executions: ExecutionRecord[];
       logs: WorkflowLogEntry[];
+      limits: PlanLimits;
     };
+    setWorkspaceLimits(data.limits);
     const existingWorkflows = data.workflows ?? [];
     const userWorkflows = existingWorkflows.length ? existingWorkflows : STARTER_WORKFLOWS.map((workflow) => ({
       ...workflow,
@@ -358,6 +315,8 @@ export default function App() {
     if (!userWorkflows.some((workflow) => workflow.id === activeWorkflowId)) {
       setActiveWorkflowId(userWorkflows[0].id);
     }
+    sessionController.current?.abort();
+    sessionController.current = new AbortController();
     setCurrentUser(user);
     setAuthToken(token);
     setApiSessionToken(token);
@@ -382,7 +341,18 @@ export default function App() {
   };
 
   const handleSignOut = () => {
+    if (authToken && pendingWorkspaceSync.current) {
+      void pushWorkspaceToServer(authToken, { workflows, credentials, executions, logs: workflowLogs });
+    }
+    sessionController.current?.abort();
+    sessionController.current = null;
+    setIsExecuting(false);
+    setActiveRunningNodeId(null);
+    setInspectorNodeId(null);
+    setSelectedNodeId(null);
+    setLogsOpen(false);
     setAuthToken(null);
+    setWorkspaceLimits(undefined);
     setApiSessionToken(null);
     setCurrentUser(null);
     setSection('editor');
@@ -391,40 +361,6 @@ export default function App() {
       type: 'success',
       text: 'Signed out from this browser session',
     });
-  };
-
-  const handleClaimSuperAdmin = async () => {
-    if (!authToken) return;
-    try {
-      const res = await fetch('/api/admin/claim', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken}`,
-        },
-        body: JSON.stringify({}),
-      });
-      const json = (await res.json()) as { user?: AuthUser; error?: string };
-      if (!res.ok || !json.user) {
-        setRunNotice({
-          type: 'error',
-          text: json.error || 'Could not claim Super Admin access.',
-        });
-        return;
-      }
-      setCurrentUser(json.user);
-      setHasSuperAdmin(true);
-      setSection('super_admin');
-      setRunNotice({
-        type: 'success',
-        text: 'Super Admin control unlocked.',
-      });
-    } catch {
-      setRunNotice({
-        type: 'error',
-        text: 'Failed to claim Super Admin access.',
-      });
-    }
   };
 
   const activeWorkflow = useMemo(() => {
@@ -762,13 +698,8 @@ export default function App() {
 
   const userLimits = useMemo(
     () =>
-      resolvePlanLimits(
-        currentUser?.plan || (currentUser?.role === 'super_admin' ? 'pro' : 'free'),
-        currentUser?.customLimits,
-        platformSettings?.customPlans,
-        currentUser?.role === 'super_admin'
-      ),
-    [currentUser?.plan, currentUser?.role, currentUser?.customLimits, platformSettings?.customPlans]
+      workspaceLimits ?? resolvePlanLimits(currentUser?.plan, currentUser?.customLimits, undefined, currentUser?.role === 'super_admin'),
+    [workspaceLimits, currentUser?.plan, currentUser?.role, currentUser?.customLimits]
   );
 
   const runWorkflowExecution = async (
@@ -777,14 +708,21 @@ export default function App() {
     workflowOverride?: Workflow
   ) => {
     const targetWf = workflowOverride ?? activeWorkflow;
-    if (!targetWf || isExecuting) return;
+    if (!targetWf || isExecuting || !authToken) return;
+    const signal = sessionController.current?.signal;
+    if (platformSettings?.manualRunsEnabled === false) {
+      setRunNotice({ type: 'error', text: 'Manual workflow runs are disabled.' });
+      return;
+    }
 
     if (authToken) {
       try {
         const qRes = await fetch('/api/workspace/usage/execution', {
           method: 'POST',
           headers: { Authorization: `Bearer ${authToken}` },
+          signal,
         });
+        if (signal?.aborted) return;
         if (!qRes.ok) {
           const qJson = (await qRes.json().catch(() => ({}))) as { error?: string };
           setRunNotice({
@@ -794,7 +732,9 @@ export default function App() {
           return;
         }
       } catch {
-        // Proceed cleanly if offline
+        if (signal?.aborted) return;
+        setRunNotice({ type: 'error', text: 'Could not authorize the run. Try again when AQYM is reachable.' });
+        return;
       }
     }
 
@@ -825,6 +765,7 @@ export default function App() {
       mode: targetNodeId ? 'single_node' : 'manual',
       targetNodeId,
       webhookPayload: webhookOverride,
+      signal,
       onNodeStart: (nodeId) => {
         setActiveRunningNodeId(nodeId);
       },
@@ -862,6 +803,7 @@ export default function App() {
       },
     });
 
+    if (signal?.aborted) return;
     const attributedRecord: ExecutionRecord = {
       ...record,
       triggeredByName: currentUser?.name || targetWf.createdByName || 'Workspace User',
@@ -1169,10 +1111,7 @@ export default function App() {
     return activeWorkflow.nodes.find((n) => n.id === inspectorNodeId) ?? null;
   }, [inspectorNodeId, activeWorkflow]);
 
-  const publishedWorkflowCount = useMemo(
-    () => workflows.filter((w) => w.active).length,
-    [workflows]
-  );
+
 
   const navItems: {
     id: MainSection;
@@ -1213,7 +1152,6 @@ export default function App() {
       <>
         <AqymHomePage
           currentUser={currentUser}
-          customPlans={platformSettings?.customPlans}
           darkMode={darkMode}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
           onOpenAuth={(mode) => setAuthModalState({ open: true, mode })}
@@ -1315,88 +1253,22 @@ export default function App() {
           </nav>
         </div>
 
-        {/* Bottom Corner: Account & Sync + Free AI Model Usage + Theme */}
         <div className="pt-2 border-t border-slate-200 dark:border-[#242B3A]">
-          {/* Account & Sync Card */}
           <div className="px-2.5 pb-2">
-            {currentUser ? (
-              <div
-                className={`rounded-xl border border-emerald-500/30 bg-emerald-500/8 ${
-                  sidebarCollapsed ? 'p-2 flex justify-center' : 'p-2.5 space-y-2'
-                }`}
-              >
-                {sidebarCollapsed ? (
-                  <button
-                    onClick={handleSignOut}
-                    title={`Signed in as ${currentUser.name} · Click to sign out`}
-                    className="w-7 h-7 rounded-lg bg-emerald-600 text-white text-xs font-bold flex items-center justify-center cursor-pointer"
-                  >
-                    {currentUser.name.slice(0, 1).toUpperCase()}
-                  </button>
-                ) : (
-                  <>
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <div className="w-7 h-7 rounded-lg bg-emerald-600 text-white text-xs font-bold flex items-center justify-center shrink-0">
-                          {currentUser.name.slice(0, 1).toUpperCase()}
-                        </div>
-                        <div className="min-w-0">
-                          <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
-                            {currentUser.name}
-                          </div>
-                          <div className="text-[10px] text-emerald-700 dark:text-emerald-400 flex items-center gap-1 tabular-nums">
-                            <Server className="w-2.5 h-2.5 shrink-0" />
-                            <span>
-                              {currentUser.role === 'super_admin'
-                                ? 'Super Admin'
-                                : `Server Sync (${publishedWorkflowCount})`}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                      <button
-                        onClick={handleSignOut}
-                        title={t('auth.signout')}
-                        className="p-1.5 rounded-md text-slate-400 hover:text-red-500 hover:bg-slate-200/60 dark:hover:bg-slate-800 cursor-pointer"
-                      >
-                        <LogOut className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                    {currentUser.role !== 'super_admin' && !hasSuperAdmin && (
-                      <button
-                        onClick={handleClaimSuperAdmin}
-                        className="w-full py-1 px-2 rounded-md bg-violet-600 hover:bg-violet-500 text-white text-[10px] font-semibold cursor-pointer"
-                      >
-                        Claim Super Admin
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-            ) : (
+            <div className={`flex items-center gap-2 rounded-lg border border-slate-200 px-2 py-1.5 dark:border-[#242B3A] ${sidebarCollapsed ? 'justify-center' : 'justify-between'}`}>
+              {!sidebarCollapsed && <span className="truncate text-xs font-semibold" title={currentUser.name}>{currentUser.name}</span>}
               <button
-                onClick={() => setAuthModalState({ open: true, mode: 'login' })}
-                title="Sign in or register to enable background server execution"
-                className={`w-full flex items-center gap-2.5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-slate-50 dark:bg-[#141821] hover:border-[#EA4B2B] transition-colors cursor-pointer ${
-                  sidebarCollapsed ? 'p-2 justify-center' : 'px-3 py-2'
-                }`}
+                type="button"
+                onClick={handleSignOut}
+                aria-label={t('auth.signout')}
+                title={sidebarCollapsed ? `${currentUser.name} · ${t('auth.signout')}` : t('auth.signout')}
+                className="inline-flex shrink-0 items-center gap-1 rounded-md p-1.5 text-[11px] text-slate-500 hover:bg-slate-100 hover:text-red-600 dark:hover:bg-slate-800"
               >
-                <LogIn className="w-4 h-4 text-[#EA4B2B] shrink-0" />
-                {!sidebarCollapsed && (
-                  <div className="text-left min-w-0">
-                    <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
-                      Sign In / Register
-                    </div>
-                    <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                      Sync & Background Runner
-                    </div>
-                  </div>
-                )}
+                <LogOut className="h-3.5 w-3.5" />
+                {!sidebarCollapsed && <span>{t('auth.signout')}</span>}
               </button>
-            )}
+            </div>
           </div>
-
-
 
           {!sidebarCollapsed && (
             <div className="px-2.5 pb-2">
@@ -1875,7 +1747,6 @@ export default function App() {
             workflows={workflows}
             executions={executions}
             logs={workflowLogs}
-            aiUsage={aiUsage}
             isSignedIn={Boolean(authToken)}
             authToken={authToken}
             currentUser={currentUser}
@@ -1891,7 +1762,11 @@ export default function App() {
               openAiErrorFixModal('fix', nid || null);
             }}
             onOpenAuth={() => setAuthModalState({ open: true, mode: 'login' })}
-            onPlanUpdated={(updatedUser) => setCurrentUser(updatedUser)}
+            canExportCsv={platformSettings?.insightsCsvEnabled !== false}
+            onPlanUpdated={(updatedUser, limits) => {
+              setCurrentUser(updatedUser);
+              if (limits) setWorkspaceLimits(limits);
+            }}
           />
         )}
 
@@ -1912,7 +1787,7 @@ export default function App() {
           <SuperAdminView
             authToken={authToken}
             currentUser={currentUser}
-            onSettingsUpdated={setPlatformSettings}
+            onSettingsUpdated={handleAdminSettingsUpdated}
           />
         )}
       </div>
@@ -1926,6 +1801,7 @@ export default function App() {
           credentials={credentials}
           nodeResults={nodeResults}
           isExecuting={isExecuting}
+          manualRunsEnabled={platformSettings?.manualRunsEnabled !== false}
           onClose={() => setInspectorNodeId(null)}
           onUpdateNode={(updated) =>
             updateActiveWorkflow((wf) => ({

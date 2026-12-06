@@ -3,6 +3,7 @@ import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
+import { STATIC_TRANSLATIONS } from './src/i18n/translations.ts';
 import { GoogleGenAI, Type } from '@google/genai';
 import {
   adminDeleteUser,
@@ -24,6 +25,10 @@ import {
   saveUsagePlan,
   savePreferredLocale,
   saveWorkspaceLanguage,
+  removeUsagePlan,
+  removeWorkspaceLanguage,
+  WORKSPACE_LANGUAGE_CODE,
+  getWebhookOwners,
   getPublicPlatformConfig,
   loginUser,
   PublicUser,
@@ -168,7 +173,39 @@ async function generateContentWithRetry(
   throw lastErr;
 }
 
+function translateLabels(ai: GoogleGenAI, targetName: string, entries: { key: string; text: string }[]) {
+  return generateContentWithRetry(ai, {
+    model: 'gemini-3.1-flash-lite',
+    contents: `Translate every item in this JSON array into ${targetName}. Preserve product names ("AQYM", "Telegram", "Slack", "HubSpot", "GitHub", "Gemini") and template variables like {{ $json.name }} unchanged.\n${JSON.stringify(
+      entries
+    )}`,
+    config: {
+      systemInstruction:
+        'You are a precision software localization engine. Return natural, idiomatic UI translations matching each exact input key.',
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          translations: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                key: { type: Type.STRING },
+                text: { type: Type.STRING },
+              },
+              required: ['key', 'text'],
+            },
+          },
+        },
+        required: ['translations'],
+      },
+    },
+  });
+}
+
 interface WebhookEvent {
+  ownerId?: string;
   id: string;
   hookId: string;
   method: string;
@@ -236,6 +273,7 @@ async function startServer() {
       res.status(401).json({ error: 'Authentication required. Please sign in.' });
       return;
     }
+    res.set('Cache-Control', 'private, no-store');
     (req as AuthenticatedRequest).authUser = user;
     next();
   };
@@ -312,6 +350,79 @@ async function startServer() {
     const actor = (req as AuthenticatedRequest).authUser!;
     const result = saveWorkspaceLanguage(actor.email, req.body ?? {});
     res.status('error' in result ? 400 : 200).json(result);
+  });
+
+  app.delete('/api/admin/usage-plans/:id', requireAuth, requireSuperAdmin, (req, res) => {
+    const actor = (req as AuthenticatedRequest).authUser!;
+    const result = removeUsagePlan(actor.email, req.params.id, req.body?.replacementId);
+    res.status('error' in result ? result.status! : 200).json(result);
+  });
+
+  app.delete('/api/admin/languages/:code', requireAuth, requireSuperAdmin, (req, res) => {
+    const actor = (req as AuthenticatedRequest).authUser!;
+    const result = removeWorkspaceLanguage(actor.email, req.params.code);
+    res.status('error' in result ? result.status! : 200).json(result);
+  });
+
+  app.post('/api/admin/languages/translate', requireAuth, requireSuperAdmin, async (req, res) => {
+    const actor = (req as AuthenticatedRequest).authUser!;
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim().toLowerCase() : '';
+    if (!WORKSPACE_LANGUAGE_CODE.test(code)) {
+      res.status(400).json({ error: 'Enter a language code such as ja or pt-br.' });
+      return;
+    }
+    if (!getPlatformSettings().autoTranslationEnabled) {
+      res.status(403).json({ error: 'The AI translation module is disabled.' });
+      return;
+    }
+    let englishName: string | undefined;
+    let nativeName: string | undefined;
+    try {
+      englishName = new Intl.DisplayNames(['en'], {type: 'language', fallback: 'none'}).of(code);
+      nativeName = new Intl.DisplayNames([code], {type: 'language', fallback: 'none'}).of(code);
+    } catch {
+      res.status(400).json({ error: 'This language code could not be recognized.' });
+      return;
+    }
+    if (!englishName) {
+      res.status(400).json({ error: 'This language code could not be recognized.' });
+      return;
+    }
+    if (code === 'en') {
+      res.json({ code, englishName, nativeName: nativeName ?? englishName, translations: STATIC_TRANSLATIONS.en });
+      return;
+    }
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({ error: 'Set GEMINI_API_KEY on the AQYM server to generate translations.' });
+      return;
+    }
+    const entries = Object.entries(STATIC_TRANSLATIONS.en).map(([key, text]) => ({ key, text }));
+    const translations: Record<string, string> = {};
+    try {
+      for (let offset = 0; offset < entries.length; offset += 25) {
+        const batch = entries.slice(offset, offset + 25);
+        const allowed = new Set(batch.map(({ key }) => key));
+        const response = await translateLabels(ai, englishName, batch);
+        const usage = response.usageMetadata;
+        recordServerAiUsage(actor.id, usage?.totalTokenCount ?? ((usage?.promptTokenCount ?? 0) + (usage?.candidatesTokenCount ?? 0)));
+        const parsed = safeParseAiJson<{ translations?: { key: string; text: string }[] }>(response.text ?? '', {});
+        if (!Array.isArray(parsed.translations)) throw new Error('AI did not return a translation dictionary.');
+        for (const item of parsed.translations) {
+          if (item && allowed.has(item.key) && typeof item.text === 'string' && item.text.trim() && item.text.length <= 1200) {
+            translations[item.key] = item.text;
+          }
+        }
+      }
+      if (Object.keys(translations).length !== entries.length) {
+        res.status(502).json({ error: 'AI returned an incomplete dictionary. Try again or edit the translations manually.' });
+        return;
+      }
+      res.json({ code, englishName, nativeName: nativeName ?? englishName, translations });
+    } catch (error) {
+      const { status, message } = extractGeminiError(error, 'Could not generate language translations.');
+      res.status(status).json({ error: message });
+    }
   });
 
   app.put('/api/admin/settings', requireAuth, requireSuperAdmin, (req, res) => {
@@ -405,13 +516,13 @@ async function startServer() {
       };
 
       const targetKey = String(targetLanguage);
-      const targetName = (Object.hasOwn(langMap, targetKey) ? langMap[targetKey] : undefined) ??
-        getWorkspaceLanguages().find(({ code }) => code === targetKey)?.englishName;
-      if (!targetName) {
+      const language = getWorkspaceLanguages().find(({ code }) => code === targetKey);
+      if (!language) {
         res.status(400).json({ error: 'Unsupported target language.' });
         return;
       }
 
+      const targetName = langMap[targetKey] ?? language.englishName;
       if (!texts || typeof texts !== 'object' || Array.isArray(texts)) {
         res.status(400).json({ error: 'Texts object is required.' });
         return;
@@ -458,34 +569,7 @@ async function startServer() {
         return;
       }
 
-      const response = await generateContentWithRetry(ai, {
-        model: 'gemini-4-hydrogen',
-        contents: `Translate every item in this JSON array into ${targetName}. Preserve product names ("AQYM", "Telegram", "Slack", "HubSpot", "GitHub", "Gemini") and template variables like {{ $json.name }} unchanged.\n${JSON.stringify(
-          missing
-        )}`,
-        config: {
-          systemInstruction:
-            'You are a precision software localization engine. Return natural, idiomatic UI translations matching each exact input key.',
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              translations: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    key: { type: Type.STRING },
-                    text: { type: Type.STRING },
-                  },
-                  required: ['key', 'text'],
-                },
-              },
-            },
-            required: ['translations'],
-          },
-        },
-      });
+      const response = await translateLabels(ai, targetName, missing);
 
       const parsed = safeParseAiJson<{ translations?: { key: string; text: string }[] }>(
         response.text ?? '{}',
@@ -573,6 +657,10 @@ async function startServer() {
   });
 
   app.post('/api/workspace/usage/execution', requireAuth, (req, res) => {
+    if (getPlatformSettings().manualRunsEnabled === false) {
+      res.status(403).json({ error: 'Manual workflow runs are disabled.' });
+      return;
+    }
     const user = (req as AuthenticatedRequest).authUser!;
     const check = checkExecutionQuota(user.id);
     if (!check.allowed) {
@@ -946,6 +1034,10 @@ async function startServer() {
 
   // Real HTTP Request node proxy (avoids browser CORS issues while validating URLs)
   app.post('/api/http-proxy', async (req, res) => {
+    if (getPlatformSettings().httpProxyEnabled === false) {
+      res.status(403).json({ error: 'The workspace HTTP proxy is disabled.' });
+      return;
+    }
     const startedAt = Date.now();
     try {
       const { url, method = 'GET', headers = {}, body } = req.body ?? {};
@@ -1063,7 +1155,9 @@ async function startServer() {
       if (typeof v === 'string') cleanQuery[k] = v;
     }
 
+    const owners = getWebhookOwners(hookId);
     const event: WebhookEvent = {
+      ownerId: owners.length === 1 ? owners[0] : undefined,
       id: `evt_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
       hookId,
       method: req.method,
@@ -1089,15 +1183,29 @@ async function startServer() {
     });
   });
 
-  app.get('/api/webhook/:hookId/events', (req, res) => {
-    const { hookId } = req.params;
-    const events = webhookStore.get(hookId) ?? [];
+  const authorizeWebhookHistory: express.RequestHandler = (req, res, next) => {
+    const user = (req as AuthenticatedRequest).authUser!;
+    if (user.role !== 'super_admin' && !getWebhookOwners(req.params.hookId).includes(user.id)) {
+      res.status(404).json({ error: 'Webhook not found in your workspace.' });
+      return;
+    }
+    next();
+  };
+
+  app.get('/api/webhook/:hookId/events', requireAuth, authorizeWebhookHistory, (req, res) => {
+    const user = (req as AuthenticatedRequest).authUser!;
+    const events = (webhookStore.get(req.params.hookId) ?? [])
+      .filter((event) => user.role === 'super_admin' || event.ownerId === user.id)
+      .map(({ ownerId, headers, ...event }) => event);
     res.json({ events });
   });
 
-  app.delete('/api/webhook/:hookId/events', (req, res) => {
+  app.delete('/api/webhook/:hookId/events', requireAuth, authorizeWebhookHistory, (req, res) => {
+    const user = (req as AuthenticatedRequest).authUser!;
     const { hookId } = req.params;
-    webhookStore.delete(hookId);
+    const remaining = user.role === 'super_admin' ? [] : (webhookStore.get(hookId) ?? []).filter((event) => event.ownerId !== user.id);
+    if (remaining.length) webhookStore.set(hookId, remaining);
+    else webhookStore.delete(hookId);
     res.json({ cleared: true });
   });
 

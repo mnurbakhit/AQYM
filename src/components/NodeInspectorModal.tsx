@@ -36,6 +36,7 @@ interface NodeInspectorModalProps {
   isExecuting: boolean;
   onClose: () => void;
   onUpdateNode: (updated: WorkflowNode) => void;
+  manualRunsEnabled?: boolean;
   onRunUpToNode: (nodeId: string, webhookOverride?: unknown) => Promise<void>;
   onFixWithAi?: (nodeId: string) => void;
 }
@@ -63,6 +64,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
   isExecuting,
   onClose,
   onUpdateNode,
+  manualRunsEnabled = true,
   onRunUpToNode,
   onFixWithAi,
 }) => {
@@ -105,7 +107,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
       const { data } = await fetchJsonSafe<{ events?: unknown[] }>(
         `/api/webhook/${encodeURIComponent(hookId)}/events`,
         {},
-        { retries: 1, attachAuth: false }
+        { retries: 1 }
       );
       setWebhookEvents((data.events || []) as typeof webhookEvents);
     } catch {
@@ -120,6 +122,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
   }, [node.type, hookId]);
 
   const handleSendTestWebhook = async () => {
+    if (!manualRunsEnabled) return;
     setSendingTestHook(true);
     try {
       let bodyToSend: unknown = {};
@@ -985,7 +988,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                       </label>
                       <button
                         onClick={handleSendTestWebhook}
-                        disabled={sendingTestHook}
+                        disabled={sendingTestHook || !manualRunsEnabled}
                         className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#EA4B2B] hover:bg-[#EA4B2B]/10 rounded cursor-pointer"
                       >
                         <Send className="w-3 h-3" />

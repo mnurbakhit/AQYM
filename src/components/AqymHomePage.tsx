@@ -19,13 +19,11 @@ import {
   Workflow as WorkflowIcon,
 } from 'lucide-react';
 import { WORKFLOW_TEMPLATES } from '../data/starterWorkflows';
-import { USAGE_PLAN_CATALOG } from '../data/usagePlans';
 import { useI18n } from '../i18n/I18nContext';
-import { AuthUser, UsagePlanDefinition } from '../types/workflow';
+import { AuthUser } from '../types/workflow';
 
 interface AqymHomePageProps {
   currentUser: AuthUser | null;
-  customPlans?: UsagePlanDefinition[];
   darkMode: boolean;
   onToggleDarkMode: () => void;
   onOpenAuth: (mode: 'login' | 'register') => void;
@@ -114,7 +112,6 @@ const INTEGRATION_TABS: { id: IntegrationCategory; label: string }[] = [
 
 export const AqymHomePage: React.FC<AqymHomePageProps> = ({
   currentUser,
-  customPlans = [],
   darkMode,
   onToggleDarkMode,
   onOpenAuth,
@@ -129,12 +126,6 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
     if (activeCategory === 'all') return INTEGRATIONS;
     return INTEGRATIONS.filter((item) => item.category === activeCategory);
   }, [activeCategory]);
-
-  const formatCompactTokens = (tokens: number) => {
-    if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(tokens % 1_000_000 === 0 ? 0 : 1)}M`;
-    if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}K`;
-    return String(tokens);
-  };
 
   return (
     <div className="min-h-screen w-full overflow-y-auto bg-slate-50 dark:bg-[#0B0E14] text-slate-900 dark:text-slate-100">
@@ -160,12 +151,6 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
               className="hover:text-slate-900 dark:hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
             >
               {t('home.nav.integrations')}
-            </a>
-            <a
-              href="#plans"
-              className="hover:text-slate-900 dark:hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
-            >
-              {t('home.nav.plans')}
             </a>
           </nav>
 
@@ -436,101 +421,6 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
         </div>
       </section>
 
-      {/* Transparent Usage Plans */}
-      <section
-        id="plans"
-        className="max-w-7xl mx-auto px-6 py-12 border-t border-slate-200 dark:border-[#1E2433]"
-      >
-        <div className="max-w-2xl mb-8 space-y-1.5">
-          <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-            {t('home.sections.plans_title')}
-          </h2>
-          <p className="text-sm text-slate-600 dark:text-slate-400">
-            {t('home.sections.plans_sub')}
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          {[...USAGE_PLAN_CATALOG, ...customPlans].map((plan) => (
-            <div
-              key={plan.id}
-              className={`p-5 rounded-xl border bg-white dark:bg-[#12161F] flex flex-col justify-between space-y-5 ${
-                plan.id === 'pro'
-                  ? 'border-[#EA4B2B]/60'
-                  : 'border-slate-200 dark:border-[#242B3A]'
-              }`}
-            >
-              <div className="space-y-4">
-                <div className="space-y-1">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                      {plan.name}
-                    </h3>
-                    <span className="text-xl font-bold text-slate-900 dark:text-white tabular-nums">
-                      ${plan.monthlyPriceUsd}
-                      <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
-                        /mo
-                      </span>
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">{plan.audience}</p>
-                </div>
-
-                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  {plan.description}
-                </p>
-
-                <dl className="pt-3 border-t border-slate-200 dark:border-[#1E2433] space-y-2 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <dt className="text-slate-500 dark:text-slate-400">Workflows</dt>
-                    <dd className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                      {plan.limits.maxWorkflows}
-                    </dd>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <dt className="text-slate-500 dark:text-slate-400">Active Schedules</dt>
-                    <dd className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                      {plan.limits.maxPublishedWorkflows}
-                    </dd>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <dt className="text-slate-500 dark:text-slate-400">Daily Runs</dt>
-                    <dd className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                      {plan.limits.dailyExecutionsLimit.toLocaleString()}
-                    </dd>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <dt className="text-slate-500 dark:text-slate-400">Monthly AI Tokens</dt>
-                    <dd className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                      {formatCompactTokens(plan.limits.monthlyAiTokensLimit)}
-                    </dd>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <dt className="text-slate-500 dark:text-slate-400">Min Poll Interval</dt>
-                    <dd className="font-semibold text-slate-900 dark:text-slate-100 tabular-nums">
-                      {plan.limits.minScheduleIntervalSeconds}s
-                    </dd>
-                  </div>
-                </dl>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => (currentUser ? onEnterWorkspace() : onOpenAuth('register'))}
-                className={`w-full py-2 px-4 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
-                  plan.id === 'pro'
-                    ? 'bg-[#EA4B2B] hover:bg-[#D43F21] text-white'
-                    : 'border border-slate-300 dark:border-[#2A3245] text-slate-800 dark:text-slate-100 hover:border-[#EA4B2B]'
-                }`}
-              >
-                {currentUser ? t('home.cta.open_app') : `Start ${plan.name}`}
-              </button>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      {/* Quiet Footer */}
       <footer className="border-t border-slate-200 dark:border-[#1E2433] bg-white dark:bg-[#0D1017]">
         <div className="max-w-7xl mx-auto px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500 dark:text-slate-400">
           <div className="flex items-center gap-3">
@@ -545,9 +435,6 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
             </a>
             <a href="#integrations" className="hover:text-slate-900 dark:hover:text-white whitespace-nowrap">
               {t('home.nav.integrations')}
-            </a>
-            <a href="#plans" className="hover:text-slate-900 dark:hover:text-white whitespace-nowrap">
-              {t('home.nav.plans')}
             </a>
             <button
               type="button"

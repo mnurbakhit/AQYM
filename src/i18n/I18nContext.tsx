@@ -36,15 +36,13 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return saved ? saved === 'true' : true;
   });
 
-  const [customLanguages, setCustomLanguages] = useState<WorkspaceLanguage[]>([]);
-  const configureLanguages = useCallback((custom: WorkspaceLanguage[], defaultLocale: AppLocale) => {
-    setCustomLanguages(custom);
-    const available = [...LANGUAGE_OPTIONS, ...custom];
+  const [languages, setLanguages] = useState<WorkspaceLanguage[]>(LANGUAGE_OPTIONS);
+  const configureLanguages = useCallback((available: WorkspaceLanguage[], defaultLocale: AppLocale) => {
+    setLanguages(available);
     const saved = localStorage.getItem(LOCALE_STORAGE_KEY);
     setLocaleState(available.find(({ code }) => code === saved)?.code ?? defaultLocale);
   }, []);
-  const languages = [...LANGUAGE_OPTIONS, ...customLanguages];
-  const customDictionary = customLanguages.find(({ code }) => code === locale)?.translations;
+  const customDictionary = languages.find(({ code }) => code === locale)?.translations;
 
   const [isTranslating, setIsTranslating] = useState(false);
   const [dynamicMap, setDynamicMap] = useState<Record<string, Record<string, string>>>({});
@@ -118,7 +116,7 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
           throw new Error(data.error || 'Translation request failed');
         }
         if (data.usage?.totalTokens) {
-          recordFreeAiUsage('gemini-4-hydrogen', data.usage.totalTokens);
+          recordFreeAiUsage('gemini-3.1-flash-lite', data.usage.totalTokens);
         }
 
         const newSourceMap: Record<string, string> = {};

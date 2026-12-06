@@ -305,7 +305,8 @@ async function executeSingleNode(
   allWorkflows: Workflow[],
   currentWorkflowId: string,
   recursionDepth: number,
-  webhookOverridePayload?: unknown
+  webhookOverridePayload?: unknown,
+  signal?: AbortSignal
 ): Promise<Record<string, DataItem[]>> {
   const params = node.parameters || {};
 
@@ -1398,6 +1399,7 @@ ${text}`;
         mode: 'single_node',
         webhookPayload: inputItems.map((it) => it.json),
         recursionDepth: recursionDepth + 1,
+        signal,
       });
       if (subExec.status === 'error') {
         throw new Error(`Sub-workflow "${targetWf.name}" failed: ${subExec.errorMessage}`);
@@ -1426,6 +1428,7 @@ export interface ExecuteWorkflowOptions {
   targetNodeId?: string;
   webhookPayload?: unknown;
   recursionDepth?: number;
+  signal?: AbortSignal;
   onNodeStart?: (nodeId: string) => void;
   onNodeComplete?: (result: NodeExecutionResult) => void;
 }
@@ -1438,6 +1441,7 @@ export async function executeWorkflow({
   targetNodeId,
   webhookPayload,
   recursionDepth = 0,
+  signal,
   onNodeStart,
   onNodeComplete,
 }: ExecuteWorkflowOptions): Promise<ExecutionRecord> {
@@ -1475,7 +1479,7 @@ export async function executeWorkflow({
 
   let overallError: string | undefined;
 
-  while (queue.length > 0) {
+  while (queue.length > 0 && !signal?.aborted) {
     const currentId = queue.shift()!;
     if (visited.has(currentId)) continue;
     const node = nodeMap.get(currentId);
@@ -1542,8 +1546,10 @@ export async function executeWorkflow({
         allWorkflows,
         workflow.id,
         recursionDepth,
-        isTrigger ? webhookPayload : undefined
+        isTrigger ? webhookPayload : undefined,
+        signal
       );
+      if (signal?.aborted) break;
 
       const durationMs = Date.now() - nodeStartMs;
       const result: NodeExecutionResult = {
@@ -1569,6 +1575,7 @@ export async function executeWorkflow({
         }
       }
     } catch (err) {
+      if (signal?.aborted) break;
       const durationMs = Date.now() - nodeStartMs;
       const msg = err instanceof Error ? err.message : 'Node execution failed';
       overallError = `${node.name}: ${msg}`;

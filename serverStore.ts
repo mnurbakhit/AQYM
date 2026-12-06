@@ -67,7 +67,9 @@ export interface PublicUser {
 
 export interface PlatformModuleSettings {
   registrationEnabled: boolean;
-  selfServePlanSwitchEnabled?: boolean;
+  manualRunsEnabled?: boolean;
+  httpProxyEnabled?: boolean;
+  insightsCsvEnabled?: boolean;
   realtimeSchedulerEnabled: boolean;
   webhookIngestionEnabled: boolean;
   aiErrorFixerEnabled: boolean;
@@ -84,6 +86,8 @@ export interface PlatformModuleSettings {
   };
   defaultLanguage: AppLocale;
   customPlans?: UsagePlanDefinition[];
+  removedPlanIds?: string[];
+  removedLanguageCodes?: string[];
   customLanguages?: WorkspaceLanguage[];
   updatedAt: string;
 }
@@ -227,7 +231,9 @@ function emptyUsageCounters(): UserUsageCounters {
 function defaultPlatformSettings(): PlatformModuleSettings {
   return {
     registrationEnabled: true,
-    selfServePlanSwitchEnabled: true,
+    manualRunsEnabled: true,
+    httpProxyEnabled: true,
+    insightsCsvEnabled: true,
     realtimeSchedulerEnabled: true,
     webhookIngestionEnabled: true,
     aiErrorFixerEnabled: true,
@@ -300,14 +306,14 @@ function ensureStoreLoaded(): PersistedStore {
 }
 
 function toPublicUser(user: StoredUser): PublicUser {
-  const defaultPlan: UsagePlanId = user.role === 'super_admin' ? 'pro' : 'free';
+  const { plan } = getUserEffectiveLimits(user);
   return {
     id: user.id,
     name: user.name,
     email: user.email,
     role: user.role || 'member',
     status: user.status || 'active',
-    plan: user.plan || defaultPlan,
+    plan,
     ...(user.customLimits ? { customLimits: user.customLimits } : {}),
     preferredLocale: user.preferredLocale || 'en',
     createdAt: user.createdAt,
@@ -367,10 +373,11 @@ export function getUserEffectiveLimits(user: StoredUser): {
   plan: UsagePlanId;
   limits: PlanLimits;
 } {
-  const plan: UsagePlanId = user.plan || (user.role === 'super_admin' ? 'pro' : 'free');
+  const plans = getUsagePlans();
+  const definition = plans.find(({ id }) => id === user.plan) ?? getDefaultPlan(user.role);
   return {
-    plan,
-    limits: resolvePlanLimits(plan, user.customLimits, getPlatformSettings().customPlans, user.role === 'super_admin'),
+    plan: definition.id,
+    limits: resolvePlanLimits(definition.id, user.customLimits, plans, user.role === 'super_admin'),
   };
 }
 
@@ -571,7 +578,7 @@ export function registerUser(
     email: cleanEmail,
     role: assignedRole,
     status: 'active',
-    plan: assignedRole === 'super_admin' ? 'pro' : 'free',
+    plan: getDefaultPlan(assignedRole).id,
     preferredLocale,
     passwordHash: hash,
     salt,
@@ -584,8 +591,8 @@ export function registerUser(
     cleanEmail,
     assignedRole === 'super_admin' ? 'SUPER_ADMIN_BOOTSTRAP' : 'USER_REGISTERED',
     assignedRole === 'super_admin'
-      ? 'Initial workspace owner registered as Super Admin (Pro plan)'
-      : 'New member account created (Free plan)',
+      ? 'Initial workspace owner registered as Super Admin'
+      : 'New member account created',
     cleanEmail
   );
   saveStore();
@@ -618,8 +625,16 @@ export function getPublicPlatformConfig() {
   const store = ensureStoreLoaded();
   return {
     hasSuperAdmin: store.users.some((u) => u.role === 'super_admin'),
-    totalUsers: store.users.length,
-    settings: store.platformSettings,
+    settings: {
+      registrationEnabled: store.platformSettings.registrationEnabled,
+      defaultLanguage: store.platformSettings.defaultLanguage,
+      supportedLanguages: getWorkspaceLanguages(),
+      enabledCategories: store.platformSettings.enabledCategories,
+      aiErrorFixerEnabled: store.platformSettings.aiErrorFixerEnabled,
+      manualRunsEnabled: store.platformSettings.manualRunsEnabled,
+      httpProxyEnabled: store.platformSettings.httpProxyEnabled,
+      insightsCsvEnabled: store.platformSettings.insightsCsvEnabled,
+    },
   };
 }
 
@@ -655,8 +670,20 @@ export function getPlatformSettings(): PlatformModuleSettings {
   return ensureStoreLoaded().platformSettings;
 }
 
+function mergeCatalog<T>(builtIn: T[], overrides: T[] = [], removed: string[] = [], getId: (item: T) => string): T[] {
+  const items = new Map(builtIn.map((item) => [getId(item), item]));
+  overrides.forEach((item) => items.set(getId(item), item));
+  return [...items.values()].filter((item) => !removed.includes(getId(item)));
+}
+
 export function getUsagePlans(): UsagePlanDefinition[] {
-  return [...USAGE_PLAN_CATALOG, ...(getPlatformSettings().customPlans ?? [])];
+  const settings = getPlatformSettings();
+  return mergeCatalog(USAGE_PLAN_CATALOG, settings.customPlans, settings.removedPlanIds, ({ id }) => id);
+}
+
+function getDefaultPlan(role: UserRole): UsagePlanDefinition {
+  const plans = getUsagePlans();
+  return plans.find(({ id }) => id === (role === 'super_admin' ? 'pro' : 'free')) ?? plans[0] ?? USAGE_PLAN_CATALOG[0];
 }
 
 export function savePreferredLocale(userId: string, locale: unknown): boolean {
@@ -668,14 +695,14 @@ export function savePreferredLocale(userId: string, locale: unknown): boolean {
 }
 
 export function getWorkspaceLanguages(): WorkspaceLanguage[] {
-  return [...LANGUAGE_OPTIONS, ...(getPlatformSettings().customLanguages ?? [])];
+  const settings = getPlatformSettings();
+  return mergeCatalog(LANGUAGE_OPTIONS, settings.customLanguages, settings.removedLanguageCodes, ({ code }) => code);
 }
 
 export function saveUsagePlan(actorEmail: string, input: Partial<UsagePlanDefinition>) {
   const { id, name, audience, description, monthlyPriceUsd, limits } = input;
-  if (typeof id !== 'string' || !/^[a-z][a-z0-9-]{1,31}$/.test(id) ||
-      USAGE_PLAN_CATALOG.some((plan) => plan.id === id)) {
-    return { error: 'Choose a custom plan ID using 2–32 lowercase letters, digits or hyphens.' };
+  if (typeof id !== 'string' || !/^[a-z][a-z0-9-]{1,31}$/.test(id)) {
+    return { error: 'Choose a plan ID using 2–32 lowercase letters, digits or hyphens.' };
   }
   if (typeof name !== 'string' || !name.trim() || name.length > 80 ||
       typeof audience !== 'string' || audience.length > 120 ||
@@ -693,17 +720,37 @@ export function saveUsagePlan(actorEmail: string, input: Partial<UsagePlanDefini
   const plan = { id, name: name.trim(), audience: audience.trim(), description: description.trim(), monthlyPriceUsd, limits: resolvePlanLimits('free', limits) };
   const settings = getPlatformSettings();
   settings.customPlans = [...(settings.customPlans ?? []).filter((entry) => entry.id !== id), plan];
+  settings.removedPlanIds = settings.removedPlanIds?.filter((removed) => removed !== id);
   settings.updatedAt = new Date().toISOString();
   recordAudit(actorEmail, 'USAGE_PLAN_SAVED', `Saved usage plan ${plan.name}`, id);
   saveStore();
   return { plan, settings };
 }
 
+export function removeUsagePlan(actorEmail: string, id: string, replacementId: unknown) {
+  const remaining = getUsagePlans().filter((plan) => plan.id !== id);
+  if (!getUsagePlans().some((plan) => plan.id === id)) return { error: 'Plan not found.', status: 404 };
+  if (remaining.length === 0) return { error: 'Keep at least one usage plan.', status: 409 };
+  const store = ensureStoreLoaded();
+  const assigned = store.users.filter((user) => getUserEffectiveLimits(user).plan === id);
+  const replacement = remaining.find((plan) => plan.id === replacementId);
+  if (assigned.length && !replacement) return { error: 'Choose a replacement plan for assigned users.', status: 409 };
+  if (replacement) assigned.forEach((user) => { user.plan = replacement.id; });
+  const settings = store.platformSettings;
+  settings.customPlans = settings.customPlans?.filter((plan) => plan.id !== id);
+  settings.removedPlanIds = [...(settings.removedPlanIds ?? []), id];
+  settings.updatedAt = new Date().toISOString();
+  recordAudit(actorEmail, 'USAGE_PLAN_REMOVED', `Removed ${id}; reassigned ${assigned.length} user(s)`, id);
+  saveStore();
+  return { settings };
+}
+
+export const WORKSPACE_LANGUAGE_CODE = /^[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,2}$/;
+
 export function saveWorkspaceLanguage(actorEmail: string, input: Partial<WorkspaceLanguage>) {
   const { code, englishName, nativeName, translations } = input;
-  if (typeof code !== 'string' || !/^[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,2}$/.test(code) ||
-      LANGUAGE_OPTIONS.some((language) => language.code === code)) {
-    return { error: 'Choose a language code such as ja or pt-br. Built-in languages are reserved.' };
+  if (typeof code !== 'string' || !WORKSPACE_LANGUAGE_CODE.test(code)) {
+    return { error: 'Choose a language code such as ja or pt-br.' };
   }
   if (typeof englishName !== 'string' || !englishName.trim() || englishName.length > 80 ||
       typeof nativeName !== 'string' || !nativeName.trim() || nativeName.length > 80) {
@@ -717,10 +764,30 @@ export function saveWorkspaceLanguage(actorEmail: string, input: Partial<Workspa
   const language = { code, englishName: englishName.trim(), nativeName: nativeName.trim(), short: code.toUpperCase(), translations };
   const settings = getPlatformSettings();
   settings.customLanguages = [...(settings.customLanguages ?? []).filter((entry) => entry.code !== code), language];
+  settings.removedLanguageCodes = settings.removedLanguageCodes?.filter((removed) => removed !== code);
   settings.updatedAt = new Date().toISOString();
   recordAudit(actorEmail, 'LANGUAGE_SAVED', `Saved language ${language.englishName}`, code);
   saveStore();
   return { language, settings };
+}
+
+export function removeWorkspaceLanguage(actorEmail: string, code: string) {
+  const languages = getWorkspaceLanguages();
+  if (!languages.some((language) => language.code === code)) return { error: 'Language not found.', status: 404 };
+  const remaining = languages.filter((language) => language.code !== code);
+  if (remaining.length === 0) return { error: 'Keep at least one workspace language.', status: 409 };
+  const store = ensureStoreLoaded();
+  const settings = store.platformSettings;
+  settings.customLanguages = settings.customLanguages?.filter((language) => language.code !== code);
+  settings.removedLanguageCodes = [...(settings.removedLanguageCodes ?? []), code];
+  if (settings.defaultLanguage === code) settings.defaultLanguage = remaining[0].code;
+  store.users.forEach((user) => {
+    if (user.preferredLocale === code) user.preferredLocale = settings.defaultLanguage;
+  });
+  settings.updatedAt = new Date().toISOString();
+  recordAudit(actorEmail, 'LANGUAGE_REMOVED', `Removed language ${code}`, code);
+  saveStore();
+  return { settings };
 }
 
 export function updatePlatformSettings(
@@ -734,9 +801,8 @@ export function updatePlatformSettings(
     ...(typeof patch.registrationEnabled === 'boolean'
       ? { registrationEnabled: patch.registrationEnabled }
       : {}),
-    ...(typeof patch.selfServePlanSwitchEnabled === 'boolean'
-      ? { selfServePlanSwitchEnabled: patch.selfServePlanSwitchEnabled }
-      : {}),
+    ...Object.fromEntries((['manualRunsEnabled', 'httpProxyEnabled', 'insightsCsvEnabled'] as const)
+      .filter((key) => typeof patch[key] === 'boolean').map((key) => [key, patch[key]])),
     ...(typeof patch.realtimeSchedulerEnabled === 'boolean'
       ? { realtimeSchedulerEnabled: patch.realtimeSchedulerEnabled }
       : {}),
@@ -769,15 +835,6 @@ export function updatePlatformSettings(
   return next;
 }
 
-function maskEmailForWorkspace(email: string): string {
-  const parts = email.split('@');
-  if (parts.length !== 2) return '***';
-  const local = parts[0];
-  const domain = parts[1];
-  const visible = local.length <= 2 ? local.slice(0, 1) : local.slice(0, 2);
-  return `${visible}***@${domain}`;
-}
-
 export function getInsightsSummary(requestingUser: PublicUser) {
   const store = ensureStoreLoaded();
   const me = store.users.find((u) => u.id === requestingUser.id);
@@ -787,7 +844,9 @@ export function getInsightsSummary(requestingUser: PublicUser) {
     ? getUserEffectiveLimits(me)
     : { plan: 'free' as UsagePlanId, limits: resolvePlanLimits('free') };
 
-  const creators = store.users.map((u) => {
+  const isSuperAdmin = requestingUser.role === 'super_admin';
+  const visibleUsers = isSuperAdmin ? store.users : store.users.filter(({ id }) => id === requestingUser.id);
+  const creators = visibleUsers.map((u) => {
     const ws = getOrCreateWorkspace(u.id);
     const usage = ensureUserUsage(ws);
     const { plan, limits } = getUserEffectiveLimits(u);
@@ -802,10 +861,7 @@ export function getInsightsSummary(requestingUser: PublicUser) {
     return {
       userId: u.id,
       name: u.name,
-      email:
-        requestingUser.role === 'super_admin' || u.id === requestingUser.id
-          ? u.email
-          : maskEmailForWorkspace(u.email),
+      email: u.email,
       role: u.role || 'member',
       status: u.status || 'active',
       plan,
@@ -825,8 +881,7 @@ export function getInsightsSummary(requestingUser: PublicUser) {
     currentPlan: myEffective.plan,
     limits: myEffective.limits,
     usage: myUsage,
-    plans: getUsagePlans(),
-    selfServePlanSwitchEnabled: store.platformSettings.selfServePlanSwitchEnabled !== false,
+    plans: getUsagePlans().filter(({ id }) => isSuperAdmin || id === myEffective.plan),
     creators,
   };
 }
@@ -837,6 +892,7 @@ export function changeUserPlan(
   plan: UsagePlanId,
   customLimits?: Partial<PlanLimits>
 ): { user: PublicUser; limits: PlanLimits } | { error: string; status: number } {
+  if (actor.role !== 'super_admin') return { error: 'Only Super Admin can change usage plans.', status: 403 };
   const store = ensureStoreLoaded();
   if (!getUsagePlans().some((entry) => entry.id === plan)) {
     return { error: 'Invalid usage plan tier.', status: 400 };
@@ -844,26 +900,8 @@ export function changeUserPlan(
   const target = store.users.find((u) => u.id === targetUserId);
   if (!target) return { error: 'User not found.', status: 404 };
 
-  const isAdmin = actor.role === 'super_admin';
-  const isSelf = actor.id === targetUserId;
-  if (!isAdmin) {
-    if (!isSelf) {
-      return { error: 'Only Super Admin can change another user plan.', status: 403 };
-    }
-    if (store.platformSettings.selfServePlanSwitchEnabled === false) {
-      return {
-        error: 'Plan upgrades are currently managed by your Workspace Super Admin.',
-        status: 403,
-      };
-    }
-  }
-
   target.plan = plan;
-  if (isAdmin && customLimits && typeof customLimits === 'object') {
-    target.customLimits = customLimits;
-  } else if (!isAdmin) {
-    delete target.customLimits;
-  }
+  if (customLimits && typeof customLimits === 'object') target.customLimits = customLimits;
 
   const effective = getUserEffectiveLimits(target);
   recordAudit(
@@ -941,10 +979,12 @@ export function getAdminOverview() {
       totalCredentials: usersSummary.reduce((s, u) => s + u.credentialCount, 0),
     },
     users: usersSummary,
-    workflows: globalWorkflows.slice(0, 80),
+    workflows: globalWorkflows,
     recentExecutions: globalExecutions.slice(0, 40),
     auditLogs: store.adminAuditLogs.slice(0, 60),
     platformSettings: store.platformSettings,
+    plans: getUsagePlans(),
+    languages: getWorkspaceLanguages(),
     translationCacheCounts,
   };
 }
@@ -1069,6 +1109,13 @@ export function clearTranslationCache(actorEmail: string, locale?: string): void
   saveStore();
 }
 
+export function getWebhookOwners(hookId: string): string[] {
+  const store = ensureStoreLoaded();
+  return store.users.filter(({ id }) => store.workspaces[id]?.workflows.some((workflow) =>
+    workflow.nodes.some((node) => node.type === 'webhook' && node.parameters?.hookId === hookId)))
+    .map(({ id }) => id);
+}
+
 export function syncUserWorkspace(
   userId: string,
   payload: {
@@ -1086,16 +1133,19 @@ export function syncUserWorkspace(
     : { limits: resolvePlanLimits('free') };
 
   if (Array.isArray(payload.workflows)) {
-    let publishedSeen = 0;
-    ws.workflows = payload.workflows.slice(0, limits.maxWorkflows).map((wf) => {
-      let nextActive = Boolean(wf.active);
-      if (nextActive) {
-        if (publishedSeen >= limits.maxPublishedWorkflows) {
-          nextActive = false;
-        } else {
-          publishedSeen += 1;
-        }
-      }
+    const previous = new Map(ws.workflows.map((workflow) => [workflow.id, workflow]));
+    const incomingIds = new Set(payload.workflows.map(({ id }) => id));
+    let availableSlots = Math.max(0, limits.maxWorkflows - ws.workflows.filter(({ id }) => incomingIds.has(id)).length);
+    let publishedSeen = payload.workflows.filter((workflow) => workflow.active && previous.get(workflow.id)?.active).length;
+    ws.workflows = payload.workflows.filter(({ id }) => {
+      if (previous.has(id)) return true;
+      if (availableSlots <= 0) return false;
+      availableSlots--;
+      return true;
+    }).map((wf) => {
+      const alreadyPublished = Boolean(previous.get(wf.id)?.active);
+      const nextActive = Boolean(wf.active) && (alreadyPublished || publishedSeen < limits.maxPublishedWorkflows);
+      if (nextActive && !alreadyPublished) publishedSeen++;
       return {
         ...wf,
         active: nextActive,

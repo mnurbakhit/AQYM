@@ -23,7 +23,7 @@ import {
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
 import { UsagePlanEditor, WorkspaceLanguageEditor } from './AdminCatalogEditors';
-import { formatQuota, USAGE_PLAN_CATALOG } from '../data/usagePlans';
+import { formatQuota } from '../data/usagePlans';
 import {
   AdminAuditEntry,
   AppLocale,
@@ -70,6 +70,8 @@ interface AdminOverviewResponse {
   recentExecutions: ExecutionRecord[];
   auditLogs: AdminAuditEntry[];
   platformSettings: PlatformModuleSettings;
+  plans: UsagePlanDefinition[];
+  languages: WorkspaceLanguage[];
   translationCacheCounts: Record<string, number>;
 }
 
@@ -86,7 +88,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
   currentUser,
   onSettingsUpdated,
 }) => {
-  const { languages, t } = useI18n();
+  const { t } = useI18n();
   const [tab, setTab] = useState<AdminTab>('overview');
   const [data, setData] = useState<AdminOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -109,7 +111,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
       }
       setData(json);
       if (json.platformSettings && onSettingsUpdated) {
-        onSettingsUpdated(json.platformSettings);
+        onSettingsUpdated({ ...json.platformSettings, supportedLanguages: json.languages });
       }
     } catch {
       setError('Network error reaching Super Admin API.');
@@ -142,7 +144,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
         setError(json.error || 'Failed to save settings.');
       } else {
         setData((prev) => (prev ? { ...prev, platformSettings: json.settings! } : prev));
-        if (onSettingsUpdated) onSettingsUpdated(json.settings);
+        if (onSettingsUpdated) onSettingsUpdated({ ...json.settings, supportedLanguages: data?.languages });
         setNotice('Platform module configuration saved.');
       }
     } finally {
@@ -173,6 +175,45 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
       return false;
     } finally {
       setBusyAction(null);
+    }
+  };
+
+  const removeCatalogEntry = async (resource: 'usage-plans' | 'languages', id: string, replacementId?: string) => {
+    setBusyAction(resource);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/admin/${resource}/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+        body: replacementId ? JSON.stringify({ replacementId }) : undefined,
+      });
+      const result = await res.json();
+      if (!res.ok) throw new Error(result.error || 'Unable to remove this entry.');
+      await loadOverview();
+      setNotice(resource === 'usage-plans' ? 'Usage plan removed.' : 'Workspace language removed.');
+      return true;
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to remove this entry.');
+      return false;
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const translateLanguage = async (code: string): Promise<WorkspaceLanguage | undefined> => {
+    setError(null);
+    try {
+      const response = await fetch('/api/admin/languages/translate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+        body: JSON.stringify({ code }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Unable to generate language translations.');
+      return result;
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to generate language translations.');
     }
   };
 
@@ -302,7 +343,8 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
   ];
 
   const settings = data?.platformSettings;
-  const plans = [...USAGE_PLAN_CATALOG, ...(settings?.customPlans ?? [])];
+  const plans = data?.plans ?? [];
+  const languages = data?.languages ?? [];
   const users = data?.users.filter(({ user }) => `${user.name} ${user.email} ${user.role} ${user.status}`.toLowerCase().includes(userSearch.trim().toLowerCase())) ?? [];
   const auditEvents = data?.auditLogs.filter((event) => `${event.action} ${event.actorEmail} ${event.target ?? ''} ${event.details}`.toLowerCase().includes(auditSearch.trim().toLowerCase())) ?? [];
 
@@ -511,7 +553,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
           </div>
         )}
 
-        {tab === 'plans' && settings && <UsagePlanEditor plans={settings.customPlans ?? []} busy={busyAction === 'usage-plans'} onSave={(plan) => saveCatalogEntry('usage-plans', plan)} />}
+        {tab === 'plans' && settings && <UsagePlanEditor plans={plans} busy={busyAction === 'usage-plans'} onSave={(plan) => saveCatalogEntry('usage-plans', plan)} onRemove={(id, replacement) => removeCatalogEntry('usage-plans', id, replacement)} />}
 
         {/* Tab 2: Users & Roles */}
         {tab === 'users' && data && (
@@ -641,9 +683,19 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                   desc: 'Allow new members to create accounts on the AQYM homepage.',
                 },
                 {
-                  key: 'selfServePlanSwitchEnabled' as const,
-                  title: 'Self-Serve Plan Upgrades',
-                  desc: 'Allow signed-in members to switch usage limits plans directly inside Insights.',
+                  key: 'manualRunsEnabled' as const,
+                  title: 'Manual Workflow Runs',
+                  desc: 'Allow interactive workflow and individual node runs from signed-in workspaces.',
+                },
+                {
+                  key: 'httpProxyEnabled' as const,
+                  title: 'Workspace HTTP Proxy',
+                  desc: 'Allow browser-based connector and HTTP Request calls through the AQYM API.',
+                },
+                {
+                  key: 'insightsCsvEnabled' as const,
+                  title: 'Insights CSV Export',
+                  desc: 'Show the CSV export action for users who can view Insights.',
                 },
                 {
                   key: 'realtimeSchedulerEnabled' as const,
@@ -663,7 +715,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                 {
                   key: 'autoTranslationEnabled' as const,
                   title: 'AI Automatic Translation Engine',
-                  desc: 'Enable Gemini real-time localization across EN, MN, KK, ZH, and RU.',
+                  desc: 'Enable Gemini translation for workspace content and language catalog drafts.',
                 },
                 {
                   key: 'maintenanceMode' as const,
@@ -835,7 +887,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
         {/* Tab 5: Languages, Translation Cache & Audit Logs */}
         {tab === 'localization' && data && settings && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <div className="lg:col-span-12"><WorkspaceLanguageEditor settings={settings} busy={busyAction === 'languages'} onSave={(language) => saveCatalogEntry('languages', language)} /></div>
+            <div className="lg:col-span-12"><WorkspaceLanguageEditor languages={languages} busy={busyAction === 'languages'} onSave={(language) => saveCatalogEntry('languages', language)} onRemove={(code) => removeCatalogEntry('languages', code)} onTranslate={translateLanguage} /></div>
             <div className="lg:col-span-5 p-5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] space-y-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 text-sm font-semibold">

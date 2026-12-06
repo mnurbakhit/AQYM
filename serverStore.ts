@@ -1,0 +1,1779 @@
+import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import vm from 'vm';
+import { fileURLToPath } from 'url';
+import { GoogleGenAI } from '@google/genai';
+import {
+  PlanLimits,
+  resolvePlanLimits,
+  USAGE_PLAN_CATALOG,
+  UsagePlanId,
+} from './src/data/usagePlans.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const DATA_DIR = path.resolve(__dirname, '.flowcraft-data');
+const STORE_FILE = path.resolve(DATA_DIR, 'store.json');
+
+if (!STORE_FILE.startsWith(DATA_DIR + path.sep)) {
+  throw new Error('Invalid persistence path configuration');
+}
+
+const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+
+export type UserRole = 'super_admin' | 'admin' | 'member';
+export type UserStatus = 'active' | 'suspended';
+export type AppLocale = 'en' | 'mn' | 'kk' | 'zh' | 'ru';
+
+export interface UserUsageCounters {
+  dailyDateKey: string;
+  dailyExecutions: number;
+  dailyAiRequests: number;
+  dailyAiTokens: number;
+  monthKey: string;
+  monthlyExecutions: number;
+  monthlyAiTokens: number;
+}
+
+export interface StoredUser {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  status: UserStatus;
+  plan?: UsagePlanId;
+  customLimits?: Partial<PlanLimits>;
+  preferredLocale?: AppLocale;
+  passwordHash: string;
+  salt: string;
+  createdAt: string;
+}
+
+export interface PublicUser {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  status: UserStatus;
+  plan: UsagePlanId;
+  customLimits?: Partial<PlanLimits>;
+  preferredLocale?: AppLocale;
+  createdAt: string;
+}
+
+export interface PlatformModuleSettings {
+  registrationEnabled: boolean;
+  selfServePlanSwitchEnabled?: boolean;
+  realtimeSchedulerEnabled: boolean;
+  webhookIngestionEnabled: boolean;
+  aiErrorFixerEnabled: boolean;
+  autoTranslationEnabled: boolean;
+  maintenanceMode: boolean;
+  enabledCategories: {
+    trigger: boolean;
+    ai: boolean;
+    integration: boolean;
+    network: boolean;
+    transform: boolean;
+    flow: boolean;
+    utility: boolean;
+  };
+  defaultLanguage: AppLocale;
+  updatedAt: string;
+}
+
+export interface AdminAuditEntry {
+  id: string;
+  timestamp: string;
+  actorEmail: string;
+  action: string;
+  target?: string;
+  details: string;
+}
+
+export interface ServerWorkflowNode {
+  id: string;
+  type: string;
+  name: string;
+  position: { x: number; y: number };
+  disabled?: boolean;
+  parameters: Record<string, unknown>;
+}
+
+export interface ServerWorkflowEdge {
+  id: string;
+  source: string;
+  sourceHandle: string;
+  target: string;
+  targetHandle: string;
+}
+
+export interface ServerWorkflow {
+  id: string;
+  name: string;
+  description: string;
+  flowType?: string;
+  active: boolean;
+  publishedVersion?: number;
+  publishedAt?: string;
+  updatedAt: string;
+  createdAt: string;
+  createdByUserId?: string;
+  createdByName?: string;
+  createdByEmail?: string;
+  nodes: ServerWorkflowNode[];
+  edges: ServerWorkflowEdge[];
+  groups?: unknown[];
+}
+
+export interface ServerCredential {
+  id: string;
+  name: string;
+  provider?: string;
+  type: 'bearer_token' | 'api_key_header' | 'basic_auth';
+  headerName?: string;
+  value: string;
+  username?: string;
+  createdAt: string;
+}
+
+export interface ServerLogEntry {
+  id: string;
+  workflowId: string;
+  workflowName: string;
+  executionId?: string;
+  timestamp: string;
+  source: 'browser' | 'server';
+  level: 'info' | 'success' | 'warn' | 'error';
+  nodeId?: string;
+  nodeName?: string;
+  message: string;
+  durationMs?: number;
+}
+
+export interface ServerDataItem {
+  json: Record<string, unknown>;
+}
+
+export interface ServerNodeExecutionResult {
+  nodeId: string;
+  nodeName: string;
+  nodeType: string;
+  status: 'idle' | 'running' | 'success' | 'error' | 'skipped';
+  startedAt: string;
+  durationMs: number;
+  inputItems: ServerDataItem[];
+  outputByHandle: Record<string, ServerDataItem[]>;
+  error?: string;
+}
+
+export interface ServerExecutionRecord {
+  id: string;
+  workflowId: string;
+  workflowName: string;
+  mode: 'manual' | 'webhook' | 'schedule' | 'single_node';
+  status: 'success' | 'error';
+  startedAt: string;
+  durationMs: number;
+  triggeredByName?: string;
+  nodeResults: Record<string, ServerNodeExecutionResult>;
+  executionOrder: string[];
+  errorMessage?: string;
+}
+
+export interface UserWorkspaceData {
+  workflows: ServerWorkflow[];
+  credentials: ServerCredential[];
+  executions: ServerExecutionRecord[];
+  logs: ServerLogEntry[];
+  lastScheduleRunAt: Record<string, number>;
+  usage?: UserUsageCounters;
+}
+
+interface PersistedStore {
+  users: StoredUser[];
+  workspaces: Record<string, UserWorkspaceData>;
+  platformSettings: PlatformModuleSettings;
+  adminAuditLogs: AdminAuditEntry[];
+  translationCache: Record<string, Record<string, string>>;
+}
+
+function todayDateKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function currentMonthKey(): string {
+  return new Date().toISOString().slice(0, 7);
+}
+
+function emptyUsageCounters(): UserUsageCounters {
+  return {
+    dailyDateKey: todayDateKey(),
+    dailyExecutions: 0,
+    dailyAiRequests: 0,
+    dailyAiTokens: 0,
+    monthKey: currentMonthKey(),
+    monthlyExecutions: 0,
+    monthlyAiTokens: 0,
+  };
+}
+
+function defaultPlatformSettings(): PlatformModuleSettings {
+  return {
+    registrationEnabled: true,
+    selfServePlanSwitchEnabled: true,
+    realtimeSchedulerEnabled: true,
+    webhookIngestionEnabled: true,
+    aiErrorFixerEnabled: true,
+    autoTranslationEnabled: true,
+    maintenanceMode: false,
+    enabledCategories: {
+      trigger: true,
+      ai: true,
+      integration: true,
+      network: true,
+      transform: true,
+      flow: true,
+      utility: true,
+    },
+    defaultLanguage: 'en',
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+let storeCache: PersistedStore | null = null;
+
+function ensureStoreLoaded(): PersistedStore {
+  if (storeCache) return storeCache;
+  try {
+    if (fs.existsSync(STORE_FILE)) {
+      const raw = fs.readFileSync(STORE_FILE, 'utf-8');
+      const parsed = JSON.parse(raw) as Partial<PersistedStore>;
+      const rawUsers = Array.isArray(parsed.users) ? parsed.users : [];
+      const hydratedUsers: StoredUser[] = rawUsers.map((u, idx) => ({
+        ...u,
+        role: u.role || (idx === 0 ? 'super_admin' : 'member'),
+        status: u.status || 'active',
+        plan: u.plan || ((u.role || (idx === 0 ? 'super_admin' : 'member')) === 'super_admin' ? 'pro' : 'free'),
+        preferredLocale: u.preferredLocale || 'en',
+      }));
+      const defSettings = defaultPlatformSettings();
+      storeCache = {
+        users: hydratedUsers,
+        workspaces:
+          parsed.workspaces && typeof parsed.workspaces === 'object'
+            ? parsed.workspaces
+            : {},
+        platformSettings: {
+          ...defSettings,
+          ...(parsed.platformSettings || {}),
+          enabledCategories: {
+            ...defSettings.enabledCategories,
+            ...(parsed.platformSettings?.enabledCategories || {}),
+          },
+        },
+        adminAuditLogs: Array.isArray(parsed.adminAuditLogs) ? parsed.adminAuditLogs : [],
+        translationCache:
+          parsed.translationCache && typeof parsed.translationCache === 'object'
+            ? parsed.translationCache
+            : {},
+      };
+      return storeCache;
+    }
+  } catch {
+    // Fall back to fresh store
+  }
+  storeCache = {
+    users: [],
+    workspaces: {},
+    platformSettings: defaultPlatformSettings(),
+    adminAuditLogs: [],
+    translationCache: {},
+  };
+  return storeCache;
+}
+
+function toPublicUser(user: StoredUser): PublicUser {
+  const defaultPlan: UsagePlanId = user.role === 'super_admin' ? 'pro' : 'free';
+  return {
+    id: user.id,
+    name: user.name,
+    email: user.email,
+    role: user.role || 'member',
+    status: user.status || 'active',
+    plan: user.plan || defaultPlan,
+    ...(user.customLimits ? { customLimits: user.customLimits } : {}),
+    preferredLocale: user.preferredLocale || 'en',
+    createdAt: user.createdAt,
+  };
+}
+
+function recordAudit(actorEmail: string, action: string, details: string, target?: string): void {
+  const store = ensureStoreLoaded();
+  store.adminAuditLogs.unshift({
+    id: `aud_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+    timestamp: new Date().toISOString(),
+    actorEmail,
+    action,
+    ...(target ? { target } : {}),
+    details,
+  });
+  store.adminAuditLogs = store.adminAuditLogs.slice(0, 150);
+}
+
+function saveStore(): void {
+  const store = ensureStoreLoaded();
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const tmpFile = path.resolve(DATA_DIR, `store.${process.pid}.tmp.json`);
+    if (!tmpFile.startsWith(DATA_DIR + path.sep)) return;
+    fs.writeFileSync(tmpFile, JSON.stringify(store, null, 2), 'utf-8');
+    fs.renameSync(tmpFile, STORE_FILE);
+  } catch {
+    // Ignore transient disk write failures
+  }
+}
+
+export function ensureUserUsage(ws: UserWorkspaceData): UserUsageCounters {
+  const today = todayDateKey();
+  const month = currentMonthKey();
+  if (!ws.usage) {
+    ws.usage = emptyUsageCounters();
+    return ws.usage;
+  }
+  if (ws.usage.dailyDateKey !== today) {
+    ws.usage.dailyDateKey = today;
+    ws.usage.dailyExecutions = 0;
+    ws.usage.dailyAiRequests = 0;
+    ws.usage.dailyAiTokens = 0;
+  }
+  if (ws.usage.monthKey !== month) {
+    ws.usage.monthKey = month;
+    ws.usage.monthlyExecutions = 0;
+    ws.usage.monthlyAiTokens = 0;
+  }
+  return ws.usage;
+}
+
+export function getUserEffectiveLimits(user: StoredUser): {
+  plan: UsagePlanId;
+  limits: PlanLimits;
+} {
+  const plan: UsagePlanId = user.plan || (user.role === 'super_admin' ? 'pro' : 'free');
+  return {
+    plan,
+    limits: resolvePlanLimits(plan, user.customLimits),
+  };
+}
+
+export function getOrCreateWorkspace(userId: string): UserWorkspaceData {
+  const store = ensureStoreLoaded();
+  if (!store.workspaces[userId]) {
+    store.workspaces[userId] = {
+      workflows: [],
+      credentials: [],
+      executions: [],
+      logs: [],
+      lastScheduleRunAt: {},
+      usage: emptyUsageCounters(),
+    };
+  }
+  const ws = store.workspaces[userId];
+  if (!ws.lastScheduleRunAt) ws.lastScheduleRunAt = {};
+  if (!ws.logs) ws.logs = [];
+  if (!ws.executions) ws.executions = [];
+  if (!ws.credentials) ws.credentials = [];
+  if (!ws.workflows) ws.workflows = [];
+  ensureUserUsage(ws);
+  return ws;
+}
+
+export function checkExecutionQuota(userId: string): {
+  allowed: boolean;
+  reason?: string;
+  usage: UserUsageCounters;
+  limits: PlanLimits;
+  plan: UsagePlanId;
+} {
+  const store = ensureStoreLoaded();
+  const user = store.users.find((u) => u.id === userId);
+  const ws = getOrCreateWorkspace(userId);
+  const usage = ensureUserUsage(ws);
+  const { plan, limits } = user
+    ? getUserEffectiveLimits(user)
+    : { plan: 'free' as UsagePlanId, limits: resolvePlanLimits('free') };
+
+  if (usage.dailyExecutions >= limits.dailyExecutionsLimit) {
+    return {
+      allowed: false,
+      reason: `Daily execution quota reached (${usage.dailyExecutions}/${limits.dailyExecutionsLimit} on ${plan.toUpperCase()} plan). Upgrade plan in Insights to continue.`,
+      usage,
+      limits,
+      plan,
+    };
+  }
+  return { allowed: true, usage, limits, plan };
+}
+
+export function recordExecutionUsage(userId: string, count = 1): UserUsageCounters {
+  const ws = getOrCreateWorkspace(userId);
+  const usage = ensureUserUsage(ws);
+  usage.dailyExecutions += count;
+  usage.monthlyExecutions += count;
+  saveStore();
+  return usage;
+}
+
+export function checkAiQuota(userId: string): {
+  allowed: boolean;
+  reason?: string;
+  usage: UserUsageCounters;
+  limits: PlanLimits;
+  plan: UsagePlanId;
+} {
+  const store = ensureStoreLoaded();
+  const user = store.users.find((u) => u.id === userId);
+  const ws = getOrCreateWorkspace(userId);
+  const usage = ensureUserUsage(ws);
+  const { plan, limits } = user
+    ? getUserEffectiveLimits(user)
+    : { plan: 'free' as UsagePlanId, limits: resolvePlanLimits('free') };
+
+  if (usage.dailyAiRequests >= limits.dailyAiRequestsLimit) {
+    return {
+      allowed: false,
+      reason: `Daily AI request limit reached (${usage.dailyAiRequests}/${limits.dailyAiRequestsLimit} on ${plan.toUpperCase()} plan).`,
+      usage,
+      limits,
+      plan,
+    };
+  }
+  if (usage.monthlyAiTokens >= limits.monthlyAiTokensLimit) {
+    return {
+      allowed: false,
+      reason: `Monthly AI token budget reached (${usage.monthlyAiTokens.toLocaleString()}/${limits.monthlyAiTokensLimit.toLocaleString()} tokens).`,
+      usage,
+      limits,
+      plan,
+    };
+  }
+  return { allowed: true, usage, limits, plan };
+}
+
+export function recordServerAiUsage(userId: string, totalTokens: number): UserUsageCounters {
+  const ws = getOrCreateWorkspace(userId);
+  const usage = ensureUserUsage(ws);
+  const safeTokens = Math.max(0, Math.round(Number(totalTokens) || 0));
+  usage.dailyAiRequests += 1;
+  usage.dailyAiTokens += safeTokens;
+  usage.monthlyAiTokens += safeTokens;
+  saveStore();
+  return usage;
+}
+
+export function hashPassword(password: string, existingSalt?: string): { hash: string; salt: string } {
+  const salt = existingSalt || crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(password, salt, 64).toString('hex');
+  return { hash, salt };
+}
+
+export function verifyPassword(password: string, salt: string, storedHash: string): boolean {
+  const computed = crypto.scryptSync(password, salt, 64);
+  const storedBuf = Buffer.from(storedHash, 'hex');
+  if (computed.length !== storedBuf.length) return false;
+  return crypto.timingSafeEqual(computed, storedBuf);
+}
+
+export function createSessionToken(user: PublicUser): string {
+  const payload = {
+    sub: user.id,
+    email: user.email,
+    exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
+  };
+  const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(encoded).digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+export function verifySessionToken(token: string): PublicUser | null {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  const expectedSig = crypto
+    .createHmac('sha256', SESSION_SECRET)
+    .update(encoded)
+    .digest('base64url');
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expectedSig);
+  if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf-8')) as {
+      sub?: string;
+      exp?: number;
+    };
+    if (!parsed.sub || !parsed.exp || Date.now() > parsed.exp) return null;
+    const store = ensureStoreLoaded();
+    const user = store.users.find((u) => u.id === parsed.sub);
+    if (!user || user.status === 'suspended') return null;
+    return toPublicUser(user);
+  } catch {
+    return null;
+  }
+}
+
+export function registerUser(
+  name: string,
+  email: string,
+  password: string,
+  preferredLocale: AppLocale = 'en'
+): { user: PublicUser; token: string } | { error: string; status: number } {
+  const store = ensureStoreLoaded();
+  const hasSuperAdmin = store.users.some((u) => u.role === 'super_admin');
+  if (store.users.length > 0 && !store.platformSettings.registrationEnabled) {
+    return {
+      error: 'New account registration is currently disabled by the Super Admin.',
+      status: 403,
+    };
+  }
+
+  const cleanEmail = email.trim().toLowerCase();
+  const cleanName = name.trim();
+  if (!cleanName || cleanName.length < 2) {
+    return { error: 'Please enter your name (at least 2 characters).', status: 400 };
+  }
+  if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return { error: 'Please enter a valid email address.', status: 400 };
+  }
+  if (!password || password.length < 6) {
+    return { error: 'Password must be at least 6 characters long.', status: 400 };
+  }
+
+  if (store.users.some((u) => u.email === cleanEmail)) {
+    return { error: 'An account with this email already exists.', status: 409 };
+  }
+
+  const { hash, salt } = hashPassword(password);
+  const assignedRole: UserRole = !hasSuperAdmin ? 'super_admin' : 'member';
+  const newUser: StoredUser = {
+    id: `usr_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+    name: cleanName.slice(0, 80),
+    email: cleanEmail,
+    role: assignedRole,
+    status: 'active',
+    plan: assignedRole === 'super_admin' ? 'pro' : 'free',
+    preferredLocale,
+    passwordHash: hash,
+    salt,
+    createdAt: new Date().toISOString(),
+  };
+
+  store.users.push(newUser);
+  getOrCreateWorkspace(newUser.id);
+  recordAudit(
+    cleanEmail,
+    assignedRole === 'super_admin' ? 'SUPER_ADMIN_BOOTSTRAP' : 'USER_REGISTERED',
+    assignedRole === 'super_admin'
+      ? 'Initial workspace owner registered as Super Admin (Pro plan)'
+      : 'New member account created (Free plan)',
+    cleanEmail
+  );
+  saveStore();
+
+  const publicUser = toPublicUser(newUser);
+  return { user: publicUser, token: createSessionToken(publicUser) };
+}
+
+export function loginUser(
+  email: string,
+  password: string
+): { user: PublicUser; token: string } | { error: string; status: number } {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail || !password) {
+    return { error: 'Email and password are required.', status: 400 };
+  }
+  const store = ensureStoreLoaded();
+  const user = store.users.find((u) => u.email === cleanEmail);
+  if (!user || !verifyPassword(password, user.salt, user.passwordHash)) {
+    return { error: 'Invalid email or password.', status: 401 };
+  }
+  if (user.status === 'suspended') {
+    return { error: 'This account has been suspended by the Super Admin.', status: 403 };
+  }
+  const publicUser = toPublicUser(user);
+  return { user: publicUser, token: createSessionToken(publicUser) };
+}
+
+export function getPublicPlatformConfig() {
+  const store = ensureStoreLoaded();
+  return {
+    hasSuperAdmin: store.users.some((u) => u.role === 'super_admin'),
+    totalUsers: store.users.length,
+    settings: store.platformSettings,
+  };
+}
+
+export function claimSuperAdminAccess(
+  userId: string,
+  passcode?: string
+): { user: PublicUser; token: string } | { error: string; status: number } {
+  const store = ensureStoreLoaded();
+  const user = store.users.find((u) => u.id === userId);
+  if (!user) return { error: 'User not found.', status: 404 };
+
+  const hasSuperAdmin = store.users.some((u) => u.role === 'super_admin');
+  const envPasscode = (process.env.ADMIN_PASSCODE || '').trim();
+
+  if (envPasscode) {
+    const provided = Buffer.from(String(passcode || ''));
+    const expected = Buffer.from(envPasscode);
+    if (provided.length !== expected.length || !crypto.timingSafeEqual(provided, expected)) {
+      return { error: 'Invalid Super Admin passcode.', status: 403 };
+    }
+  } else if (hasSuperAdmin && user.role !== 'super_admin') {
+    return { error: 'A Super Admin has already been claimed for this workspace.', status: 403 };
+  }
+
+  user.role = 'super_admin';
+  recordAudit(user.email, 'SUPER_ADMIN_CLAIMED', 'User elevated to Super Admin', user.email);
+  saveStore();
+  const publicUser = toPublicUser(user);
+  return { user: publicUser, token: createSessionToken(publicUser) };
+}
+
+export function getPlatformSettings(): PlatformModuleSettings {
+  return ensureStoreLoaded().platformSettings;
+}
+
+export function updatePlatformSettings(
+  actorEmail: string,
+  patch: Partial<PlatformModuleSettings>
+): PlatformModuleSettings {
+  const store = ensureStoreLoaded();
+  const current = store.platformSettings;
+  const next: PlatformModuleSettings = {
+    ...current,
+    ...(typeof patch.registrationEnabled === 'boolean'
+      ? { registrationEnabled: patch.registrationEnabled }
+      : {}),
+    ...(typeof patch.selfServePlanSwitchEnabled === 'boolean'
+      ? { selfServePlanSwitchEnabled: patch.selfServePlanSwitchEnabled }
+      : {}),
+    ...(typeof patch.realtimeSchedulerEnabled === 'boolean'
+      ? { realtimeSchedulerEnabled: patch.realtimeSchedulerEnabled }
+      : {}),
+    ...(typeof patch.webhookIngestionEnabled === 'boolean'
+      ? { webhookIngestionEnabled: patch.webhookIngestionEnabled }
+      : {}),
+    ...(typeof patch.aiErrorFixerEnabled === 'boolean'
+      ? { aiErrorFixerEnabled: patch.aiErrorFixerEnabled }
+      : {}),
+    ...(typeof patch.autoTranslationEnabled === 'boolean'
+      ? { autoTranslationEnabled: patch.autoTranslationEnabled }
+      : {}),
+    ...(typeof patch.maintenanceMode === 'boolean'
+      ? { maintenanceMode: patch.maintenanceMode }
+      : {}),
+    ...(patch.defaultLanguage && ['en', 'mn', 'kk', 'zh', 'ru'].includes(patch.defaultLanguage)
+      ? { defaultLanguage: patch.defaultLanguage }
+      : {}),
+    enabledCategories: {
+      ...current.enabledCategories,
+      ...(patch.enabledCategories && typeof patch.enabledCategories === 'object'
+        ? patch.enabledCategories
+        : {}),
+    },
+    updatedAt: new Date().toISOString(),
+  };
+  store.platformSettings = next;
+  recordAudit(actorEmail, 'SETTINGS_UPDATED', 'Updated platform module & governance settings');
+  saveStore();
+  return next;
+}
+
+function maskEmailForWorkspace(email: string): string {
+  const parts = email.split('@');
+  if (parts.length !== 2) return '***';
+  const local = parts[0];
+  const domain = parts[1];
+  const visible = local.length <= 2 ? local.slice(0, 1) : local.slice(0, 2);
+  return `${visible}***@${domain}`;
+}
+
+export function getInsightsSummary(requestingUser: PublicUser) {
+  const store = ensureStoreLoaded();
+  const me = store.users.find((u) => u.id === requestingUser.id);
+  const meWs = getOrCreateWorkspace(requestingUser.id);
+  const myUsage = ensureUserUsage(meWs);
+  const myEffective = me
+    ? getUserEffectiveLimits(me)
+    : { plan: 'free' as UsagePlanId, limits: resolvePlanLimits('free') };
+
+  const creators = store.users.map((u) => {
+    const ws = getOrCreateWorkspace(u.id);
+    const usage = ensureUserUsage(ws);
+    const { plan, limits } = getUserEffectiveLimits(u);
+    const lastExec = ws.executions[0]?.startedAt;
+    const lastWf = ws.workflows.reduce<string | undefined>((latest, wf) => {
+      if (!latest || wf.updatedAt > latest) return wf.updatedAt;
+      return latest;
+    }, undefined);
+    const lastActiveAt =
+      lastExec && lastWf ? (lastExec > lastWf ? lastExec : lastWf) : lastExec || lastWf;
+
+    return {
+      userId: u.id,
+      name: u.name,
+      email:
+        requestingUser.role === 'super_admin' || u.id === requestingUser.id
+          ? u.email
+          : maskEmailForWorkspace(u.email),
+      role: u.role || 'member',
+      status: u.status || 'active',
+      plan,
+      limits,
+      usage,
+      workflowCount: ws.workflows.length,
+      publishedCount: ws.workflows.filter((w) => w.active).length,
+      totalExecutions: ws.executions.length,
+      errorCount: ws.executions.filter((e) => e.status === 'error').length,
+      lastActiveAt,
+      createdAt: u.createdAt,
+    };
+  });
+
+  return {
+    currentUser: me ? toPublicUser(me) : requestingUser,
+    currentPlan: myEffective.plan,
+    limits: myEffective.limits,
+    usage: myUsage,
+    plans: USAGE_PLAN_CATALOG,
+    selfServePlanSwitchEnabled: store.platformSettings.selfServePlanSwitchEnabled !== false,
+    creators,
+  };
+}
+
+export function changeUserPlan(
+  actor: PublicUser,
+  targetUserId: string,
+  plan: UsagePlanId,
+  customLimits?: Partial<PlanLimits>
+): { user: PublicUser; limits: PlanLimits } | { error: string; status: number } {
+  const store = ensureStoreLoaded();
+  if (!['free', 'starter', 'pro', 'enterprise'].includes(plan)) {
+    return { error: 'Invalid usage plan tier.', status: 400 };
+  }
+  const target = store.users.find((u) => u.id === targetUserId);
+  if (!target) return { error: 'User not found.', status: 404 };
+
+  const isAdmin = actor.role === 'super_admin';
+  const isSelf = actor.id === targetUserId;
+  if (!isAdmin) {
+    if (!isSelf) {
+      return { error: 'Only Super Admin can change another user plan.', status: 403 };
+    }
+    if (store.platformSettings.selfServePlanSwitchEnabled === false) {
+      return {
+        error: 'Plan upgrades are currently managed by your Workspace Super Admin.',
+        status: 403,
+      };
+    }
+  }
+
+  target.plan = plan;
+  if (isAdmin && customLimits && typeof customLimits === 'object') {
+    target.customLimits = customLimits;
+  } else if (!isAdmin) {
+    delete target.customLimits;
+  }
+
+  const effective = getUserEffectiveLimits(target);
+  recordAudit(
+    actor.email,
+    'PLAN_UPDATED',
+    `Assigned ${plan.toUpperCase()} usage limits plan to ${target.name}`,
+    target.email
+  );
+  saveStore();
+  return { user: toPublicUser(target), limits: effective.limits };
+}
+
+export function getAdminOverview() {
+  const store = ensureStoreLoaded();
+  const usersSummary = store.users.map((u) => {
+    const ws = getOrCreateWorkspace(u.id);
+    const usage = ensureUserUsage(ws);
+    const { plan, limits } = getUserEffectiveLimits(u);
+    return {
+      user: toPublicUser(u),
+      plan,
+      limits,
+      usage,
+      workflowCount: ws.workflows.length,
+      publishedCount: ws.workflows.filter((w) => w.active).length,
+      executionCount: ws.executions.length,
+      errorCount: ws.executions.filter((e) => e.status === 'error').length,
+      credentialCount: ws.credentials.length,
+    };
+  });
+
+  const globalWorkflows: {
+    userId: string;
+    ownerName: string;
+    ownerEmail: string;
+    workflow: ServerWorkflow;
+  }[] = [];
+  const globalExecutions: ServerExecutionRecord[] = [];
+  let totalErrors = 0;
+
+  for (const u of store.users) {
+    const ws = store.workspaces[u.id];
+    if (!ws) continue;
+    for (const wf of ws.workflows) {
+      globalWorkflows.push({
+        userId: u.id,
+        ownerName: u.name,
+        ownerEmail: u.email,
+        workflow: wf,
+      });
+    }
+    for (const ex of ws.executions) {
+      globalExecutions.push(ex);
+      if (ex.status === 'error') totalErrors++;
+    }
+  }
+
+  globalExecutions.sort(
+    (a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime()
+  );
+
+  const translationCacheCounts: Record<string, number> = {};
+  for (const [loc, dict] of Object.entries(store.translationCache || {})) {
+    translationCacheCounts[loc] = Object.keys(dict || {}).length;
+  }
+
+  return {
+    metrics: {
+      totalUsers: store.users.length,
+      activeUsers: store.users.filter((u) => u.status !== 'suspended').length,
+      totalWorkflows: globalWorkflows.length,
+      publishedWorkflows: globalWorkflows.filter((g) => g.workflow.active).length,
+      totalExecutions: globalExecutions.length,
+      totalErrors,
+      totalCredentials: usersSummary.reduce((s, u) => s + u.credentialCount, 0),
+    },
+    users: usersSummary,
+    workflows: globalWorkflows.slice(0, 80),
+    recentExecutions: globalExecutions.slice(0, 40),
+    auditLogs: store.adminAuditLogs.slice(0, 60),
+    platformSettings: store.platformSettings,
+    translationCacheCounts,
+  };
+}
+
+export function adminUpdateUser(
+  actor: PublicUser,
+  targetUserId: string,
+  patch: {
+    role?: UserRole;
+    status?: UserStatus;
+    name?: string;
+    plan?: UsagePlanId;
+    customLimits?: Partial<PlanLimits>;
+  }
+): { user: PublicUser } | { error: string; status: number } {
+  const store = ensureStoreLoaded();
+  const target = store.users.find((u) => u.id === targetUserId);
+  if (!target) return { error: 'User not found.', status: 404 };
+
+  if (target.id === actor.id) {
+    if (patch.role && patch.role !== 'super_admin') {
+      return { error: 'You cannot demote your own Super Admin account.', status: 400 };
+    }
+    if (patch.status === 'suspended') {
+      return { error: 'You cannot suspend your own account.', status: 400 };
+    }
+  }
+
+  if (patch.role && ['super_admin', 'admin', 'member'].includes(patch.role)) {
+    target.role = patch.role;
+  }
+  if (patch.status && ['active', 'suspended'].includes(patch.status)) {
+    target.status = patch.status;
+  }
+  if (patch.plan && ['free', 'starter', 'pro', 'enterprise'].includes(patch.plan)) {
+    target.plan = patch.plan;
+  }
+  if (patch.customLimits && typeof patch.customLimits === 'object') {
+    target.customLimits = patch.customLimits;
+  }
+  if (typeof patch.name === 'string' && patch.name.trim().length >= 2) {
+    target.name = patch.name.trim().slice(0, 80);
+  }
+
+  recordAudit(
+    actor.email,
+    'USER_UPDATED',
+    `Updated role=${target.role}, status=${target.status}, plan=${target.plan || 'free'}`,
+    target.email
+  );
+  saveStore();
+  return { user: toPublicUser(target) };
+}
+
+export function adminDeleteUser(
+  actor: PublicUser,
+  targetUserId: string
+): { deleted: boolean } | { error: string; status: number } {
+  const store = ensureStoreLoaded();
+  if (targetUserId === actor.id) {
+    return { error: 'You cannot delete your own active Super Admin account.', status: 400 };
+  }
+  const idx = store.users.findIndex((u) => u.id === targetUserId);
+  if (idx === -1) return { error: 'User not found.', status: 404 };
+  const removed = store.users[idx];
+  store.users.splice(idx, 1);
+  delete store.workspaces[targetUserId];
+  recordAudit(actor.email, 'USER_DELETED', 'Removed user account and workspace', removed.email);
+  saveStore();
+  return { deleted: true };
+}
+
+export function adminToggleUserWorkflow(
+  actor: PublicUser,
+  targetUserId: string,
+  workflowId: string,
+  active: boolean
+): { workflow: ServerWorkflow } | { error: string; status: number } {
+  const store = ensureStoreLoaded();
+  const ws = store.workspaces[targetUserId];
+  if (!ws) return { error: 'Workspace not found.', status: 404 };
+  const wf = ws.workflows.find((w) => w.id === workflowId);
+  if (!wf) return { error: 'Workflow not found.', status: 404 };
+  wf.active = active;
+  wf.updatedAt = new Date().toISOString();
+  recordAudit(
+    actor.email,
+    active ? 'WORKFLOW_PUBLISHED_BY_ADMIN' : 'WORKFLOW_PAUSED_BY_ADMIN',
+    `${active ? 'Published' : 'Paused'} "${wf.name}"`,
+    wf.id
+  );
+  saveStore();
+  return { workflow: wf };
+}
+
+export function getCachedTranslations(locale: string): Record<string, string> {
+  const store = ensureStoreLoaded();
+  return store.translationCache[locale] || {};
+}
+
+export function saveCachedTranslations(locale: string, pairs: Record<string, string>): void {
+  const store = ensureStoreLoaded();
+  if (!store.translationCache[locale]) {
+    store.translationCache[locale] = {};
+  }
+  Object.assign(store.translationCache[locale], pairs);
+  saveStore();
+}
+
+export function clearTranslationCache(actorEmail: string, locale?: string): void {
+  const store = ensureStoreLoaded();
+  if (locale) {
+    delete store.translationCache[locale];
+  } else {
+    store.translationCache = {};
+  }
+  recordAudit(
+    actorEmail,
+    'TRANSLATION_CACHE_CLEARED',
+    locale ? `Cleared translation cache for ${locale}` : 'Cleared all translation caches'
+  );
+  saveStore();
+}
+
+export function syncUserWorkspace(
+  userId: string,
+  payload: {
+    workflows?: ServerWorkflow[];
+    credentials?: ServerCredential[];
+    executions?: ServerExecutionRecord[];
+    logs?: ServerLogEntry[];
+  }
+): UserWorkspaceData {
+  const store = ensureStoreLoaded();
+  const owner = store.users.find((u) => u.id === userId);
+  const ws = getOrCreateWorkspace(userId);
+  const { limits } = owner
+    ? getUserEffectiveLimits(owner)
+    : { limits: resolvePlanLimits('free') };
+
+  if (Array.isArray(payload.workflows)) {
+    let publishedSeen = 0;
+    ws.workflows = payload.workflows.slice(0, limits.maxWorkflows).map((wf) => {
+      let nextActive = Boolean(wf.active);
+      if (nextActive) {
+        if (publishedSeen >= limits.maxPublishedWorkflows) {
+          nextActive = false;
+        } else {
+          publishedSeen += 1;
+        }
+      }
+      return {
+        ...wf,
+        active: nextActive,
+        createdByUserId: wf.createdByUserId || owner?.id || userId,
+        createdByName: wf.createdByName || owner?.name || 'Workspace Owner',
+        createdByEmail: wf.createdByEmail || owner?.email,
+      };
+    });
+  }
+  if (Array.isArray(payload.credentials)) {
+    ws.credentials = payload.credentials.slice(0, 100);
+  }
+  if (Array.isArray(payload.executions)) {
+    const merged = [...payload.executions, ...ws.executions];
+    const seen = new Set<string>();
+    ws.executions = merged
+      .filter((e) => {
+        if (!e?.id || seen.has(e.id)) return false;
+        seen.add(e.id);
+        return true;
+      })
+      .sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime())
+      .slice(0, 60);
+  }
+  if (Array.isArray(payload.logs)) {
+    const merged = [...payload.logs, ...ws.logs];
+    const seen = new Set<string>();
+    ws.logs = merged
+      .filter((l) => {
+        if (!l?.id || seen.has(l.id)) return false;
+        seen.add(l.id);
+        return true;
+      })
+      .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+      .slice(0, 200);
+  }
+  saveStore();
+  return ws;
+}
+
+export function clearUserLogs(userId: string, workflowId?: string): ServerLogEntry[] {
+  const ws = getOrCreateWorkspace(userId);
+  ws.logs = workflowId ? ws.logs.filter((l) => l.workflowId !== workflowId) : [];
+  saveStore();
+  return ws.logs;
+}
+
+// ============================================================================
+// SERVER-SIDE 24/7 REALTIME BACKGROUND WORKFLOW ENGINE
+// ============================================================================
+
+export function isBlockedHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  if (
+    lower === 'localhost' ||
+    lower === '127.0.0.1' ||
+    lower === '0.0.0.0' ||
+    lower === '::1' ||
+    lower.endsWith('.local') ||
+    lower.endsWith('.internal')
+  ) {
+    return true;
+  }
+  const ipv4Match = lower.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const a = Number(ipv4Match[1]);
+    const b = Number(ipv4Match[2]);
+    if (
+      a === 10 ||
+      a === 127 ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168) ||
+      (a === 169 && b === 254) ||
+      a === 0
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function serverSafeFetch(args: {
+  url: string;
+  method?: string;
+  headers?: Record<string, string>;
+  body?: unknown;
+}): Promise<{ status: number; statusText: string; data: unknown }> {
+  const parsedUrl = new URL(args.url.trim());
+  if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+    throw new Error('Only http:// and https:// URLs are allowed.');
+  }
+  if (isBlockedHostname(parsedUrl.hostname)) {
+    throw new Error('Private or loopback addresses are blocked.');
+  }
+  const safeMethod = String(args.method || 'GET').toUpperCase();
+  const outboundHeaders: Record<string, string> = {
+    Accept: 'application/json, text/plain, */*',
+    'User-Agent': 'Flowcraft-Realtime-Worker/1.0',
+    ...(args.headers || {}),
+  };
+  const init: RequestInit = {
+    method: safeMethod,
+    headers: outboundHeaders,
+    signal: AbortSignal.timeout(12000),
+  };
+  if (safeMethod !== 'GET' && safeMethod !== 'HEAD' && args.body !== undefined && args.body !== null && args.body !== '') {
+    init.body = typeof args.body === 'string' ? args.body : JSON.stringify(args.body);
+    if (!outboundHeaders['Content-Type']) outboundHeaders['Content-Type'] = 'application/json';
+  }
+  const res = await fetch(parsedUrl.toString(), init);
+  const raw = await res.text();
+  let data: unknown = raw;
+  try {
+    data = JSON.parse(raw);
+  } catch {
+    data = raw;
+  }
+  if (res.status >= 400) {
+    throw new Error(`HTTP ${res.status} ${res.statusText}`.trim());
+  }
+  return { status: res.status, statusText: res.statusText, data };
+}
+
+function getPathVal(obj: unknown, expr: string): unknown {
+  const parts = expr.replace(/\[(\d+)\]/g, '.$1').split('.').filter(Boolean);
+  let cur: unknown = obj;
+  for (const part of parts) {
+    if (cur === null || cur === undefined || typeof cur !== 'object') return undefined;
+    cur = (cur as Record<string, unknown>)[part];
+  }
+  return cur;
+}
+
+function resolveExpr(
+  tpl: unknown,
+  item: ServerDataItem,
+  idx: number,
+  byName: Record<string, ServerDataItem[]>
+): unknown {
+  if (typeof tpl !== 'string' || !tpl.includes('{{')) return tpl;
+  const evalSingle = (raw: string): unknown => {
+    const clean = raw.trim();
+    if (clean === '$json') return item.json;
+    if (clean.startsWith('$json.')) return getPathVal(item.json, clean.slice(6));
+    if (clean.startsWith('$input.item.json.')) return getPathVal(item.json, clean.slice(17));
+    const nodeMatch = clean.match(/^\$\(['"](.+?)['"]\)\.item\.json\.(.+)$/);
+    if (nodeMatch) {
+      const target = byName[nodeMatch[1]];
+      return getPathVal(target?.[idx]?.json ?? target?.[0]?.json, nodeMatch[2]);
+    }
+    return undefined;
+  };
+  const exact = tpl.match(/^\{\{([\s\S]+?)\}\}$/);
+  if (exact) return evalSingle(exact[1]);
+  return tpl.replace(/\{\{([\s\S]+?)\}\}/g, (_m, inner) => {
+    const v = evalSingle(inner);
+    if (v === undefined || v === null) return '';
+    return typeof v === 'object' ? JSON.stringify(v) : String(v);
+  });
+}
+
+function evalCondition(left: unknown, op: string, right: unknown): boolean {
+  const ls = left === undefined || left === null ? '' : String(left);
+  const rs = right === undefined || right === null ? '' : String(right);
+  switch (op) {
+    case 'equals':
+      return ls === rs;
+    case 'not_equals':
+      return ls !== rs;
+    case 'contains':
+      return ls.toLowerCase().includes(rs.toLowerCase());
+    case 'not_contains':
+      return !ls.toLowerCase().includes(rs.toLowerCase());
+    case 'gt':
+      return Number(left) > Number(right);
+    case 'gte':
+      return Number(left) >= Number(right);
+    case 'lt':
+      return Number(left) < Number(right);
+    case 'lte':
+      return Number(left) <= Number(right);
+    case 'is_empty':
+      return ls.trim() === '';
+    case 'not_empty':
+      return ls.trim() !== '';
+    default:
+      return false;
+  }
+}
+
+const TRIGGER_TYPES = new Set(['manual_trigger', 'webhook', 'schedule']);
+
+async function executeServerNode(
+  node: ServerWorkflowNode,
+  inputItems: ServerDataItem[],
+  credentials: ServerCredential[],
+  byName: Record<string, ServerDataItem[]>,
+  getAiClient: () => GoogleGenAI | null,
+  webhookPayload?: unknown
+): Promise<Record<string, ServerDataItem[]>> {
+  const params = node.parameters || {};
+  if (node.disabled) return { main: inputItems };
+
+  const findCred = () => credentials.find((c) => c.id === String(params.credentialId || ''));
+
+  switch (node.type) {
+    case 'schedule':
+      return {
+        main: [
+          {
+            json: {
+              triggeredAt: new Date().toISOString(),
+              runtime: 'server-realtime',
+              interval: `${String(params.intervalValue || 15)} ${String(params.intervalUnit || 'minutes')}`,
+            },
+          },
+        ],
+      };
+
+    case 'manual_trigger':
+      return {
+        main: [{ json: { triggeredAt: new Date().toISOString(), runtime: 'server-realtime' } }],
+      };
+
+    case 'webhook': {
+      const payload = webhookPayload !== undefined ? webhookPayload : {};
+      const arr = Array.isArray(payload) ? payload : [payload];
+      return {
+        main: arr.map((e) => ({
+          json:
+            typeof e === 'object' && e !== null
+              ? (e as Record<string, unknown>)
+              : { body: e },
+        })),
+      };
+    }
+
+    case 'http_request': {
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const outItems: ServerDataItem[] = [];
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const url = String(resolveExpr(String(params.url || ''), item, i, byName));
+        const res = await serverSafeFetch({
+          url,
+          method: String(params.method || 'GET'),
+        });
+        if (params.wrapArrayAsItems !== false && Array.isArray(res.data)) {
+          for (const entry of res.data) {
+            outItems.push({
+              json:
+                typeof entry === 'object' && entry !== null
+                  ? (entry as Record<string, unknown>)
+                  : { value: entry },
+            });
+          }
+        } else {
+          outItems.push({
+            json:
+              typeof res.data === 'object' && res.data !== null
+                ? (res.data as Record<string, unknown>)
+                : { data: res.data },
+          });
+        }
+      }
+      return { main: outItems };
+    }
+
+    case 'code': {
+      const jsCode = String(params.jsCode || 'return items;');
+      const sandbox = {
+        items: JSON.parse(JSON.stringify(inputItems)),
+        $input: {
+          all: () => JSON.parse(JSON.stringify(inputItems)),
+          first: () => JSON.parse(JSON.stringify(inputItems[0] || { json: {} })),
+        },
+        $json: JSON.parse(JSON.stringify(inputItems[0]?.json || {})),
+        Date,
+        Math,
+        JSON,
+      };
+      const script = new vm.Script(`(function() {\n${jsCode}\n})()`);
+      const result = script.runInNewContext(sandbox, { timeout: 1000 });
+      if (Array.isArray(result)) {
+        return {
+          main: result.map((r) =>
+            r && typeof r === 'object' && 'json' in r
+              ? { json: (r as ServerDataItem).json }
+              : { json: (typeof r === 'object' && r !== null ? r : { value: r }) as Record<string, unknown> }
+          ),
+        };
+      }
+      if (result && typeof result === 'object') {
+        return { main: [{ json: result as Record<string, unknown> }] };
+      }
+      return { main: inputItems };
+    }
+
+    case 'set_fields': {
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const assignments = Array.isArray(params.assignments)
+        ? (params.assignments as { name: string; type: string; value: string }[])
+        : [];
+      const keepOnlySet = Boolean(params.keepOnlySet);
+      return {
+        main: itemsToProcess.map((item, idx) => {
+          const nextJson: Record<string, unknown> = keepOnlySet ? {} : { ...item.json };
+          for (const a of assignments) {
+            if (!a.name) continue;
+            const resolved = resolveExpr(a.value, item, idx, byName);
+            nextJson[a.name] = a.type === 'number' ? Number(resolved) : resolved;
+          }
+          return { json: nextJson };
+        }),
+      };
+    }
+
+    case 'if': {
+      const trueItems: ServerDataItem[] = [];
+      const falseItems: ServerDataItem[] = [];
+      inputItems.forEach((item, idx) => {
+        const left = resolveExpr(String(params.leftValue || ''), item, idx, byName);
+        const right = resolveExpr(String(params.rightValue || ''), item, idx, byName);
+        if (evalCondition(left, String(params.operator || 'equals'), right)) {
+          trueItems.push(item);
+        } else {
+          falseItems.push(item);
+        }
+      });
+      return { true: trueItems, false: falseItems };
+    }
+
+    case 'filter': {
+      return {
+        main: inputItems.filter((item, idx) => {
+          const left = resolveExpr(String(params.leftValue || ''), item, idx, byName);
+          const right = resolveExpr(String(params.rightValue || ''), item, idx, byName);
+          return evalCondition(left, String(params.operator || 'not_empty'), right);
+        }),
+      };
+    }
+
+    case 'ai_text': {
+      const ai = getAiClient();
+      if (!ai) throw new Error('Gemini API key is not configured.');
+      const model =
+        params.model === 'gemini-3.1-flash-lite' ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen';
+      const outputField = String(params.outputField || 'aiResponse');
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const outItems: ServerDataItem[] = [];
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const prompt = String(resolveExpr(String(params.prompt || ''), item, i, byName));
+        const systemPrompt = String(resolveExpr(String(params.systemPrompt || ''), item, i, byName));
+        let responseText = '';
+        let lastErr: unknown;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            const response = await ai.models.generateContent({
+              model,
+              contents: prompt,
+              ...(systemPrompt ? { config: { systemInstruction: systemPrompt } } : {}),
+            });
+            responseText = (response.text ?? '').trim();
+            lastErr = null;
+            break;
+          } catch (err) {
+            lastErr = err;
+            const msg = err instanceof Error ? err.message : String(err || '');
+            const retryable =
+              /429|500|502|503|504|fetch failed|ECONNRESET|ETIMEDOUT|<!doctype/i.test(msg) &&
+              !/prepayment credits|API_KEY_INVALID|PERMISSION_DENIED/i.test(msg);
+            if (!retryable || attempt === 2) break;
+            await new Promise((r) => setTimeout(r, 500 * Math.pow(2, attempt)));
+          }
+        }
+        if (lastErr) {
+          const raw = lastErr instanceof Error ? lastErr.message : String(lastErr);
+          if (/^\s*<!doctype|^\s*<html/i.test(raw)) {
+            throw new Error('AI upstream gateway returned HTML instead of JSON.');
+          }
+          throw lastErr instanceof Error ? lastErr : new Error(raw);
+        }
+        outItems.push({
+          json: {
+            ...item.json,
+            [outputField]: responseText,
+          },
+        });
+      }
+      return { main: outItems };
+    }
+
+    case 'telegram': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select a Telegram Bot Token credential.');
+      const token = cred.value.trim();
+      const targetMode = String(
+        params.targetMode || (String(params.chatId || '').trim() ? 'specific_chat' : 'bot_dm_latest')
+      );
+      let chatIds: string[] = [];
+      if (targetMode === 'bot_dm_latest' || targetMode === 'bot_dm_all') {
+        const upd = await serverSafeFetch({
+          url: `https://api.telegram.org/bot${token}/getUpdates`,
+          method: 'GET',
+        });
+        const list = ((upd.data as { result?: Record<string, unknown>[] })?.result || []);
+        const seen = new Set<string>();
+        for (let i = list.length - 1; i >= 0; i--) {
+          const msg = (list[i] as { message?: { chat?: { id?: number | string; type?: string } } }).message;
+          if (msg?.chat?.type === 'private' && msg.chat.id !== undefined) {
+            const cid = String(msg.chat.id);
+            if (!seen.has(cid)) {
+              seen.add(cid);
+              chatIds.push(cid);
+            }
+          }
+        }
+        if (chatIds.length === 0) throw new Error('No Bot DM users found in getUpdates.');
+        if (targetMode === 'bot_dm_latest') chatIds = [chatIds[0]];
+      } else {
+        const cid = String(params.chatId || '').trim();
+        if (!cid) throw new Error('Telegram Chat ID is required.');
+        chatIds = [cid];
+      }
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const out: ServerDataItem[] = [];
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const text = String(resolveExpr(String(params.text || ''), itemsToProcess[i], i, byName));
+        for (const cid of chatIds) {
+          const res = await serverSafeFetch({
+            url: `https://api.telegram.org/bot${token}/sendMessage`,
+            method: 'POST',
+            body: { chat_id: cid, text },
+          });
+          out.push({ json: res.data as Record<string, unknown> });
+        }
+      }
+      return { main: out };
+    }
+
+    case 'discord':
+    case 'slack_webhook': {
+      const webhookUrl = String(params.webhookUrl || '').trim();
+      if (!webhookUrl) throw new Error('Webhook URL is required.');
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const text = String(
+          resolveExpr(String(params.content || params.message || ''), itemsToProcess[i], i, byName)
+        );
+        await serverSafeFetch({
+          url: webhookUrl,
+          method: 'POST',
+          body: node.type === 'discord' ? { content: text } : { text },
+        });
+      }
+      return { main: itemsToProcess };
+    }
+
+    default:
+      return { main: inputItems };
+  }
+}
+
+export async function runPublishedWorkflowOnServer(args: {
+  userId: string;
+  workflow: ServerWorkflow;
+  mode: 'schedule' | 'webhook';
+  getAiClient: () => GoogleGenAI | null;
+  webhookPayload?: unknown;
+}): Promise<ServerExecutionRecord> {
+  const { userId, workflow, mode, getAiClient, webhookPayload } = args;
+  const ws = getOrCreateWorkspace(userId);
+  const startedMs = Date.now();
+  const startedAt = new Date().toISOString();
+  const execId = `bg_exec_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
+
+  const executable = workflow.nodes.filter((n) => n.type !== 'sticky_note');
+  const nodeMap = new Map(executable.map((n) => [n.id, n]));
+  const triggers = executable.filter((n) => TRIGGER_TYPES.has(n.type));
+  const startNodes = triggers.length > 0 ? triggers : executable.slice(0, 1);
+
+  const nodeResults: Record<string, ServerNodeExecutionResult> = {};
+  const byName: Record<string, ServerDataItem[]> = {};
+  const executionOrder: string[] = [];
+  const visited = new Set<string>();
+  const queue = startNodes.map((n) => n.id);
+  let overallError: string | undefined;
+
+  const pushLog = (entry: Omit<ServerLogEntry, 'id' | 'workflowId' | 'workflowName' | 'executionId' | 'source'>) => {
+    ws.logs.unshift({
+      id: `log_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      workflowId: workflow.id,
+      workflowName: workflow.name,
+      executionId: execId,
+      source: 'server',
+      ...entry,
+    });
+  };
+
+  pushLog({
+    timestamp: startedAt,
+    level: 'info',
+    message: `Always-on ${mode} trigger started "${workflow.name}"`,
+  });
+
+  while (queue.length > 0) {
+    const currentId = queue.shift()!;
+    if (visited.has(currentId)) continue;
+    const node = nodeMap.get(currentId);
+    if (!node) continue;
+
+    const incomingEdges = workflow.edges.filter((e) => e.target === currentId);
+    const pendingUpstream = incomingEdges.some(
+      (e) => !visited.has(e.source) && queue.includes(e.source)
+    );
+    if (pendingUpstream) {
+      queue.push(currentId);
+      continue;
+    }
+
+    visited.add(currentId);
+    executionOrder.push(currentId);
+
+    const combinedInputs: ServerDataItem[] = [];
+    for (const edge of incomingEdges) {
+      const up = nodeResults[edge.source];
+      if (!up || up.status === 'error' || up.status === 'skipped') continue;
+      combinedInputs.push(...(up.outputByHandle[edge.sourceHandle] ?? []));
+    }
+
+    if (!TRIGGER_TYPES.has(node.type) && incomingEdges.length > 0 && combinedInputs.length === 0) {
+      nodeResults[node.id] = {
+        nodeId: node.id,
+        nodeName: node.name,
+        nodeType: node.type,
+        status: 'skipped',
+        startedAt: new Date().toISOString(),
+        durationMs: 0,
+        inputItems: [],
+        outputByHandle: {},
+      };
+      continue;
+    }
+
+    const nStart = Date.now();
+    const nStartedAt = new Date().toISOString();
+    try {
+      const outputByHandle = await executeServerNode(
+        node,
+        combinedInputs,
+        ws.credentials,
+        byName,
+        getAiClient,
+        TRIGGER_TYPES.has(node.type) ? webhookPayload : undefined
+      );
+      const nDur = Date.now() - nStart;
+      nodeResults[node.id] = {
+        nodeId: node.id,
+        nodeName: node.name,
+        nodeType: node.type,
+        status: 'success',
+        startedAt: nStartedAt,
+        durationMs: nDur,
+        inputItems: combinedInputs,
+        outputByHandle,
+      };
+      byName[node.name] = Object.values(outputByHandle).flat();
+
+      const outCount = byName[node.name].length;
+      pushLog({
+        timestamp: new Date().toISOString(),
+        level: 'success',
+        nodeId: node.id,
+        nodeName: node.name,
+        durationMs: nDur,
+        message: `${node.name} produced ${outCount} ${outCount === 1 ? 'item' : 'items'}`,
+      });
+
+      for (const edge of workflow.edges.filter((e) => e.source === node.id)) {
+        if (!visited.has(edge.target) && !queue.includes(edge.target)) {
+          queue.push(edge.target);
+        }
+      }
+    } catch (err) {
+      const nDur = Date.now() - nStart;
+      const msg = err instanceof Error ? err.message : 'Node execution failed';
+      overallError = `${node.name}: ${msg}`;
+      nodeResults[node.id] = {
+        nodeId: node.id,
+        nodeName: node.name,
+        nodeType: node.type,
+        status: 'error',
+        startedAt: nStartedAt,
+        durationMs: nDur,
+        inputItems: combinedInputs,
+        outputByHandle: {},
+        error: msg,
+      };
+      pushLog({
+        timestamp: new Date().toISOString(),
+        level: 'error',
+        nodeId: node.id,
+        nodeName: node.name,
+        durationMs: nDur,
+        message: `${node.name} failed: ${msg}`,
+      });
+      break;
+    }
+  }
+
+  const store = ensureStoreLoaded();
+  const owner = store.users.find((u) => u.id === userId);
+  const record: ServerExecutionRecord = {
+    id: execId,
+    workflowId: workflow.id,
+    workflowName: workflow.name,
+    mode,
+    status: overallError ? 'error' : 'success',
+    startedAt,
+    durationMs: Date.now() - startedMs,
+    triggeredByName: workflow.createdByName || owner?.name || '24/7 Server',
+    nodeResults,
+    executionOrder,
+    errorMessage: overallError,
+  };
+
+  const usage = ensureUserUsage(ws);
+  usage.dailyExecutions += 1;
+  usage.monthlyExecutions += 1;
+
+  ws.executions.unshift(record);
+  ws.executions = ws.executions.slice(0, 60);
+  ws.logs = ws.logs.slice(0, 200);
+  saveStore();
+  return record;
+}
+
+function getScheduleIntervalMs(node: ServerWorkflowNode): number {
+  const val = Math.max(1, Number(node.parameters?.intervalValue || 15));
+  const unit = String(node.parameters?.intervalUnit || 'minutes');
+  if (unit === 'seconds') return Math.max(10000, val * 1000);
+  if (unit === 'minutes') return val * 60 * 1000;
+  if (unit === 'hours') return val * 60 * 60 * 1000;
+  if (unit === 'days') return val * 24 * 60 * 60 * 1000;
+  return 15 * 60 * 1000;
+}
+
+const runningScheduleKeys = new Set<string>();
+
+export async function runSchedulerTickNow(
+  getAiClient: () => GoogleGenAI | null
+): Promise<number> {
+  const store = ensureStoreLoaded();
+  if (store.platformSettings.maintenanceMode || !store.platformSettings.realtimeSchedulerEnabled) {
+    return 0;
+  }
+  const now = Date.now();
+  let started = 0;
+
+  for (const [userId, ws] of Object.entries(store.workspaces)) {
+    const owner = store.users.find((u) => u.id === userId);
+    if (owner?.status === 'suspended') continue;
+    const quota = checkExecutionQuota(userId);
+    if (!quota.allowed) continue;
+
+    for (const wf of ws.workflows) {
+      if (!wf.active) continue;
+      const scheduleNode = wf.nodes.find((n) => n.type === 'schedule' && !n.disabled);
+      if (!scheduleNode) continue;
+
+      const intervalMs = Math.max(
+        quota.limits.minScheduleIntervalSeconds * 1000,
+        getScheduleIntervalMs(scheduleNode)
+      );
+      const lastRun = ws.lastScheduleRunAt[wf.id] || 0;
+      if (now - lastRun < intervalMs) continue;
+
+      const lockKey = `${userId}:${wf.id}`;
+      if (runningScheduleKeys.has(lockKey)) continue;
+      runningScheduleKeys.add(lockKey);
+      ws.lastScheduleRunAt[wf.id] = now;
+      started++;
+
+      runPublishedWorkflowOnServer({
+        userId,
+        workflow: wf,
+        mode: 'schedule',
+        getAiClient,
+      })
+        .catch(() => {
+          // Errors are recorded in logs & executions
+        })
+        .finally(() => {
+          runningScheduleKeys.delete(lockKey);
+        });
+    }
+  }
+  return started;
+}
+
+export function startRealtimeBackgroundScheduler(getAiClient: () => GoogleGenAI | null): void {
+  setInterval(() => {
+    runSchedulerTickNow(getAiClient).catch(() => {
+      // Ignore tick failures
+    });
+  }, 5000);
+}
+
+export async function triggerPublishedWebhooksOnServer(
+  hookId: string,
+  payload: unknown,
+  getAiClient: () => GoogleGenAI | null
+): Promise<number> {
+  const store = ensureStoreLoaded();
+  if (store.platformSettings.maintenanceMode || !store.platformSettings.webhookIngestionEnabled) {
+    return 0;
+  }
+  let triggered = 0;
+  for (const [userId, ws] of Object.entries(store.workspaces)) {
+    const owner = store.users.find((u) => u.id === userId);
+    if (owner?.status === 'suspended') continue;
+    const quota = checkExecutionQuota(userId);
+    if (!quota.allowed) continue;
+    for (const wf of ws.workflows) {
+      if (!wf.active) continue;
+      const hookNode = wf.nodes.find(
+        (n) => n.type === 'webhook' && !n.disabled && String(n.parameters?.hookId || '') === hookId
+      );
+      if (!hookNode) continue;
+      triggered++;
+      runPublishedWebhooksExec(userId, wf, payload, getAiClient);
+    }
+  }
+  return triggered;
+}
+
+function runPublishedWebhooksExec(
+  userId: string,
+  wf: ServerWorkflow,
+  payload: unknown,
+  getAiClient: () => GoogleGenAI | null
+): void {
+  runPublishedWorkflowOnServer({
+    userId,
+    workflow: wf,
+    mode: 'webhook',
+    getAiClient,
+    webhookPayload: payload,
+  }).catch(() => {
+    // Recorded in executions/logs
+  });
+}

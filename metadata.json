@@ -1,0 +1,6 @@
+{
+  "name": "Flowcraft",
+  "description": "Visual node-based workflow automation platform with live HTTP requests, webhooks, branching logic, and JavaScript transforms.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,236 @@
+import React, { useMemo, useState } from 'react';
+import { AlertCircle, CheckCircle2, Clock, Play, Sparkles, Trash2 } from 'lucide-react';
+import { ExecutionRecord } from '../types/workflow';
+import { DataPaneViewer } from './DataPaneViewer';
+
+interface ExecutionsViewProps {
+  executions: ExecutionRecord[];
+  filterWorkflowId?: string;
+  onClearExecutions: () => void;
+  onOpenWorkflow?: (workflowId: string) => void;
+  onFixExecutionError?: (workflowId: string, nodeId?: string) => void;
+}
+
+export const ExecutionsView: React.FC<ExecutionsViewProps> = ({
+  executions,
+  filterWorkflowId,
+  onClearExecutions,
+  onOpenWorkflow,
+  onFixExecutionError,
+}) => {
+  const scoped = useMemo(() => {
+    if (!filterWorkflowId) return executions;
+    return executions.filter((ex) => ex.workflowId === filterWorkflowId);
+  }, [executions, filterWorkflowId]);
+
+  const [selectedExecId, setSelectedExecId] = useState<string | null>(
+    scoped[0]?.id ?? null
+  );
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+
+  const selectedExec = useMemo(() => {
+    return scoped.find((e) => e.id === selectedExecId) ?? scoped[0] ?? null;
+  }, [scoped, selectedExecId]);
+
+  const activeNodeResult = useMemo(() => {
+    if (!selectedExec) return null;
+    const nodeIds = selectedExec.executionOrder;
+    const targetId =
+      selectedNodeId && selectedExec.nodeResults[selectedNodeId]
+        ? selectedNodeId
+        : nodeIds[nodeIds.length - 1];
+    return targetId ? selectedExec.nodeResults[targetId] : null;
+  }, [selectedExec, selectedNodeId]);
+
+  const activeItems = useMemo(() => {
+    if (!activeNodeResult) return [];
+    return Object.values(activeNodeResult.outputByHandle).flat();
+  }, [activeNodeResult]);
+
+  return (
+    <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-slate-50 dark:bg-[#0D1017]">
+      {/* Header */}
+      <div className="px-6 py-4 border-b border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] flex items-center justify-between gap-4">
+        <div>
+          <h1 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+            Execution History
+          </h1>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+            {scoped.length} recorded {scoped.length === 1 ? 'run' : 'runs'}
+          </p>
+        </div>
+        {scoped.length > 0 && (
+          <button
+            onClick={onClearExecutions}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-[#283042] text-slate-600 dark:text-slate-300 hover:text-red-500 hover:border-red-500/40 transition-colors cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            Clear History
+          </button>
+        )}
+      </div>
+
+      {scoped.length === 0 ? (
+        <div className="flex-1 flex items-center justify-center p-8 text-center">
+          <div className="max-w-sm">
+            <Play className="w-8 h-8 text-slate-400 mx-auto mb-3" />
+            <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+              No executions recorded yet
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 leading-relaxed">
+              Run a workflow from the Editor using "Test Workflow" to inspect step timings and JSON payloads here.
+            </p>
+          </div>
+        </div>
+      ) : (
+        <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-[#262D3D]">
+          {/* Left: Executions Table List */}
+          <div className="lg:col-span-4 overflow-y-auto bg-white dark:bg-[#141821] divide-y divide-slate-200 dark:divide-[#262D3D]">
+            {scoped.map((exec) => {
+              const isSelected = selectedExec?.id === exec.id;
+              return (
+                <button
+                  key={exec.id}
+                  onClick={() => {
+                    setSelectedExecId(exec.id);
+                    setSelectedNodeId(null);
+                  }}
+                  className={`w-full text-left px-4 py-3.5 transition-colors cursor-pointer ${
+                    isSelected
+                      ? 'bg-[#EA4B2B]/8 dark:bg-[#EA4B2B]/12'
+                      : 'hover:bg-slate-50 dark:hover:bg-[#191F2C]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      {exec.status === 'success' ? (
+                        <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                      ) : (
+                        <AlertCircle className="w-4 h-4 text-red-500 shrink-0" />
+                      )}
+                      <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {exec.workflowName}
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
+                      {exec.durationMs} ms
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 mt-1.5 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                    <span>
+                      {exec.status === 'success' ? 'Succeeded' : 'Failed'} · {exec.mode}
+                    </span>
+                    <span>{new Date(exec.startedAt).toLocaleTimeString()}</span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Middle: Steps Executed */}
+          <div className="lg:col-span-3 overflow-y-auto bg-slate-50/50 dark:bg-[#11151E] p-3 space-y-2">
+            <div className="flex items-center justify-between px-1 pb-1">
+              <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Executed Nodes
+              </span>
+              {selectedExec && onOpenWorkflow && (
+                <button
+                  onClick={() => onOpenWorkflow(selectedExec.workflowId)}
+                  className="text-[11px] text-[#EA4B2B] hover:underline cursor-pointer"
+                >
+                  Open Editor
+                </button>
+              )}
+            </div>
+
+            {selectedExec?.executionOrder.map((nid) => {
+              const nr = selectedExec.nodeResults[nid];
+              if (!nr) return null;
+              const isSelected = activeNodeResult?.nodeId === nid;
+              const outCount = Object.values(nr.outputByHandle).reduce(
+                (s, arr) => s + arr.length,
+                0
+              );
+
+              return (
+                <button
+                  key={nid}
+                  onClick={() => setSelectedNodeId(nid)}
+                  className={`w-full text-left px-3 py-2.5 rounded-lg border transition-colors cursor-pointer ${
+                    isSelected
+                      ? 'border-[#EA4B2B] bg-white dark:bg-[#171C27]'
+                      : 'border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] hover:border-slate-300 dark:hover:border-slate-600'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate">
+                      {nr.nodeName}
+                    </span>
+                    <span className="text-[11px] font-mono tabular-nums text-slate-400 shrink-0">
+                      {nr.durationMs} ms
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 mt-1 text-[11px] tabular-nums">
+                    <Clock className="w-3 h-3 text-slate-400" />
+                    <span
+                      className={
+                        nr.status === 'error'
+                          ? 'text-red-500'
+                          : nr.status === 'skipped'
+                          ? 'text-slate-400'
+                          : 'text-emerald-600 dark:text-emerald-400'
+                      }
+                    >
+                      {nr.status === 'error'
+                        ? 'Error'
+                        : nr.status === 'skipped'
+                        ? 'Skipped'
+                        : `${outCount} ${outCount === 1 ? 'item' : 'items'}`}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Right: Node Output Payload */}
+          <div className="lg:col-span-5 flex flex-col min-h-0 bg-white dark:bg-[#141821]">
+            <div className="px-4 py-3 border-b border-slate-200 dark:border-[#262D3D] flex items-center justify-between">
+              <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                {activeNodeResult ? activeNodeResult.nodeName : 'Node Output'}
+              </span>
+              {activeNodeResult && (
+                <span className="text-[11px] font-mono tabular-nums text-slate-400">
+                  {activeNodeResult.durationMs} ms
+                </span>
+              )}
+            </div>
+            {activeNodeResult?.error ? (
+              <div className="p-4 space-y-3">
+                <div className="p-3.5 rounded-lg border border-red-500/40 bg-red-500/10 text-xs font-mono text-red-600 dark:text-red-400 break-words">
+                  {activeNodeResult.error}
+                </div>
+                {selectedExec && onFixExecutionError && (
+                  <button
+                    onClick={() =>
+                      onFixExecutionError(selectedExec.workflowId, activeNodeResult.nodeId)
+                    }
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold text-white bg-violet-600 hover:bg-violet-500 transition-colors cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Open & Fix with AI (Free)
+                  </button>
+                )}
+              </div>
+            ) : (
+              <DataPaneViewer
+                items={activeItems}
+                emptyMessage="Select an executed node to inspect its output payload."
+              />
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

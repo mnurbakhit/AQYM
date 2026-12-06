@@ -1,0 +1,1604 @@
+import {
+  ConditionOperator,
+  Credential,
+  DataItem,
+  ExecutionRecord,
+  KeyValuePair,
+  NodeExecutionResult,
+  SetFieldAssignment,
+  Workflow,
+  WorkflowNode,
+} from '../types/workflow';
+import { NODE_CATALOG_MAP } from '../data/nodeCatalog';
+import { recordFreeAiUsage } from '../utils/aiUsage';
+import { fetchJsonSafe } from '../utils/apiClient';
+
+function getPathValue(obj: unknown, pathExpr: string): unknown {
+  if (!pathExpr) return undefined;
+  const parts = pathExpr
+    .replace(/\[(\d+)\]/g, '.$1')
+    .split('.')
+    .filter(Boolean);
+  let cur: unknown = obj;
+  for (const part of parts) {
+    if (cur === null || cur === undefined || typeof cur !== 'object') {
+      return undefined;
+    }
+    cur = (cur as Record<string, unknown>)[part];
+  }
+  return cur;
+}
+
+export function resolveExpression(
+  raw: string,
+  item: DataItem,
+  itemIndex: number,
+  nodeOutputsByName: Record<string, DataItem[]>
+): unknown {
+  const trimmed = raw.trim();
+  const singleExprMatch = trimmed.match(/^\{\{\s*(.+?)\s*\}\}$/);
+
+  const evalExpr = (exprBody: string): unknown => {
+    const clean = exprBody.trim();
+    if (clean === '$now') return new Date().toISOString();
+    if (clean === '$itemIndex') return itemIndex;
+    if (clean === '$json') return item.json;
+    if (clean.startsWith('$json.')) {
+      return getPathValue(item.json, clean.slice(6));
+    }
+    const nodeMatch = clean.match(/^\$node\[['"](.+?)['"]\]\.json(?:\.(.+))?$/);
+    if (nodeMatch) {
+      const targetName = nodeMatch[1];
+      const fieldPath = nodeMatch[2];
+      const items = nodeOutputsByName[targetName];
+      const first = items?.[0]?.json;
+      return fieldPath ? getPathValue(first, fieldPath) : first;
+    }
+    try {
+      const fn = new Function(
+        '$json',
+        '$itemIndex',
+        '$now',
+        '$node',
+        `return (${clean});`
+      );
+      return fn(
+        item.json,
+        itemIndex,
+        new Date().toISOString(),
+        Object.fromEntries(
+          Object.entries(nodeOutputsByName).map(([k, v]) => [k, { json: v[0]?.json ?? {} }])
+        )
+      );
+    } catch {
+      return undefined;
+    }
+  };
+
+  if (singleExprMatch) {
+    return evalExpr(singleExprMatch[1]);
+  }
+
+  if (!raw.includes('{{')) {
+    return raw;
+  }
+
+  return raw.replace(/\{\{\s*(.+?)\s*\}\}/g, (_full, inner: string) => {
+    const val = evalExpr(inner);
+    if (val === undefined || val === null) return '';
+    if (typeof val === 'object') return JSON.stringify(val);
+    return String(val);
+  });
+}
+
+function evaluateCondition(
+  leftRaw: unknown,
+  operator: ConditionOperator,
+  rightRaw: string
+): boolean {
+  const leftStr = leftRaw === undefined || leftRaw === null ? '' : String(leftRaw);
+  const leftNum = Number(leftRaw);
+  const rightNum = Number(rightRaw);
+
+  switch (operator) {
+    case 'equals':
+      return leftStr === rightRaw;
+    case 'not_equals':
+      return leftStr !== rightRaw;
+    case 'contains':
+      return leftStr.toLowerCase().includes(rightRaw.toLowerCase());
+    case 'not_contains':
+      return !leftStr.toLowerCase().includes(rightRaw.toLowerCase());
+    case 'gt':
+      return !Number.isNaN(leftNum) && !Number.isNaN(rightNum) && leftNum > rightNum;
+    case 'lt':
+      return !Number.isNaN(leftNum) && !Number.isNaN(rightNum) && leftNum < rightNum;
+    case 'gte':
+      return !Number.isNaN(leftNum) && !Number.isNaN(rightNum) && leftNum >= rightNum;
+    case 'lte':
+      return !Number.isNaN(leftNum) && !Number.isNaN(rightNum) && leftNum <= rightNum;
+    case 'is_empty':
+      return leftRaw === undefined || leftRaw === null || leftStr.trim() === '';
+    case 'not_empty':
+      return leftRaw !== undefined && leftRaw !== null && leftStr.trim() !== '';
+    case 'regex':
+      try {
+        return new RegExp(rightRaw).test(leftStr);
+      } catch {
+        return false;
+      }
+    default:
+      return false;
+  }
+}
+
+async function callProxyHttp(args: {
+  url: string;
+  method?: string;
+  headers?: Record<string, string>;
+  body?: unknown;
+}) {
+  const { data: payload } = await fetchJsonSafe<{
+    status: number;
+    statusText?: string;
+    headers?: Record<string, string>;
+    data?: unknown;
+    durationMs?: number;
+    error?: string;
+  }>(
+    '/api/http-proxy',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        url: args.url,
+        method: args.method || 'GET',
+        headers: args.headers || {},
+        body: args.body,
+      }),
+    },
+    { attachAuth: false }
+  );
+  if (payload.status >= 400) {
+    const detail =
+      typeof payload.data === 'object' && payload.data !== null
+        ? JSON.stringify(payload.data).slice(0, 200)
+        : String(payload.data || '').slice(0, 200);
+    throw new Error(`HTTP ${payload.status} ${payload.statusText || ''}: ${detail}`.trim());
+  }
+  return payload;
+}
+
+function applyCredentialToHeaders(
+  cred: Credential | undefined,
+  headers: Record<string, string>
+) {
+  if (!cred) return;
+  if (cred.type === 'bearer_token') {
+    headers['Authorization'] = `Bearer ${cred.value}`;
+  } else if (cred.type === 'api_key_header') {
+    headers[cred.headerName || 'X-API-Key'] = cred.value;
+  } else if (cred.type === 'basic_auth') {
+    headers['Authorization'] = `Basic ${btoa(`${cred.username || ''}:${cred.value}`)}`;
+  }
+}
+
+async function callAiModel(args: {
+  provider: string;
+  model: string;
+  prompt: string;
+  systemPrompt?: string;
+  jsonMode?: boolean;
+  credential?: Credential;
+}): Promise<{ text: string; parsedJson?: unknown; model: string; provider: string }> {
+  const { provider, model, prompt, systemPrompt, jsonMode, credential } = args;
+
+  if (provider === 'gemini') {
+    const { data } = await fetchJsonSafe<{
+      model?: string;
+      text?: string;
+      parsedJson?: unknown;
+      usage?: { totalTokens?: number };
+      error?: string;
+    }>('/api/ai/gemini', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: model || 'gemini-4-hydrogen',
+        prompt,
+        systemInstruction: systemPrompt,
+        responseMimeType: jsonMode ? 'application/json' : undefined,
+      }),
+    });
+    const usedModel = data.model || model || 'gemini-4-hydrogen';
+    recordFreeAiUsage(usedModel, data.usage?.totalTokens ?? 0);
+    return {
+      text: data.text || '',
+      parsedJson: data.parsedJson,
+      model: usedModel,
+      provider: 'gemini',
+    };
+  }
+
+  if (!credential) {
+    throw new Error(`Select a saved ${provider.toUpperCase()} credential in this node to run ${model}.`);
+  }
+
+  if (provider === 'anthropic') {
+    const res = await callProxyHttp({
+      url: 'https://api.anthropic.com/v1/messages',
+      method: 'POST',
+      headers: {
+        'x-api-key': credential.value,
+        'anthropic-version': '2023-06-01',
+        'Content-Type': 'application/json',
+      },
+      body: {
+        model: model || 'claude-sonnet-4-20250514',
+        max_tokens: 1024,
+        ...(systemPrompt ? { system: systemPrompt } : {}),
+        messages: [{ role: 'user', content: prompt }],
+      },
+    });
+    const blocks = (res.data as { content?: { text?: string }[] })?.content || [];
+    const text = blocks.map((b) => b.text || '').join('\n').trim();
+    let parsedJson: unknown = undefined;
+    if (jsonMode) {
+      try {
+        parsedJson = JSON.parse(text.replace(/^```json\s*|\s*```$/g, ''));
+      } catch {
+        parsedJson = undefined;
+      }
+    }
+    return { text, parsedJson, model, provider };
+  }
+
+  // OpenAI / Groq / Mistral OpenAI-compatible endpoints
+  const endpointMap: Record<string, string> = {
+    openai: 'https://api.openai.com/v1/chat/completions',
+    groq: 'https://api.groq.com/openai/v1/chat/completions',
+    mistral: 'https://api.mistral.ai/v1/chat/completions',
+  };
+  const endpoint = endpointMap[provider] || endpointMap.openai;
+  const messages: { role: string; content: string }[] = [];
+  if (systemPrompt) messages.push({ role: 'system', content: systemPrompt });
+  messages.push({ role: 'user', content: prompt });
+
+  const body: Record<string, unknown> = {
+    model,
+    messages,
+  };
+  if (jsonMode && provider === 'openai') {
+    body.response_format = { type: 'json_object' };
+  }
+
+  const res = await callProxyHttp({
+    url: endpoint,
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${credential.value}`,
+      'Content-Type': 'application/json',
+    },
+    body,
+  });
+
+  const text =
+    (res.data as { choices?: { message?: { content?: string } }[] })?.choices?.[0]?.message
+      ?.content?.trim() || '';
+  let parsedJson: unknown = undefined;
+  if (jsonMode) {
+    try {
+      parsedJson = JSON.parse(text.replace(/^```json\s*|\s*```$/g, ''));
+    } catch {
+      parsedJson = undefined;
+    }
+  }
+  return { text, parsedJson, model, provider };
+}
+
+async function executeSingleNode(
+  node: WorkflowNode,
+  inputItems: DataItem[],
+  inputsByHandle: Record<string, DataItem[]>,
+  credentials: Credential[],
+  nodeOutputsByName: Record<string, DataItem[]>,
+  allWorkflows: Workflow[],
+  currentWorkflowId: string,
+  recursionDepth: number,
+  webhookOverridePayload?: unknown
+): Promise<Record<string, DataItem[]>> {
+  const params = node.parameters || {};
+
+  if (node.disabled) {
+    return { main: inputItems };
+  }
+
+  const findCred = () =>
+    credentials.find((c) => c.id === String(params.credentialId || ''));
+
+  switch (node.type) {
+    case 'manual_trigger': {
+      const raw = String(params.samplePayload || '[]');
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return {
+            main: parsed.map((entry) => ({
+              json:
+                typeof entry === 'object' && entry !== null
+                  ? (entry as Record<string, unknown>)
+                  : { value: entry },
+            })),
+          };
+        }
+        if (typeof parsed === 'object' && parsed !== null) {
+          return { main: [{ json: parsed as Record<string, unknown> }] };
+        }
+        return { main: [{ json: { value: parsed } }] };
+      } catch {
+        return { main: [{ json: { triggeredAt: new Date().toISOString() } }] };
+      }
+    }
+
+    case 'webhook': {
+      if (webhookOverridePayload !== undefined) {
+        const arr = Array.isArray(webhookOverridePayload)
+          ? webhookOverridePayload
+          : [webhookOverridePayload];
+        return {
+          main: arr.map((entry) => ({
+            json:
+              typeof entry === 'object' && entry !== null
+                ? (entry as Record<string, unknown>)
+                : { body: entry },
+          })),
+        };
+      }
+      const raw = String(params.testBody || '{}');
+      try {
+        const parsed = JSON.parse(raw);
+        return {
+          main: [
+            {
+              json:
+                typeof parsed === 'object' && parsed !== null
+                  ? (parsed as Record<string, unknown>)
+                  : { body: parsed },
+            },
+          ],
+        };
+      } catch {
+        return { main: [{ json: { rawBody: raw } }] };
+      }
+    }
+
+    case 'schedule': {
+      return {
+        main: [
+          {
+            json: {
+              triggeredAt: new Date().toISOString(),
+              interval: `${String(params.intervalValue || 15)} ${String(
+                params.intervalUnit || 'minutes'
+              )}`,
+              cron: String(params.cronExpression || '*/15 * * * *'),
+            },
+          },
+        ],
+      };
+    }
+
+    // --- AI MODEL NODES ---
+    case 'ai_text': {
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const provider = String(params.provider || 'gemini');
+      const model = String(params.model || 'gemini-4-hydrogen');
+      const outputField = String(params.outputField || 'aiResponse').trim() || 'aiResponse';
+      const jsonMode = params.outputFormat === 'json';
+      const cred = findCred();
+      const outItems: DataItem[] = [];
+
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const prompt = String(
+          resolveExpression(String(params.prompt || ''), item, i, nodeOutputsByName)
+        );
+        const systemPrompt = String(
+          resolveExpression(String(params.systemPrompt || ''), item, i, nodeOutputsByName)
+        );
+        const aiRes = await callAiModel({
+          provider,
+          model,
+          prompt,
+          systemPrompt,
+          jsonMode,
+          credential: cred,
+        });
+        outItems.push({
+          json: {
+            ...item.json,
+            [outputField]: jsonMode && aiRes.parsedJson !== undefined ? aiRes.parsedJson : aiRes.text,
+            _aiMeta: { provider: aiRes.provider, model: aiRes.model },
+          },
+        });
+      }
+      return { main: outItems };
+    }
+
+    case 'ai_classifier': {
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const provider = String(params.provider || 'gemini');
+      const model = String(params.model || 'gemini-4-hydrogen');
+      const cat0 = String(params.category0 || 'billing');
+      const cat1 = String(params.category1 || 'technical');
+      const cred = findCred();
+
+      const cat0Items: DataItem[] = [];
+      const cat1Items: DataItem[] = [];
+      const otherItems: DataItem[] = [];
+
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const text = String(
+          resolveExpression(String(params.inputText || '{{ $json }}'), item, i, nodeOutputsByName)
+        );
+        const prompt = `Classify the following input into exactly one label: "${cat0}", "${cat1}", or "other".
+Definitions:
+- ${cat0}: ${String(params.category0Desc || '')}
+- ${cat1}: ${String(params.category1Desc || '')}
+
+Return JSON with keys: {"category": "<label>", "confidence": <0-1 number>, "reason": "<short reason>"}.
+
+Input:
+${text}`;
+
+        const aiRes = await callAiModel({
+          provider,
+          model,
+          prompt,
+          systemPrompt: 'You are a strict JSON text classifier. Always output valid JSON.',
+          jsonMode: true,
+          credential: cred,
+        });
+
+        let parsed: Record<string, unknown> = {};
+        if (aiRes.parsedJson && typeof aiRes.parsedJson === 'object') {
+          parsed = aiRes.parsedJson as Record<string, unknown>;
+        } else {
+          try {
+            parsed = JSON.parse(aiRes.text.replace(/^```json\s*|\s*```$/g, ''));
+          } catch {
+            parsed = { category: 'other', reason: aiRes.text };
+          }
+        }
+
+        const chosen = String(parsed.category || 'other').toLowerCase();
+        const enriched: DataItem = {
+          json: {
+            ...item.json,
+            classification: parsed,
+          },
+        };
+
+        if (chosen === cat0.toLowerCase()) cat0Items.push(enriched);
+        else if (chosen === cat1.toLowerCase()) cat1Items.push(enriched);
+        else otherItems.push(enriched);
+      }
+
+      return { cat_0: cat0Items, cat_1: cat1Items, other: otherItems };
+    }
+
+    case 'ai_extractor': {
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const provider = String(params.provider || 'gemini');
+      const model = String(params.model || 'gemini-4-hydrogen');
+      const cred = findCred();
+      const outItems: DataItem[] = [];
+
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const text = String(
+          resolveExpression(String(params.inputText || '{{ $json }}'), item, i, nodeOutputsByName)
+        );
+        const schemaDesc = String(params.schemaDescription || 'Extract key entities as JSON');
+        const prompt = `Extract structured JSON fields according to this specification:
+${schemaDesc}
+
+Source text:
+${text}`;
+
+        const aiRes = await callAiModel({
+          provider,
+          model,
+          prompt,
+          systemPrompt: 'Return only a valid JSON object matching the requested fields.',
+          jsonMode: true,
+          credential: cred,
+        });
+
+        let extracted: Record<string, unknown> = {};
+        if (aiRes.parsedJson && typeof aiRes.parsedJson === 'object') {
+          extracted = aiRes.parsedJson as Record<string, unknown>;
+        } else {
+          try {
+            extracted = JSON.parse(aiRes.text.replace(/^```json\s*|\s*```$/g, ''));
+          } catch {
+            extracted = { rawExtracted: aiRes.text };
+          }
+        }
+
+        outItems.push({
+          json: {
+            ...item.json,
+            extracted,
+          },
+        });
+      }
+      return { main: outItems };
+    }
+
+    // --- THIRD-PARTY PLATFORM INTEGRATIONS ---
+    case 'github': {
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const action = String(params.action || 'get_repo');
+      const cred = findCred();
+      const outItems: DataItem[] = [];
+
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const owner = String(resolveExpression(String(params.owner || ''), item, i, nodeOutputsByName));
+        const repo = String(resolveExpression(String(params.repo || ''), item, i, nodeOutputsByName));
+        const headers: Record<string, string> = { Accept: 'application/vnd.github+json' };
+        applyCredentialToHeaders(cred, headers);
+
+        if (action === 'get_repo') {
+          const res = await callProxyHttp({
+            url: `https://api.github.com/repos/${owner}/${repo}`,
+            method: 'GET',
+            headers,
+          });
+          outItems.push({ json: res.data as Record<string, unknown> });
+        } else if (action === 'list_issues') {
+          const res = await callProxyHttp({
+            url: `https://api.github.com/repos/${owner}/${repo}/issues?per_page=10`,
+            method: 'GET',
+            headers,
+          });
+          const list: unknown[] = Array.isArray(res.data) ? res.data : [res.data];
+          list.forEach((entry) => outItems.push({ json: entry as Record<string, unknown> }));
+        } else if (action === 'list_prs') {
+          const res = await callProxyHttp({
+            url: `https://api.github.com/repos/${owner}/${repo}/pulls?per_page=10`,
+            method: 'GET',
+            headers,
+          });
+          const list: unknown[] = Array.isArray(res.data) ? res.data : [res.data];
+          list.forEach((entry) => outItems.push({ json: entry as Record<string, unknown> }));
+        } else if (action === 'create_issue') {
+          if (!cred) throw new Error('Creating a GitHub issue requires a GitHub Personal Access Token credential.');
+          const title = String(resolveExpression(String(params.title || ''), item, i, nodeOutputsByName));
+          const body = String(resolveExpression(String(params.body || ''), item, i, nodeOutputsByName));
+          const res = await callProxyHttp({
+            url: `https://api.github.com/repos/${owner}/${repo}/issues`,
+            method: 'POST',
+            headers,
+            body: { title, body },
+          });
+          outItems.push({ json: res.data as Record<string, unknown> });
+        }
+      }
+      return { main: outItems };
+    }
+
+    case 'slack': {
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const webhookUrl = String(params.webhookUrl || '').trim();
+      const channel = String(params.channel || '#ops-alerts');
+      const cred = findCred();
+      const outItems: DataItem[] = [];
+
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const msg = String(resolveExpression(String(params.message || ''), item, i, nodeOutputsByName));
+        if (cred) {
+          const res = await callProxyHttp({
+            url: 'https://slack.com/api/chat.postMessage',
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${cred.value}`,
+              'Content-Type': 'application/json',
+            },
+            body: { channel, text: msg },
+          });
+          outItems.push({ json: { ...item.json, slackResponse: res.data } });
+        } else if (webhookUrl) {
+          await callProxyHttp({
+            url: webhookUrl,
+            method: 'POST',
+            body: { channel, text: msg },
+          });
+          outItems.push({
+            json: { ...item.json, slackDispatched: true, channel, message: msg },
+          });
+        } else {
+          throw new Error('Provide a Slack Bot Token credential or an Incoming Webhook URL.');
+        }
+      }
+      return { main: outItems };
+    }
+
+    case 'discord': {
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const webhookUrl = String(params.webhookUrl || '').trim();
+      if (!webhookUrl) {
+        throw new Error('Provide a Discord Webhook URL in the node parameters.');
+      }
+      const username = String(params.username || 'AQYM Bot');
+      const outItems: DataItem[] = [];
+
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const content = String(resolveExpression(String(params.content || ''), item, i, nodeOutputsByName));
+        await callProxyHttp({
+          url: webhookUrl,
+          method: 'POST',
+          body: { username, content },
+        });
+        outItems.push({ json: { ...item.json, discordSent: true, content } });
+      }
+      return { main: outItems };
+    }
+
+    case 'notion': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select a Notion Integration Token credential.');
+      const action = String(params.action || 'search');
+      const headers = {
+        Authorization: `Bearer ${cred.value}`,
+        'Notion-Version': '2022-06-28',
+        'Content-Type': 'application/json',
+      };
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const outItems: DataItem[] = [];
+
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        if (action === 'query_database') {
+          const dbId = String(resolveExpression(String(params.databaseId || ''), item, i, nodeOutputsByName));
+          const res = await callProxyHttp({
+            url: `https://api.notion.com/v1/databases/${dbId}/query`,
+            method: 'POST',
+            headers,
+            body: {},
+          });
+          const results = (res.data as { results?: unknown[] })?.results || [res.data];
+          results.forEach((r) => outItems.push({ json: r as Record<string, unknown> }));
+        } else if (action === 'create_page') {
+          const dbId = String(resolveExpression(String(params.databaseId || ''), item, i, nodeOutputsByName));
+          const title = String(resolveExpression(String(params.title || 'New Item'), item, i, nodeOutputsByName));
+          const res = await callProxyHttp({
+            url: 'https://api.notion.com/v1/pages',
+            method: 'POST',
+            headers,
+            body: {
+              parent: { database_id: dbId },
+              properties: {
+                Name: { title: [{ text: { content: title } }] },
+              },
+            },
+          });
+          outItems.push({ json: res.data as Record<string, unknown> });
+        } else {
+          const query = String(resolveExpression(String(params.query || ''), item, i, nodeOutputsByName));
+          const res = await callProxyHttp({
+            url: 'https://api.notion.com/v1/search',
+            method: 'POST',
+            headers,
+            body: query ? { query } : {},
+          });
+          const results = (res.data as { results?: unknown[] })?.results || [res.data];
+          results.forEach((r) => outItems.push({ json: r as Record<string, unknown> }));
+        }
+      }
+      return { main: outItems };
+    }
+
+    case 'airtable': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select an Airtable Personal Access Token credential.');
+      const action = String(params.action || 'list_records');
+      const baseId = String(params.baseId || '').trim();
+      const tableName = encodeURIComponent(String(params.tableName || 'Leads').trim());
+      if (!baseId) throw new Error('Airtable Base ID is required.');
+      const headers = {
+        Authorization: `Bearer ${cred.value}`,
+        'Content-Type': 'application/json',
+      };
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const outItems: DataItem[] = [];
+
+      if (action === 'list_records') {
+        const res = await callProxyHttp({
+          url: `https://api.airtable.com/v0/${baseId}/${tableName}?maxRecords=20`,
+          method: 'GET',
+          headers,
+        });
+        const records = (res.data as { records?: unknown[] })?.records || [res.data];
+        records.forEach((r) => outItems.push({ json: r as Record<string, unknown> }));
+      } else {
+        for (let i = 0; i < itemsToProcess.length; i++) {
+          const item = itemsToProcess[i];
+          const interpolated = String(
+            resolveExpression(String(params.fieldsJson || '{}'), item, i, nodeOutputsByName)
+          );
+          const fields = JSON.parse(interpolated);
+          const res = await callProxyHttp({
+            url: `https://api.airtable.com/v0/${baseId}/${tableName}`,
+            method: 'POST',
+            headers,
+            body: { fields },
+          });
+          outItems.push({ json: res.data as Record<string, unknown> });
+        }
+      }
+      return { main: outItems };
+    }
+
+    case 'stripe': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select a Stripe Secret Key credential.');
+      const action = String(params.action || 'list_customers');
+      const limit = Number(params.limit || 10);
+      const headers = { Authorization: `Bearer ${cred.value}` };
+      const endpointMap: Record<string, string> = {
+        list_customers: `https://api.stripe.com/v1/customers?limit=${limit}`,
+        list_payment_intents: `https://api.stripe.com/v1/payment_intents?limit=${limit}`,
+        list_invoices: `https://api.stripe.com/v1/invoices?limit=${limit}`,
+      };
+      const url = endpointMap[action] || endpointMap.list_customers;
+      const res = await callProxyHttp({ url, method: 'GET', headers });
+      const rows = (res.data as { data?: unknown[] })?.data || [res.data];
+      return {
+        main: rows.map((r) => ({ json: r as Record<string, unknown> })),
+      };
+    }
+
+    case 'hubspot': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select a HubSpot Private App Token credential.');
+      const action = String(params.action || 'list_contacts');
+      const headers = {
+        Authorization: `Bearer ${cred.value}`,
+        'Content-Type': 'application/json',
+      };
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const outItems: DataItem[] = [];
+
+      if (action === 'create_contact') {
+        for (let i = 0; i < itemsToProcess.length; i++) {
+          const item = itemsToProcess[i];
+          const email = String(resolveExpression(String(params.email || ''), item, i, nodeOutputsByName));
+          const firstname = String(resolveExpression(String(params.firstName || ''), item, i, nodeOutputsByName));
+          const res = await callProxyHttp({
+            url: 'https://api.hubapi.com/crm/v3/objects/contacts',
+            method: 'POST',
+            headers,
+            body: { properties: { email, firstname } },
+          });
+          outItems.push({ json: res.data as Record<string, unknown> });
+        }
+      } else {
+        const objType = action === 'list_deals' ? 'deals' : 'contacts';
+        const res = await callProxyHttp({
+          url: `https://api.hubapi.com/crm/v3/objects/${objType}?limit=10`,
+          method: 'GET',
+          headers,
+        });
+        const results = (res.data as { results?: unknown[] })?.results || [res.data];
+        results.forEach((r) => outItems.push({ json: r as Record<string, unknown> }));
+      }
+      return { main: outItems };
+    }
+
+    case 'linear': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select a Linear API Key credential.');
+      const action = String(params.action || 'list_issues');
+      const headers = {
+        Authorization: cred.value,
+        'Content-Type': 'application/json',
+      };
+      if (action === 'create_issue') {
+        const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+        const outItems: DataItem[] = [];
+        for (let i = 0; i < itemsToProcess.length; i++) {
+          const item = itemsToProcess[i];
+          const title = String(resolveExpression(String(params.title || 'New Issue'), item, i, nodeOutputsByName));
+          const description = String(resolveExpression(String(params.description || ''), item, i, nodeOutputsByName));
+          const teamId = String(params.teamId || '');
+          const res = await callProxyHttp({
+            url: 'https://api.linear.app/graphql',
+            method: 'POST',
+            headers,
+            body: {
+              query: `mutation IssueCreate($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { id identifier title url } } }`,
+              variables: { input: { teamId, title, description } },
+            },
+          });
+          outItems.push({ json: res.data as Record<string, unknown> });
+        }
+        return { main: outItems };
+      } else {
+        const res = await callProxyHttp({
+          url: 'https://api.linear.app/graphql',
+          method: 'POST',
+          headers,
+          body: {
+            query: `query { issues(first: 10) { nodes { id identifier title priorityLabel state { name } url } } }`,
+          },
+        });
+        const nodes =
+          (res.data as { data?: { issues?: { nodes?: unknown[] } } })?.data?.issues?.nodes || [
+            res.data,
+          ];
+        return { main: nodes.map((n) => ({ json: n as Record<string, unknown> })) };
+      }
+    }
+
+    case 'telegram': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select a Telegram Bot Token credential.');
+      const action = String(params.action || 'send_message');
+      const token = cred.value.trim();
+
+      if (action === 'get_updates') {
+        const res = await callProxyHttp({
+          url: `https://api.telegram.org/bot${token}/getUpdates`,
+          method: 'GET',
+        });
+        const updates = (res.data as { result?: unknown[] })?.result || [res.data];
+        return { main: updates.map((u) => ({ json: u as Record<string, unknown> })) };
+      }
+
+      const targetMode = String(
+        params.targetMode || (String(params.chatId || '').trim() ? 'specific_chat' : 'bot_dm_latest')
+      );
+      const parseMode = String(params.parseMode || 'plain');
+      const disableNotification = Boolean(params.silent);
+
+      let targetChatIds: string[] = [];
+
+      if (targetMode === 'bot_dm_latest' || targetMode === 'bot_dm_all') {
+        const updatesRes = await callProxyHttp({
+          url: `https://api.telegram.org/bot${token}/getUpdates`,
+          method: 'GET',
+        });
+        const updates = ((updatesRes.data as { result?: Record<string, unknown>[] })?.result || []);
+        const privateChats: { id: string; date: number }[] = [];
+        const seen = new Set<string>();
+
+        for (let idx = updates.length - 1; idx >= 0; idx--) {
+          const upd = updates[idx] as {
+            message?: { chat?: { id?: number | string; type?: string }; date?: number };
+            edited_message?: { chat?: { id?: number | string; type?: string }; date?: number };
+            callback_query?: { message?: { chat?: { id?: number | string; type?: string }; date?: number } };
+          };
+          const msg = upd.message || upd.edited_message || upd.callback_query?.message;
+          if (msg?.chat?.type === 'private' && msg.chat.id !== undefined) {
+            const cid = String(msg.chat.id);
+            if (!seen.has(cid)) {
+              seen.add(cid);
+              privateChats.push({ id: cid, date: Number(msg.date || 0) });
+            }
+          }
+        }
+
+        if (privateChats.length === 0) {
+          throw new Error(
+            'No private Bot DM chats found yet. Open your bot in Telegram and send /start first, or specify a Chat ID.'
+          );
+        }
+
+        targetChatIds =
+          targetMode === 'bot_dm_latest' ? [privateChats[0].id] : privateChats.map((c) => c.id);
+      } else {
+        const chatId = String(params.chatId || '').trim();
+        if (!chatId) throw new Error('Telegram Chat ID is required.');
+        targetChatIds = [chatId];
+      }
+
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const outItems: DataItem[] = [];
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const text = String(resolveExpression(String(params.text || ''), item, i, nodeOutputsByName));
+        for (const cid of targetChatIds) {
+          const bodyPayload: Record<string, unknown> = {
+            chat_id: cid,
+            text,
+            ...(disableNotification ? { disable_notification: true } : {}),
+            ...(parseMode === 'Markdown' || parseMode === 'HTML' ? { parse_mode: parseMode } : {}),
+          };
+          const res = await callProxyHttp({
+            url: `https://api.telegram.org/bot${token}/sendMessage`,
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: bodyPayload,
+          });
+          outItems.push({ json: res.data as Record<string, unknown> });
+        }
+      }
+      return { main: outItems };
+    }
+
+    case 'sendgrid': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select a SendGrid API Key credential.');
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const outItems: DataItem[] = [];
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const fromEmail = String(resolveExpression(String(params.fromEmail || ''), item, i, nodeOutputsByName));
+        const toEmail = String(resolveExpression(String(params.toEmail || ''), item, i, nodeOutputsByName));
+        const subject = String(resolveExpression(String(params.subject || ''), item, i, nodeOutputsByName));
+        const bodyText = String(resolveExpression(String(params.bodyText || ''), item, i, nodeOutputsByName));
+        await callProxyHttp({
+          url: 'https://api.sendgrid.com/v3/mail/send',
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${cred.value}`,
+            'Content-Type': 'application/json',
+          },
+          body: {
+            personalizations: [{ to: [{ email: toEmail }] }],
+            from: { email: fromEmail },
+            subject,
+            content: [{ type: 'text/plain', value: bodyText }],
+          },
+        });
+        outItems.push({ json: { ...item.json, emailDispatched: true, toEmail, subject } });
+      }
+      return { main: outItems };
+    }
+
+    case 'google_sheets': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select a Google OAuth Bearer Token credential.');
+      const spreadsheetId = String(params.spreadsheetId || '').trim();
+      const range = encodeURIComponent(String(params.range || 'Sheet1!A1:E20'));
+      if (!spreadsheetId) throw new Error('Spreadsheet ID is required.');
+      const headers = {
+        Authorization: `Bearer ${cred.value}`,
+        'Content-Type': 'application/json',
+      };
+      if (params.action === 'append_rows') {
+        const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+        const outItems: DataItem[] = [];
+        for (let i = 0; i < itemsToProcess.length; i++) {
+          const item = itemsToProcess[i];
+          const values = JSON.parse(
+            String(resolveExpression(String(params.valuesJson || '[[]]'), item, i, nodeOutputsByName))
+          );
+          const res = await callProxyHttp({
+            url: `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${range}:append?valueInputOption=USER_ENTERED`,
+            method: 'POST',
+            headers,
+            body: { values },
+          });
+          outItems.push({ json: res.data as Record<string, unknown> });
+        }
+        return { main: outItems };
+      } else {
+        const res = await callProxyHttp({
+          url: `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${range}`,
+          method: 'GET',
+          headers,
+        });
+        return { main: [{ json: res.data as Record<string, unknown> }] };
+      }
+    }
+
+    case 'shopify': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select a Shopify Admin Access Token credential.');
+      const storeDomain = String(params.storeDomain || '').trim();
+      if (!storeDomain) throw new Error('Shopify store domain is required.');
+      const limit = Number(params.limit || 10);
+      const resource = params.action === 'list_products' ? 'products' : 'orders';
+      const res = await callProxyHttp({
+        url: `https://${storeDomain}/admin/api/2024-10/${resource}.json?limit=${limit}`,
+        method: 'GET',
+        headers: {
+          'X-Shopify-Access-Token': cred.value,
+        },
+      });
+      const arr = (res.data as Record<string, unknown[]>)?.[resource] || [res.data];
+      return { main: arr.map((entry) => ({ json: entry as Record<string, unknown> })) };
+    }
+
+    // --- CORE HTTP & WEBHOOK ---
+    case 'http_request': {
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const outItems: DataItem[] = [];
+      const cred = findCred();
+
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const rawUrl = String(params.url || '');
+        let finalUrl = String(resolveExpression(rawUrl, item, i, nodeOutputsByName));
+
+        const queryPairs = Array.isArray(params.queryParams) ? (params.queryParams as KeyValuePair[]) : [];
+        if (queryPairs.length > 0) {
+          try {
+            const urlObj = new URL(finalUrl);
+            for (const q of queryPairs) {
+              if (q.key.trim()) {
+                const resolvedVal = resolveExpression(q.value, item, i, nodeOutputsByName);
+                urlObj.searchParams.set(q.key.trim(), String(resolvedVal ?? ''));
+              }
+            }
+            finalUrl = urlObj.toString();
+          } catch {
+            // Leave raw URL
+          }
+        }
+
+        const headerMap: Record<string, string> = {};
+        const headerPairs = Array.isArray(params.headers) ? (params.headers as KeyValuePair[]) : [];
+        for (const h of headerPairs) {
+          if (h.key.trim()) {
+            headerMap[h.key.trim()] = String(resolveExpression(h.value, item, i, nodeOutputsByName) ?? '');
+          }
+        }
+
+        applyCredentialToHeaders(cred, headerMap);
+
+        let resolvedBody: unknown = undefined;
+        const rawBody = String(params.body || '').trim();
+        if (rawBody && String(params.method || 'GET').toUpperCase() !== 'GET') {
+          const interpolated = String(resolveExpression(rawBody, item, i, nodeOutputsByName));
+          try {
+            resolvedBody = JSON.parse(interpolated);
+          } catch {
+            resolvedBody = interpolated;
+          }
+        }
+
+        const payload = await callProxyHttp({
+          url: finalUrl,
+          method: String(params.method || 'GET'),
+          headers: headerMap,
+          body: resolvedBody,
+        });
+
+        const data = payload.data;
+        const wrapArray = params.wrapArrayAsItems !== false;
+        if (wrapArray && Array.isArray(data)) {
+          for (const entry of data) {
+            outItems.push({
+              json:
+                typeof entry === 'object' && entry !== null
+                  ? (entry as Record<string, unknown>)
+                  : { data: entry },
+            });
+          }
+        } else if (typeof data === 'object' && data !== null) {
+          outItems.push({ json: data as Record<string, unknown> });
+        } else {
+          outItems.push({ json: { data, status: payload.status } });
+        }
+      }
+
+      return { main: outItems };
+    }
+
+    case 'slack_webhook': {
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const webhookUrl = String(params.webhookUrl || '').trim();
+      const channel = String(params.channel || '#ops-alerts');
+      const outItems: DataItem[] = [];
+
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const msg = String(
+          resolveExpression(String(params.message || ''), item, i, nodeOutputsByName)
+        );
+        if (webhookUrl) {
+          await callProxyHttp({
+            url: webhookUrl,
+            method: 'POST',
+            body: { channel, text: msg },
+          });
+        }
+        outItems.push({
+          json: {
+            ...item.json,
+            notification: {
+              channel,
+              message: msg,
+              dispatched: Boolean(webhookUrl),
+              mode: webhookUrl ? 'live-webhook' : 'preview-payload',
+              sentAt: new Date().toISOString(),
+            },
+          },
+        });
+      }
+      return { main: outItems };
+    }
+
+    case 'set_fields': {
+      const keepOnlySet = Boolean(params.keepOnlySet);
+      const assignments = Array.isArray(params.assignments)
+        ? (params.assignments as SetFieldAssignment[])
+        : [];
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+
+      const outItems = itemsToProcess.map((item, i) => {
+        const nextJson: Record<string, unknown> = keepOnlySet ? {} : { ...item.json };
+        for (const field of assignments) {
+          if (!field.name.trim()) continue;
+          const resolved = resolveExpression(field.value, item, i, nodeOutputsByName);
+          if (field.type === 'number') {
+            const n = Number(resolved);
+            nextJson[field.name.trim()] = Number.isNaN(n) ? 0 : n;
+          } else if (field.type === 'boolean') {
+            nextJson[field.name.trim()] =
+              typeof resolved === 'boolean'
+                ? resolved
+                : String(resolved).toLowerCase() === 'true';
+          } else if (field.type === 'json') {
+            if (typeof resolved === 'object' && resolved !== null) {
+              nextJson[field.name.trim()] = resolved;
+            } else {
+              try {
+                nextJson[field.name.trim()] = JSON.parse(String(resolved));
+              } catch {
+                nextJson[field.name.trim()] = resolved;
+              }
+            }
+          } else {
+            nextJson[field.name.trim()] = resolved === undefined ? '' : String(resolved);
+          }
+        }
+        return { json: nextJson };
+      });
+      return { main: outItems };
+    }
+
+    case 'code': {
+      const codeBody = String(params.jsCode || 'return items;');
+      const itemsClone: DataItem[] = JSON.parse(JSON.stringify(inputItems));
+      const $input = {
+        all: () => itemsClone,
+        first: () => itemsClone[0],
+        item: itemsClone[0],
+      };
+      const fn = new Function('items', '$input', '$now', codeBody);
+      const result = fn(itemsClone, $input, new Date().toISOString());
+      if (!Array.isArray(result)) {
+        throw new Error('Code node must return an array of items: [{ json: { ... } }]');
+      }
+      const normalized: DataItem[] = result.map((entry) => {
+        if (entry && typeof entry === 'object' && 'json' in entry && typeof entry.json === 'object') {
+          return { json: entry.json as Record<string, unknown> };
+        }
+        if (entry && typeof entry === 'object') {
+          return { json: entry as Record<string, unknown> };
+        }
+        return { json: { value: entry } };
+      });
+      return { main: normalized };
+    }
+
+    case 'split_out': {
+      const field = String(params.fieldToSplitOut || 'data');
+      const outItems: DataItem[] = [];
+      for (const item of inputItems) {
+        const val = getPathValue(item.json, field);
+        if (Array.isArray(val)) {
+          for (const entry of val) {
+            outItems.push({
+              json:
+                typeof entry === 'object' && entry !== null
+                  ? (entry as Record<string, unknown>)
+                  : { [field]: entry },
+            });
+          }
+        } else {
+          outItems.push(item);
+        }
+      }
+      return { main: outItems };
+    }
+
+    case 'aggregate': {
+      const dest = String(params.destinationField || 'records').trim() || 'records';
+      return {
+        main: [
+          {
+            json: {
+              [dest]: inputItems.map((it) => it.json),
+              count: inputItems.length,
+            },
+          },
+        ],
+      };
+    }
+
+    case 'if': {
+      const leftExpr = String(params.leftValue || '');
+      const op = (params.operator as ConditionOperator) || 'equals';
+      const rightVal = String(params.rightValue || '');
+      const trueItems: DataItem[] = [];
+      const falseItems: DataItem[] = [];
+
+      inputItems.forEach((item, i) => {
+        const leftResolved = resolveExpression(leftExpr, item, i, nodeOutputsByName);
+        if (evaluateCondition(leftResolved, op, rightVal)) {
+          trueItems.push(item);
+        } else {
+          falseItems.push(item);
+        }
+      });
+
+      return { true: trueItems, false: falseItems };
+    }
+
+    case 'switch': {
+      const expr = String(params.expression || '');
+      const c0 = String(params.case0Value || '');
+      const c1 = String(params.case1Value || '');
+      const r0: DataItem[] = [];
+      const r1: DataItem[] = [];
+      const fb: DataItem[] = [];
+
+      inputItems.forEach((item, i) => {
+        const val = String(resolveExpression(expr, item, i, nodeOutputsByName) ?? '');
+        if (val === c0) r0.push(item);
+        else if (val === c1) r1.push(item);
+        else fb.push(item);
+      });
+
+      return { route_0: r0, route_1: r1, fallback: fb };
+    }
+
+    case 'filter': {
+      const leftExpr = String(params.leftValue || '');
+      const op = (params.operator as ConditionOperator) || 'not_empty';
+      const rightVal = String(params.rightValue || '');
+      const kept = inputItems.filter((item, i) => {
+        const leftResolved = resolveExpression(leftExpr, item, i, nodeOutputsByName);
+        return evaluateCondition(leftResolved, op, rightVal);
+      });
+      return { main: kept };
+    }
+
+    case 'merge': {
+      const in1 = inputsByHandle['input_1'] ?? [];
+      const in2 = inputsByHandle['input_2'] ?? [];
+      const mode = String(params.mode || 'append');
+      if (mode === 'combine') {
+        const maxLen = Math.max(in1.length, in2.length);
+        const merged: DataItem[] = [];
+        for (let i = 0; i < maxLen; i++) {
+          merged.push({
+            json: {
+              ...(in1[i]?.json || {}),
+              ...(in2[i]?.json || {}),
+            },
+          });
+        }
+        return { main: merged };
+      }
+      return { main: [...in1, ...in2] };
+    }
+
+    case 'wait': {
+      const ms = Math.min(Math.max(Number(params.durationMs || 500), 50), 10000);
+      await new Promise((resolve) => setTimeout(resolve, ms));
+      return { main: inputItems };
+    }
+
+    case 'loop_batches': {
+      const batchSize = Math.max(1, Number(params.batchSize || 5));
+      const includeMeta = params.includeBatchMeta !== false;
+      const totalBatches = Math.max(1, Math.ceil(inputItems.length / batchSize));
+      const batchItems: DataItem[] = inputItems.map((item, idx) => {
+        const batchIndex = Math.floor(idx / batchSize);
+        if (!includeMeta) return item;
+        return {
+          json: {
+            ...item.json,
+            _batch: {
+              batchIndex,
+              batchNumber: batchIndex + 1,
+              totalBatches,
+              batchSize,
+              indexInBatch: idx % batchSize,
+            },
+          },
+        };
+      });
+      const doneItems: DataItem[] = [
+        {
+          json: {
+            totalItems: inputItems.length,
+            batchSize,
+            totalBatches,
+            completedAt: new Date().toISOString(),
+          },
+        },
+      ];
+      return { batch: batchItems, done: doneItems };
+    }
+
+    case 'parallel_fork': {
+      const tag = params.tagBranchName !== false;
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      return {
+        branch_a: itemsToProcess.map((it) => ({
+          json: tag ? { ...it.json, _branch: 'branch_a' } : { ...it.json },
+        })),
+        branch_b: itemsToProcess.map((it) => ({
+          json: tag ? { ...it.json, _branch: 'branch_b' } : { ...it.json },
+        })),
+      };
+    }
+
+    case 'error_branch': {
+      const reqList = String(params.requiredFields || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const fallbackMessage = String(params.fallbackMessage || 'Missing required fields');
+      const successItems: DataItem[] = [];
+      const errorItems: DataItem[] = [];
+
+      for (const item of inputItems) {
+        const missing = reqList.filter((fieldPath) => {
+          const val = getPathValue(item.json, fieldPath);
+          return val === undefined || val === null || String(val).trim() === '';
+        });
+        if (missing.length === 0) {
+          successItems.push(item);
+        } else {
+          errorItems.push({
+            json: {
+              ...item.json,
+              _error: {
+                message: fallbackMessage,
+                missingFields: missing,
+              },
+            },
+          });
+        }
+      }
+      return { success: successItems, error: errorItems };
+    }
+
+    case 'sub_workflow': {
+      const targetId = String(params.targetWorkflowId || '').trim();
+      if (!targetId) {
+        throw new Error('Select a target workflow in Execute Sub-Workflow parameters.');
+      }
+      if (targetId === currentWorkflowId) {
+        throw new Error('A workflow cannot recursively invoke itself directly.');
+      }
+      if (recursionDepth >= 3) {
+        throw new Error('Maximum sub-workflow nesting depth (3) reached.');
+      }
+      const targetWf = allWorkflows.find((w) => w.id === targetId);
+      if (!targetWf) {
+        throw new Error(`Target sub-workflow (${targetId}) was not found.`);
+      }
+      const subExec = await executeWorkflow({
+        workflow: targetWf,
+        credentials,
+        allWorkflows,
+        mode: 'single_node',
+        webhookPayload: inputItems.map((it) => it.json),
+        recursionDepth: recursionDepth + 1,
+      });
+      if (subExec.status === 'error') {
+        throw new Error(`Sub-workflow "${targetWf.name}" failed: ${subExec.errorMessage}`);
+      }
+      const lastNodeId = subExec.executionOrder[subExec.executionOrder.length - 1];
+      const lastRes = lastNodeId ? subExec.nodeResults[lastNodeId] : undefined;
+      const outItems = lastRes ? Object.values(lastRes.outputByHandle).flat() : [];
+      return {
+        main:
+          outItems.length > 0
+            ? outItems
+            : [{ json: { subWorkflow: targetWf.name, status: 'completed' } }],
+      };
+    }
+
+    default:
+      return { main: inputItems };
+  }
+}
+
+export interface ExecuteWorkflowOptions {
+  workflow: Workflow;
+  credentials: Credential[];
+  allWorkflows?: Workflow[];
+  mode?: 'manual' | 'webhook' | 'schedule' | 'single_node';
+  targetNodeId?: string;
+  webhookPayload?: unknown;
+  recursionDepth?: number;
+  onNodeStart?: (nodeId: string) => void;
+  onNodeComplete?: (result: NodeExecutionResult) => void;
+}
+
+export async function executeWorkflow({
+  workflow,
+  credentials,
+  allWorkflows = [],
+  mode = 'manual',
+  targetNodeId,
+  webhookPayload,
+  recursionDepth = 0,
+  onNodeStart,
+  onNodeComplete,
+}: ExecuteWorkflowOptions): Promise<ExecutionRecord> {
+  const startedMs = Date.now();
+  const startedAt = new Date().toISOString();
+  const executableNodes = workflow.nodes.filter((n) => n.type !== 'sticky_note');
+  const nodeMap = new Map(executableNodes.map((n) => [n.id, n]));
+
+  const triggers = executableNodes.filter((n) => NODE_CATALOG_MAP[n.type]?.isTrigger);
+  const startNodes = triggers.length > 0 ? triggers : executableNodes.slice(0, 1);
+
+  let allowedIds: Set<string> | null = null;
+  if (targetNodeId && nodeMap.has(targetNodeId)) {
+    allowedIds = new Set<string>([targetNodeId]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const edge of workflow.edges) {
+        if (allowedIds.has(edge.target) && !allowedIds.has(edge.source)) {
+          allowedIds.add(edge.source);
+          changed = true;
+        }
+      }
+    }
+  }
+
+  const nodeResults: Record<string, NodeExecutionResult> = {};
+  const nodeOutputsByName: Record<string, DataItem[]> = {};
+  const executionOrder: string[] = [];
+
+  const visited = new Set<string>();
+  const queue: string[] = startNodes
+    .filter((n) => !allowedIds || allowedIds.has(n.id))
+    .map((n) => n.id);
+
+  let overallError: string | undefined;
+
+  while (queue.length > 0) {
+    const currentId = queue.shift()!;
+    if (visited.has(currentId)) continue;
+    const node = nodeMap.get(currentId);
+    if (!node) continue;
+
+    const incomingEdges = workflow.edges.filter(
+      (e) => e.target === currentId && (!allowedIds || allowedIds.has(e.source))
+    );
+    const pendingUpstream = incomingEdges.some(
+      (e) => !visited.has(e.source) && queue.includes(e.source)
+    );
+    if (pendingUpstream) {
+      queue.push(currentId);
+      continue;
+    }
+
+    visited.add(currentId);
+    executionOrder.push(currentId);
+
+    const inputsByHandle: Record<string, DataItem[]> = {};
+    const combinedInputs: DataItem[] = [];
+
+    for (const edge of incomingEdges) {
+      const upstreamRes = nodeResults[edge.source];
+      if (!upstreamRes || upstreamRes.status === 'error' || upstreamRes.status === 'skipped') {
+        continue;
+      }
+      const itemsFromEdge = upstreamRes.outputByHandle[edge.sourceHandle] ?? [];
+      if (!inputsByHandle[edge.targetHandle]) {
+        inputsByHandle[edge.targetHandle] = [];
+      }
+      inputsByHandle[edge.targetHandle].push(...itemsFromEdge);
+      combinedInputs.push(...itemsFromEdge);
+    }
+
+    const isTrigger = NODE_CATALOG_MAP[node.type]?.isTrigger;
+    if (!isTrigger && incomingEdges.length > 0 && combinedInputs.length === 0) {
+      const skippedResult: NodeExecutionResult = {
+        nodeId: node.id,
+        nodeName: node.name,
+        nodeType: node.type,
+        status: 'skipped',
+        startedAt: new Date().toISOString(),
+        durationMs: 0,
+        inputItems: [],
+        outputByHandle: {},
+      };
+      nodeResults[node.id] = skippedResult;
+      onNodeComplete?.(skippedResult);
+      continue;
+    }
+
+    onNodeStart?.(node.id);
+    const nodeStartMs = Date.now();
+    const nodeStartedAt = new Date().toISOString();
+
+    try {
+      const outputByHandle = await executeSingleNode(
+        node,
+        combinedInputs,
+        inputsByHandle,
+        credentials,
+        nodeOutputsByName,
+        allWorkflows,
+        workflow.id,
+        recursionDepth,
+        isTrigger ? webhookPayload : undefined
+      );
+
+      const durationMs = Date.now() - nodeStartMs;
+      const result: NodeExecutionResult = {
+        nodeId: node.id,
+        nodeName: node.name,
+        nodeType: node.type,
+        status: 'success',
+        startedAt: nodeStartedAt,
+        durationMs,
+        inputItems: combinedInputs,
+        outputByHandle,
+      };
+      nodeResults[node.id] = result;
+      nodeOutputsByName[node.name] = Object.values(outputByHandle).flat();
+      onNodeComplete?.(result);
+
+      const outgoing = workflow.edges.filter(
+        (e) => e.source === node.id && (!allowedIds || allowedIds.has(e.target))
+      );
+      for (const edge of outgoing) {
+        if (!visited.has(edge.target) && !queue.includes(edge.target)) {
+          queue.push(edge.target);
+        }
+      }
+    } catch (err) {
+      const durationMs = Date.now() - nodeStartMs;
+      const msg = err instanceof Error ? err.message : 'Node execution failed';
+      overallError = `${node.name}: ${msg}`;
+      const errorResult: NodeExecutionResult = {
+        nodeId: node.id,
+        nodeName: node.name,
+        nodeType: node.type,
+        status: 'error',
+        startedAt: nodeStartedAt,
+        durationMs,
+        inputItems: combinedInputs,
+        outputByHandle: {},
+        error: msg,
+      };
+      nodeResults[node.id] = errorResult;
+      onNodeComplete?.(errorResult);
+      break;
+    }
+  }
+
+  return {
+    id: `exec_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    workflowId: workflow.id,
+    workflowName: workflow.name,
+    mode,
+    status: overallError ? 'error' : 'success',
+    startedAt,
+    durationMs: Date.now() - startedMs,
+    nodeResults,
+    executionOrder,
+    errorMessage: overallError,
+  };
+}

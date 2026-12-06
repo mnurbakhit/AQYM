@@ -1,0 +1,744 @@
+import { NodeCatalogItem, NodeTypeId, WorkflowFlowType } from '../types/workflow';
+
+export const FLOW_TYPE_OPTIONS: { id: WorkflowFlowType; label: string; description: string }[] = [
+  { id: 'standard', label: 'Standard Pipeline', description: 'Sequential trigger-to-action automation' },
+  { id: 'webhook_event', label: 'Event Webhook', description: 'Real-time HTTP listener & response flow' },
+  { id: 'scheduled_batch', label: 'Scheduled Batch', description: 'Periodic cron or interval data sync' },
+  { id: 'ai_agent', label: 'AI Agent Flow', description: 'LLM reasoning, classification, or extraction' },
+  { id: 'sub_workflow', label: 'Sub-Workflow', description: 'Reusable modular flow invoked by other workflows' },
+];
+
+export const AI_MODEL_OPTIONS: {
+  provider: 'gemini' | 'openai' | 'anthropic' | 'groq' | 'mistral';
+  label: string;
+  models: { id: string; label: string }[];
+  requiresCredential: boolean;
+}[] = [
+  {
+    provider: 'gemini',
+    label: 'Google Gemini (Built-in)',
+    requiresCredential: false,
+    models: [
+      { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (Fast & Capable)' },
+      { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite' },
+    ],
+  },
+  {
+    provider: 'openai',
+    label: 'OpenAI',
+    requiresCredential: true,
+    models: [
+      { id: 'gpt-4o-mini', label: 'GPT-4o mini' },
+      { id: 'gpt-4o', label: 'GPT-4o' },
+      { id: 'o3-mini', label: 'o3-mini' },
+    ],
+  },
+  {
+    provider: 'anthropic',
+    label: 'Anthropic Claude',
+    requiresCredential: true,
+    models: [
+      { id: 'claude-sonnet-4-20250514', label: 'Claude Sonnet 4' },
+      { id: 'claude-3-5-haiku-20241022', label: 'Claude 3.5 Haiku' },
+    ],
+  },
+  {
+    provider: 'groq',
+    label: 'Groq',
+    requiresCredential: true,
+    models: [
+      { id: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B Versatile' },
+      { id: 'mixtral-8x7b-32768', label: 'Mixtral 8x7B' },
+    ],
+  },
+  {
+    provider: 'mistral',
+    label: 'Mistral AI',
+    requiresCredential: true,
+    models: [
+      { id: 'mistral-small-latest', label: 'Mistral Small' },
+      { id: 'mistral-large-latest', label: 'Mistral Large' },
+    ],
+  },
+];
+
+export const NODE_CATALOG: NodeCatalogItem[] = [
+  // TRIGGERS
+  {
+    type: 'manual_trigger',
+    name: 'Manual Trigger',
+    subtitle: 'Start workflow manually',
+    description: 'Runs the workflow on demand when you click Test Workflow, with optional initial JSON items.',
+    category: 'trigger',
+    isTrigger: true,
+    inputs: [],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      samplePayload: JSON.stringify(
+        [{ triggeredBy: 'manual', timestamp: new Date().toISOString() }],
+        null,
+        2
+      ),
+    },
+  },
+  {
+    type: 'webhook',
+    name: 'Webhook',
+    subtitle: 'Listen for HTTP events',
+    description: 'Receives live HTTP POST or GET requests on a unique endpoint and starts the workflow.',
+    category: 'trigger',
+    isTrigger: true,
+    inputs: [],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      hookId: 'order-events',
+      method: 'POST',
+      testBody: JSON.stringify(
+        {
+          orderId: 'ORD-4821',
+          customer: 'Ada Lovelace',
+          email: 'ada@analytical.io',
+          amount: 249.5,
+          currency: 'USD',
+          priority: 'express',
+        },
+        null,
+        2
+      ),
+    },
+  },
+  {
+    type: 'schedule',
+    name: 'Schedule Trigger',
+    subtitle: 'Run on a recurring interval',
+    description: 'Triggers execution automatically on a configured interval or cron schedule.',
+    category: 'trigger',
+    isTrigger: true,
+    inputs: [],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      intervalValue: 15,
+      intervalUnit: 'minutes',
+      cronExpression: '*/15 * * * *',
+    },
+  },
+
+  // AI MODELS
+  {
+    type: 'ai_text',
+    name: 'AI Text / LLM Chain',
+    subtitle: 'Gemini, OpenAI, Claude, Groq',
+    description: 'Generate summaries, replies, or structured JSON using Gemini 4 Hydrogen, OpenAI, Anthropic, Groq, or Mistral.',
+    category: 'ai',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      provider: 'gemini',
+      model: 'gemini-4-hydrogen',
+      credentialId: '',
+      systemPrompt: 'You are a concise automation assistant.',
+      prompt: 'Summarize the key details of this record:\n{{ $json }}',
+      outputFormat: 'text',
+      outputField: 'aiResponse',
+    },
+  },
+  {
+    type: 'ai_classifier',
+    name: 'AI Text Classifier',
+    subtitle: 'Route by semantic intent',
+    description: 'Uses an AI model to classify incoming text into Category A, Category B, or Other and routes to matching output ports.',
+    category: 'ai',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [
+      { id: 'cat_0', label: 'Cat 1' },
+      { id: 'cat_1', label: 'Cat 2' },
+      { id: 'other', label: 'Other' },
+    ],
+    defaultParams: {
+      provider: 'gemini',
+      model: 'gemini-4-hydrogen',
+      credentialId: '',
+      inputText: '{{ $json.message }}',
+      category0: 'billing',
+      category0Desc: 'Invoices, refunds, payment failures, pricing',
+      category1: 'technical',
+      category1Desc: 'Bugs, API errors, login issues, outages',
+    },
+  },
+  {
+    type: 'ai_extractor',
+    name: 'AI Structured Extractor',
+    subtitle: 'Extract typed JSON fields',
+    description: 'Extracts clean structured JSON fields (names, emails, sentiment, urgency) from unstructured text.',
+    category: 'ai',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      provider: 'gemini',
+      model: 'gemini-4-hydrogen',
+      credentialId: '',
+      inputText: '{{ $json.body }}',
+      schemaDescription: 'Extract: customerName (string), urgency (low|medium|high), actionItem (string)',
+    },
+  },
+
+  // THIRD-PARTY PLATFORMS
+  {
+    type: 'github',
+    name: 'GitHub',
+    subtitle: 'Repos, issues & PRs',
+    description: 'Fetch repository stats, list issues, list pull requests, or create GitHub issues.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      action: 'get_repo',
+      owner: 'vitejs',
+      repo: 'vite',
+      title: 'Automated issue from AQYM',
+      body: '{{ $json.summary }}',
+      credentialId: '',
+    },
+  },
+  {
+    type: 'slack',
+    name: 'Slack',
+    subtitle: 'Send channel messages',
+    description: 'Post formatted messages via Slack Bot Token (chat.postMessage) or Incoming Webhook URL.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      action: 'send_message',
+      channel: '#ops-alerts',
+      webhookUrl: '',
+      credentialId: '',
+      message: 'New workflow update: {{ $json.name }}',
+    },
+  },
+  {
+    type: 'discord',
+    name: 'Discord',
+    subtitle: 'Send webhook notifications',
+    description: 'Deliver rich messages to any Discord channel using a Discord Webhook URL.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      webhookUrl: '',
+      username: 'AQYM Bot',
+      content: 'Event received: {{ $json.summary }}',
+    },
+  },
+  {
+    type: 'notion',
+    name: 'Notion',
+    subtitle: 'Query databases & pages',
+    description: 'Search pages, query Notion databases, or create new database pages via Notion API.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      action: 'search',
+      databaseId: '',
+      title: '{{ $json.name }}',
+      query: '',
+      credentialId: '',
+    },
+  },
+  {
+    type: 'airtable',
+    name: 'Airtable',
+    subtitle: 'List or create records',
+    description: 'Read records or insert new rows into any Airtable Base and Table.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      action: 'list_records',
+      baseId: '',
+      tableName: 'Leads',
+      fieldsJson: '{ "Name": "{{ $json.name }}", "Email": "{{ $json.email }}" }',
+      credentialId: '',
+    },
+  },
+  {
+    type: 'stripe',
+    name: 'Stripe',
+    subtitle: 'Customers, payments & invoices',
+    description: 'Query Stripe customers, payment intents, or invoices using your Stripe Secret Key.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      action: 'list_customers',
+      limit: 10,
+      email: '{{ $json.email }}',
+      name: '{{ $json.name }}',
+      credentialId: '',
+    },
+  },
+  {
+    type: 'hubspot',
+    name: 'HubSpot CRM',
+    subtitle: 'Contacts & deals',
+    description: 'List or create HubSpot CRM contacts and fetch deals via Private App token.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      action: 'list_contacts',
+      email: '{{ $json.email }}',
+      firstName: '{{ $json.name }}',
+      credentialId: '',
+    },
+  },
+  {
+    type: 'linear',
+    name: 'Linear',
+    subtitle: 'List or create issues',
+    description: 'Query Linear GraphQL issues or create engineering tickets from workflows.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      action: 'list_issues',
+      teamId: '',
+      title: '{{ $json.title }}',
+      description: '{{ $json.description }}',
+      credentialId: '',
+    },
+  },
+  {
+    type: 'telegram',
+    name: 'Telegram',
+    subtitle: 'Bot DMs, groups & channels',
+    description: 'Notify users directly on your Telegram Bot (without a group or channel) or send to a specific chat/channel.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      action: 'send_message',
+      targetMode: 'bot_dm_latest',
+      chatId: '',
+      parseMode: 'plain',
+      silent: false,
+      text: 'Alert: {{ $json.message }}',
+      credentialId: '',
+    },
+  },
+  {
+    type: 'sendgrid',
+    name: 'SendGrid Email',
+    subtitle: 'Send transactional email',
+    description: 'Deliver transactional emails through SendGrid v3 Mail Send API.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      fromEmail: 'notifications@example.com',
+      toEmail: '{{ $json.email }}',
+      subject: 'Update: {{ $json.title }}',
+      bodyText: '{{ $json.aiResponse }}',
+      credentialId: '',
+    },
+  },
+  {
+    type: 'google_sheets',
+    name: 'Google Sheets',
+    subtitle: 'Read or append spreadsheet rows',
+    description: 'Read ranges or append rows to a Google Sheet via Sheets v4 API with OAuth Bearer token.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      action: 'read_range',
+      spreadsheetId: '',
+      range: 'Sheet1!A1:E20',
+      valuesJson: '[["{{ $json.name }}", "{{ $json.email }}"]]',
+      credentialId: '',
+    },
+  },
+  {
+    type: 'shopify',
+    name: 'Shopify',
+    subtitle: 'Orders & products',
+    description: 'Fetch recent Shopify store orders or products using your Admin API access token.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      action: 'list_orders',
+      storeDomain: 'your-store.myshopify.com',
+      limit: 10,
+      credentialId: '',
+    },
+  },
+
+  // NETWORK
+  {
+    type: 'http_request',
+    name: 'HTTP Request',
+    subtitle: 'Call any REST API',
+    description: 'Send GET, POST, PUT, PATCH, or DELETE requests to external APIs with expression support.',
+    category: 'network',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      method: 'GET',
+      url: 'https://jsonplaceholder.typicode.com/users',
+      credentialId: '',
+      headers: [],
+      queryParams: [],
+      body: '',
+      wrapArrayAsItems: true,
+    },
+  },
+  {
+    type: 'slack_webhook',
+    name: 'Webhook Notify (Legacy)',
+    subtitle: 'Post alert message',
+    description: 'Formats and dispatches a structured message payload to an incoming webhook.',
+    category: 'network',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      webhookUrl: '',
+      channel: '#ops-alerts',
+      message: 'Workflow event processed for {{ $json.name }}',
+    },
+  },
+
+  // TRANSFORM
+  {
+    type: 'set_fields',
+    name: 'Edit Fields (Set)',
+    subtitle: 'Map or add JSON fields',
+    description: 'Assign new values or map incoming expressions into clean output fields.',
+    category: 'transform',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      keepOnlySet: false,
+      assignments: [
+        { id: 'f1', name: 'processedAt', type: 'string', value: '{{ $now }}' },
+      ],
+    },
+  },
+  {
+    type: 'code',
+    name: 'Code',
+    subtitle: 'Run custom JavaScript',
+    description: 'Transform, enrich, or compute over workflow items using standard JavaScript.',
+    category: 'transform',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      jsCode: `// Loop over input items and return modified items\nreturn items.map((item) => ({\n  json: {\n    ...item.json,\n    processed: true,\n    summary: item.json.name ? String(item.json.name).toUpperCase() : 'ITEM'\n  }\n}));`,
+    },
+  },
+  {
+    type: 'split_out',
+    name: 'Split Out',
+    subtitle: 'Expand array into items',
+    description: 'Breaks an array property on incoming JSON into separate workflow items.',
+    category: 'transform',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      fieldToSplitOut: 'data',
+    },
+  },
+  {
+    type: 'aggregate',
+    name: 'Aggregate',
+    subtitle: 'Combine items into a list',
+    description: 'Collects all incoming items into a single item containing an array.',
+    category: 'transform',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      destinationField: 'records',
+    },
+  },
+
+  // FLOW
+  {
+    type: 'if',
+    name: 'IF',
+    subtitle: 'Branch on condition',
+    description: 'Routes items to True or False output handles based on a comparison rule.',
+    category: 'flow',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [
+      { id: 'true', label: 'true' },
+      { id: 'false', label: 'false' },
+    ],
+    defaultParams: {
+      leftValue: '{{ $json.id }}',
+      operator: 'lte',
+      rightValue: '5',
+    },
+  },
+  {
+    type: 'switch',
+    name: 'Switch',
+    subtitle: 'Route across multiple paths',
+    description: 'Evaluates an expression against multiple cases and routes matching items.',
+    category: 'flow',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [
+      { id: 'route_0', label: 'Case 1' },
+      { id: 'route_1', label: 'Case 2' },
+      { id: 'fallback', label: 'Fallback' },
+    ],
+    defaultParams: {
+      expression: '{{ $json.priority }}',
+      case0Value: 'express',
+      case1Value: 'standard',
+    },
+  },
+  {
+    type: 'filter',
+    name: 'Filter',
+    subtitle: 'Drop non-matching items',
+    description: 'Passes through only items that satisfy the specified condition.',
+    category: 'flow',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      leftValue: '{{ $json.email }}',
+      operator: 'not_empty',
+      rightValue: '',
+    },
+  },
+  {
+    type: 'merge',
+    name: 'Merge',
+    subtitle: 'Join two branches',
+    description: 'Combines items arriving from Input 1 and Input 2 into a single stream.',
+    category: 'flow',
+    isTrigger: false,
+    inputs: [
+      { id: 'input_1', label: 'In 1' },
+      { id: 'input_2', label: 'In 2' },
+    ],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      mode: 'append',
+    },
+  },
+  {
+    type: 'wait',
+    name: 'Wait',
+    subtitle: 'Pause before continuing',
+    description: 'Delays workflow execution for a specified duration in milliseconds.',
+    category: 'flow',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      durationMs: 600,
+    },
+  },
+  {
+    type: 'loop_batches',
+    name: 'Loop Over Items',
+    subtitle: 'Split items into batches',
+    description: 'Chunks incoming items into fixed batch sizes for controlled iteration and downstream batch summaries.',
+    category: 'flow',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [
+      { id: 'batch', label: 'batch' },
+      { id: 'done', label: 'done' },
+    ],
+    defaultParams: {
+      batchSize: 5,
+      includeBatchMeta: true,
+    },
+  },
+  {
+    type: 'parallel_fork',
+    name: 'Parallel Fork',
+    subtitle: 'Fan out into two branches',
+    description: 'Clones incoming items simultaneously across Branch A and Branch B for parallel processing.',
+    category: 'flow',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [
+      { id: 'branch_a', label: 'Branch A' },
+      { id: 'branch_b', label: 'Branch B' },
+    ],
+    defaultParams: {
+      tagBranchName: true,
+    },
+  },
+  {
+    type: 'error_branch',
+    name: 'Try / Error Guard',
+    subtitle: 'Validate & catch bad items',
+    description: 'Validates required fields or expression checks on each item and routes failures cleanly to an Error branch.',
+    category: 'flow',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [
+      { id: 'success', label: 'valid' },
+      { id: 'error', label: 'error' },
+    ],
+    defaultParams: {
+      requiredFields: 'id, email',
+      fallbackMessage: 'Missing required fields',
+    },
+  },
+  {
+    type: 'sub_workflow',
+    name: 'Execute Sub-Workflow',
+    subtitle: 'Invoke another saved flow',
+    description: 'Calls another workflow in your workspace as a reusable sub-flow and returns its output items.',
+    category: 'flow',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      targetWorkflowId: '',
+    },
+  },
+
+  // UTILITY
+  {
+    type: 'sticky_note',
+    name: 'Sticky Note',
+    subtitle: 'Canvas documentation',
+    description: 'Add notes and section labels directly onto the workflow canvas.',
+    category: 'utility',
+    isTrigger: false,
+    inputs: [],
+    outputs: [],
+    defaultParams: {
+      content: 'Document this stage of your workflow here.',
+      color: 'amber',
+      width: 260,
+      height: 130,
+    },
+  },
+];
+
+export const NODE_CATALOG_MAP: Record<NodeTypeId, NodeCatalogItem> = NODE_CATALOG.reduce(
+  (acc, item) => {
+    acc[item.type] = item;
+    return acc;
+  },
+  {} as Record<NodeTypeId, NodeCatalogItem>
+);
+
+export function getNodeSubtitleSummary(type: NodeTypeId, params: Record<string, unknown>): string {
+  switch (type) {
+    case 'ai_text':
+      return `${String(params.provider || 'gemini')} · ${String(params.model || 'gemini-4-hydrogen')}`;
+    case 'ai_classifier':
+      return `${String(params.category0 || 'Cat 1')} / ${String(params.category1 || 'Cat 2')}`;
+    case 'ai_extractor':
+      return `Extract · ${String(params.model || 'gemini-4-hydrogen')}`;
+    case 'github':
+      return `${String(params.action || 'get_repo').replace('_', ' ')} · ${String(params.owner || '')}/${String(params.repo || '')}`;
+    case 'slack':
+      return `${String(params.action || 'send_message').replace('_', ' ')} · ${String(params.channel || '#general')}`;
+    case 'discord':
+      return `Post · ${String(params.username || 'Discord Bot')}`;
+    case 'notion':
+      return `Notion · ${String(params.action || 'search').replace('_', ' ')}`;
+    case 'airtable':
+      return `Airtable · ${String(params.tableName || 'Table')}`;
+    case 'stripe':
+      return `Stripe · ${String(params.action || 'list_customers').replace('_', ' ')}`;
+    case 'hubspot':
+      return `HubSpot · ${String(params.action || 'list_contacts').replace('_', ' ')}`;
+    case 'linear':
+      return `Linear · ${String(params.action || 'list_issues').replace('_', ' ')}`;
+    case 'telegram': {
+      const mode = String(params.targetMode || (params.chatId ? 'specific_chat' : 'bot_dm_latest'));
+      if (params.action === 'get_updates') return 'Telegram · Get updates';
+      if (mode === 'bot_dm_latest') return 'Telegram · Bot DM (auto)';
+      if (mode === 'bot_dm_all') return 'Telegram · All Bot DMs';
+      return `Telegram · ${String(params.chatId || 'Bot API')}`;
+    }
+    case 'sendgrid':
+      return `SendGrid · ${String(params.toEmail || 'Email')}`;
+    case 'google_sheets':
+      return `Sheets · ${String(params.range || 'Sheet1')}`;
+    case 'shopify':
+      return `Shopify · ${String(params.action || 'list_orders').replace('_', ' ')}`;
+    case 'http_request': {
+      const method = String(params.method || 'GET');
+      const rawUrl = String(params.url || '');
+      try {
+        const clean = rawUrl.replace(/\{\{.*?\}\}/g, 'expr');
+        const u = new URL(clean);
+        return `${method} · ${u.hostname}`;
+      } catch {
+        return `${method} · ${rawUrl.slice(0, 26) || 'Configure URL'}`;
+      }
+    }
+    case 'webhook':
+      return `${String(params.method || 'POST')} · /webhook/${String(params.hookId || 'hook')}`;
+    case 'schedule':
+      return `Every ${String(params.intervalValue || 15)} ${String(params.intervalUnit || 'minutes')}`;
+    case 'if':
+      return `${String(params.leftValue || '').slice(0, 16)} ${String(params.operator || 'equals')} ${String(params.rightValue || '')}`.trim();
+    case 'switch':
+      return `On ${String(params.expression || '$json')}`;
+    case 'filter':
+      return `${String(params.leftValue || '').slice(0, 18)} · ${String(params.operator || 'not_empty')}`;
+    case 'set_fields': {
+      const list = Array.isArray(params.assignments) ? params.assignments : [];
+      return `${list.length} field${list.length === 1 ? '' : 's'} mapped`;
+    }
+    case 'code':
+      return 'JavaScript transform';
+    case 'split_out':
+      return `Split: ${String(params.fieldToSplitOut || 'data')}`;
+    case 'aggregate':
+      return `Into: ${String(params.destinationField || 'records')}`;
+    case 'wait':
+      return `Delay ${Number(params.durationMs || 500)} ms`;
+    case 'merge':
+      return `Mode: ${String(params.mode || 'append')}`;
+    case 'loop_batches':
+      return `Batch size ${Number(params.batchSize || 5)}`;
+    case 'parallel_fork':
+      return 'Fan out · Branch A / B';
+    case 'error_branch':
+      return `Require: ${String(params.requiredFields || 'id')}`;
+    case 'sub_workflow':
+      return params.targetWorkflowId ? 'Linked sub-workflow' : 'Select sub-workflow';
+    case 'slack_webhook':
+      return `Channel ${String(params.channel || '#general')}`;
+    default:
+      return NODE_CATALOG_MAP[type]?.subtitle || '';
+  }
+}

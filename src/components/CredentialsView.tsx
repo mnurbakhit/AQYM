@@ -1,0 +1,247 @@
+import React, { useState } from 'react';
+import { KeyRound, Plus, Trash2 } from 'lucide-react';
+import { Credential } from '../types/workflow';
+
+interface CredentialsViewProps {
+  credentials: Credential[];
+  onAddCredential: (cred: Credential) => void;
+  onDeleteCredential: (id: string) => void;
+}
+
+interface ProviderPreset {
+  id: string;
+  label: string;
+  defaultName: string;
+  type: Credential['type'];
+  headerName?: string;
+  hint: string;
+}
+
+const PROVIDER_PRESETS: ProviderPreset[] = [
+  { id: 'openai', label: 'OpenAI', defaultName: 'OpenAI API Key', type: 'bearer_token', hint: 'Paste your OpenAI sk-... secret key.' },
+  { id: 'anthropic', label: 'Anthropic', defaultName: 'Anthropic Claude Key', type: 'api_key_header', headerName: 'x-api-key', hint: 'Paste your Anthropic sk-ant-... API key.' },
+  { id: 'groq', label: 'Groq', defaultName: 'Groq API Key', type: 'bearer_token', hint: 'Paste your Groq gsk_... API key.' },
+  { id: 'mistral', label: 'Mistral', defaultName: 'Mistral API Key', type: 'bearer_token', hint: 'Paste your Mistral API key.' },
+  { id: 'github', label: 'GitHub', defaultName: 'GitHub Personal Token', type: 'bearer_token', hint: 'Fine-grained or classic PAT with repo/issues scope.' },
+  { id: 'slack', label: 'Slack', defaultName: 'Slack Bot Token', type: 'bearer_token', hint: 'Bot User OAuth Token (xoxb-...) with chat:write.' },
+  { id: 'notion', label: 'Notion', defaultName: 'Notion Integration', type: 'bearer_token', hint: 'Internal Integration Secret (secret_... / ntn_...).' },
+  { id: 'airtable', label: 'Airtable', defaultName: 'Airtable PAT', type: 'bearer_token', hint: 'Personal Access Token with data.records:read/write.' },
+  { id: 'stripe', label: 'Stripe', defaultName: 'Stripe Secret Key', type: 'bearer_token', hint: 'Restricted or secret key (sk_test_... / rk_...).' },
+  { id: 'hubspot', label: 'HubSpot', defaultName: 'HubSpot Private App', type: 'bearer_token', hint: 'Private App Access Token with CRM scopes.' },
+  { id: 'linear', label: 'Linear', defaultName: 'Linear API Key', type: 'api_key_header', headerName: 'Authorization', hint: 'Personal API key from Linear Settings > API.' },
+  { id: 'telegram', label: 'Telegram', defaultName: 'Telegram Bot Token', type: 'bearer_token', hint: 'BotFather token (e.g. 123456:ABC-DEF...).' },
+  { id: 'sendgrid', label: 'SendGrid', defaultName: 'SendGrid API Key', type: 'bearer_token', hint: 'SendGrid Mail Send API key (SG...).' },
+  { id: 'google', label: 'Google OAuth', defaultName: 'Google OAuth Bearer', type: 'bearer_token', hint: 'OAuth 2.0 Access Token with Sheets/Drive scopes.' },
+  { id: 'shopify', label: 'Shopify', defaultName: 'Shopify Admin Token', type: 'api_key_header', headerName: 'X-Shopify-Access-Token', hint: 'Admin API access token (shpat_...).' },
+  { id: 'custom', label: 'Custom API', defaultName: 'Custom Credential', type: 'bearer_token', hint: 'Any Bearer, Custom Header, or Basic Auth credential.' },
+];
+
+export const CredentialsView: React.FC<CredentialsViewProps> = ({
+  credentials,
+  onAddCredential,
+  onDeleteCredential,
+}) => {
+  const [selectedPreset, setSelectedPreset] = useState<string>('openai');
+  const [name, setName] = useState('OpenAI API Key');
+  const [type, setType] = useState<Credential['type']>('bearer_token');
+  const [headerName, setHeaderName] = useState('X-API-Key');
+  const [username, setUsername] = useState('');
+  const [value, setValue] = useState('');
+
+  const activePreset = PROVIDER_PRESETS.find((p) => p.id === selectedPreset) || PROVIDER_PRESETS[0];
+
+  const handleSelectPreset = (preset: ProviderPreset) => {
+    setSelectedPreset(preset.id);
+    setName(preset.defaultName);
+    setType(preset.type);
+    if (preset.headerName) setHeaderName(preset.headerName);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim() || !value.trim()) return;
+    onAddCredential({
+      id: `cred_${Date.now()}`,
+      name: name.trim(),
+      provider: activePreset.label,
+      type,
+      headerName: type === 'api_key_header' ? headerName.trim() || 'X-API-Key' : undefined,
+      username: type === 'basic_auth' ? username.trim() : undefined,
+      value: value.trim(),
+      createdAt: new Date().toISOString(),
+    });
+    setValue('');
+    setUsername('');
+  };
+
+  return (
+    <div className="flex-1 overflow-y-auto p-6 md:p-8">
+      <div className="max-w-5xl mx-auto space-y-8">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+            Credentials & Platform Connections
+          </h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
+            Connect external AI providers and third-party platforms. Google Gemini models run automatically via your workspace configuration.
+          </p>
+        </div>
+
+        {/* Provider Quick-Select Presets */}
+        <div className="space-y-2.5">
+          <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+            Select Platform or AI Provider
+          </span>
+          <div className="flex flex-wrap gap-1.5">
+            {PROVIDER_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => handleSelectPreset(preset)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                  selectedPreset === preset.id
+                    ? 'bg-[#EA4B2B] text-white'
+                    : 'bg-white dark:bg-[#141821] border border-slate-200 dark:border-[#262D3D] text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600'
+                }`}
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Add Credential Form */}
+        <form
+          onSubmit={handleSubmit}
+          className="p-5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] space-y-4"
+        >
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Connect {activePreset.label}
+            </h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              {activePreset.hint}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Credential Name
+              </label>
+              <input
+                type="text"
+                required
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-900 dark:text-slate-100"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Auth Type
+              </label>
+              <select
+                value={type}
+                onChange={(e) => setType(e.target.value as Credential['type'])}
+                className="w-full px-3 py-2 text-xs bg-slate-50 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-900 dark:text-slate-100"
+              >
+                <option value="bearer_token">Bearer Token</option>
+                <option value="api_key_header">Custom Header API Key</option>
+                <option value="basic_auth">Basic Auth</option>
+              </select>
+            </div>
+
+            {type === 'api_key_header' && (
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Header Name
+                </label>
+                <input
+                  type="text"
+                  value={headerName}
+                  onChange={(e) => setHeaderName(e.target.value)}
+                  className="w-full px-3 py-2 text-xs font-mono bg-slate-50 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-900 dark:text-slate-100"
+                />
+              </div>
+            )}
+
+            {type === 'basic_auth' && (
+              <div>
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                  Username
+                </label>
+                <input
+                  type="text"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  className="w-full px-3 py-2 text-xs font-mono bg-slate-50 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-900 dark:text-slate-100"
+                />
+              </div>
+            )}
+
+            <div className={type === 'bearer_token' ? 'md:col-span-2' : ''}>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                Token / Secret Value
+              </label>
+              <input
+                type="password"
+                required
+                value={value}
+                onChange={(e) => setValue(e.target.value)}
+                placeholder="Paste token or API key..."
+                className="w-full px-3 py-2 text-xs font-mono bg-slate-50 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-900 dark:text-slate-100"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold text-white bg-[#EA4B2B] hover:bg-[#D43F21] transition-colors cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Save Connection
+            </button>
+          </div>
+        </form>
+
+        {/* Stored Credentials List */}
+        <div className="border border-slate-200 dark:border-[#262D3D] rounded-xl bg-white dark:bg-[#141821] divide-y divide-slate-200 dark:divide-[#262D3D]">
+          {credentials.length === 0 ? (
+            <div className="p-8 text-center">
+              <KeyRound className="w-7 h-7 text-slate-400 mx-auto mb-2" />
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                No external platform credentials saved yet. Choose any provider above to add one.
+              </p>
+            </div>
+          ) : (
+            credentials.map((cred) => (
+              <div
+                key={cred.id}
+                className="px-5 py-3.5 flex items-center justify-between gap-4"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                    {cred.name}
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 font-mono">
+                    {cred.provider ? `${cred.provider} · ` : ''}
+                    {cred.type} · ••••••••{cred.value.slice(-4)}
+                  </p>
+                </div>
+                <button
+                  onClick={() => onDeleteCredential(cred.id)}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  title="Delete credential"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

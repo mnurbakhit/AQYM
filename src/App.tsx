@@ -46,6 +46,7 @@ import { STARTER_WORKFLOWS, WorkflowTemplate } from './data/starterWorkflows';
 import { resolvePlanLimits } from './data/usagePlans';
 import { executeWorkflow } from './engine/executor';
 import { useI18n } from './i18n/I18nContext';
+import { setApiSessionToken } from './utils/apiClient';
 import {
   AiFixResult,
   AiUsageStats,
@@ -63,7 +64,7 @@ import {
   WorkflowLogEntry,
   WorkflowNode,
 } from './types/workflow';
-import { AI_USAGE_EVENT, loadAiUsageStats, resetAiUsageStats } from './utils/aiUsage';
+import { AI_USAGE_EVENT, loadAiUsageStats } from './utils/aiUsage';
 import { applyAiFixToWorkflow, validateWorkflowIssues } from './utils/workflowValidator';
 
 type MainSection =
@@ -96,7 +97,7 @@ function loadJsonStorage<T>(key: string, fallback: T): T {
 }
 
 export default function App() {
-  const { setLocale, translateTexts, t } = useI18n();
+  const { setLocale, configureLanguages, translateTexts, t } = useI18n();
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     const saved = localStorage.getItem(STORAGE_KEYS.theme);
     return saved ? saved === 'dark' : true;
@@ -208,6 +209,11 @@ export default function App() {
   }, [currentUser?.id]);
 
   useEffect(() => {
+    if (!platformSettings) return;
+    configureLanguages(platformSettings.customLanguages ?? [], platformSettings.defaultLanguage);
+  }, [platformSettings, configureLanguages]);
+
+  useEffect(() => {
     const root = document.documentElement;
     if (darkMode) root.classList.add('dark');
     else root.classList.remove('dark');
@@ -278,7 +284,7 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [authToken, workflows, credentials, executions, workflowLogs, pushWorkspaceToServer]);
 
-  // Poll server workspace every 6 seconds while signed in so 24/7 background runs & logs stream into UI
+  // Poll server workspace every 6 seconds while signed in so background runs & logs stream into UI
   useEffect(() => {
     if (!authToken) return;
     const pollServer = async () => {
@@ -328,68 +334,56 @@ export default function App() {
   }, [authToken]);
 
   const handleAuthenticated = async (user: AuthUser, token: string) => {
+    const response = await fetch('/api/workspace/state', { headers: { Authorization: `Bearer ${token}` } });
+    if (!response.ok) throw new Error('Could not load your AQYM workspace.');
+    const data = await response.json() as {
+      workflows: Workflow[];
+      credentials: Credential[];
+      executions: ExecutionRecord[];
+      logs: WorkflowLogEntry[];
+    };
+    const existingWorkflows = data.workflows ?? [];
+    const userWorkflows = existingWorkflows.length ? existingWorkflows : STARTER_WORKFLOWS.map((workflow) => ({
+      ...workflow,
+      createdByUserId: user.id,
+      createdByName: user.name,
+      createdByEmail: user.email,
+    }));
+    skipNextSyncRef.current = existingWorkflows.length > 0;
+    setWorkflows(userWorkflows);
+    setCredentials(data.credentials ?? []);
+    setExecutions(data.executions ?? []);
+    setWorkflowLogs(data.logs ?? []);
+    setNodeResults({});
+    if (!userWorkflows.some((workflow) => workflow.id === activeWorkflowId)) {
+      setActiveWorkflowId(userWorkflows[0].id);
+    }
     setCurrentUser(user);
     setAuthToken(token);
+    setApiSessionToken(token);
     setShowPublicHome(false);
-    if (user.preferredLocale) {
-      setLocale(user.preferredLocale);
-    }
+    if (user.preferredLocale) setLocale(user.preferredLocale);
+    setRunNotice({ type: 'success', text: `Signed in as ${user.name} · AQYM workspace synced` });
+  };
+
+  const saveWorkspaceLanguage = async (locale: AppLocale) => {
+    if (!authToken) return;
     try {
-      const res = await fetch('/api/workspace/state', {
-        headers: { Authorization: `Bearer ${token}` },
+      const response = await fetch('/api/workspace/language', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+        body: JSON.stringify({ locale }),
       });
-      if (res.ok) {
-        const data = (await res.json()) as {
-          workflows?: Workflow[];
-          credentials?: Credential[];
-          executions?: ExecutionRecord[];
-          logs?: WorkflowLogEntry[];
-        };
-        if (Array.isArray(data.workflows) && data.workflows.length > 0) {
-          skipNextSyncRef.current = true;
-          setWorkflows(data.workflows);
-          setCredentials(data.credentials ?? []);
-          setExecutions(data.executions ?? []);
-          setWorkflowLogs(data.logs ?? []);
-          if (!data.workflows.some((w) => w.id === activeWorkflowId)) {
-            setActiveWorkflowId(data.workflows[0].id);
-          }
-          setRunNotice({
-            type: 'success',
-            text: `Signed in as ${user.name} · AQYM 24/7 runner synced`,
-          });
-          return;
-        }
-      }
-      // First login / empty server workspace: stamp creator & upload local flows
-      const stampedLocal = workflows.map((w) => ({
-        ...w,
-        createdByUserId: w.createdByUserId || user.id,
-        createdByName: w.createdByName || user.name,
-        createdByEmail: w.createdByEmail || user.email,
-      }));
-      skipNextSyncRef.current = true;
-      setWorkflows(stampedLocal);
-      await pushWorkspaceToServer(token, {
-        workflows: stampedLocal,
-        credentials,
-        executions: executions.slice(0, 40),
-        logs: workflowLogs.slice(0, 120),
-      });
-      setRunNotice({
-        type: 'success',
-        text: `Signed in as ${user.name} · AQYM workspace synced to 24/7 server`,
-      });
+      if (!response.ok) throw new Error('Could not save your workspace language.');
+      setCurrentUser((user) => user ? { ...user, preferredLocale: locale } : user);
     } catch {
-      setRunNotice({
-        type: 'success',
-        text: `Signed in as ${user.name}`,
-      });
+      setRunNotice({ type: 'error', text: 'Could not save your workspace language on the server.' });
     }
   };
 
   const handleSignOut = () => {
     setAuthToken(null);
+    setApiSessionToken(null);
     setCurrentUser(null);
     setSection('editor');
     setShowPublicHome(false);
@@ -770,9 +764,11 @@ export default function App() {
     () =>
       resolvePlanLimits(
         currentUser?.plan || (currentUser?.role === 'super_admin' ? 'pro' : 'free'),
-        currentUser?.customLimits
+        currentUser?.customLimits,
+        platformSettings?.customPlans,
+        currentUser?.role === 'super_admin'
       ),
-    [currentUser?.plan, currentUser?.role, currentUser?.customLimits]
+    [currentUser?.plan, currentUser?.role, currentUser?.customLimits, platformSettings?.customPlans]
   );
 
   const runWorkflowExecution = async (
@@ -962,7 +958,7 @@ export default function App() {
       setRunNotice({
         type: 'success',
         text: authToken
-          ? `Published v${publishedVer} · Running 24/7 on server`
+          ? `Published v${publishedVer} · Running on server`
           : `Published v${publishedVer} · Sign in to keep running when browser closes`,
       });
     },
@@ -1111,9 +1107,15 @@ export default function App() {
       return;
     }
     const now = new Date().toISOString();
+    const workflowId = `wf_${crypto.randomUUID()}`;
+    const source = structuredClone(tpl.workflow);
     const cloned: Workflow = {
-      ...JSON.parse(JSON.stringify(tpl.workflow)),
-      id: `wf_${Date.now()}`,
+      ...source,
+      id: workflowId,
+      nodes: source.nodes.map((node) => node.type === 'webhook' ? {
+        ...node,
+        parameters: { ...node.parameters, hookId: `${node.parameters.hookId || 'template'}-${workflowId.slice(3)}` },
+      } : node),
       createdAt: now,
       updatedAt: now,
       createdByUserId: currentUser?.id,
@@ -1211,6 +1213,7 @@ export default function App() {
       <>
         <AqymHomePage
           currentUser={currentUser}
+          customPlans={platformSettings?.customPlans}
           darkMode={darkMode}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
           onOpenAuth={(mode) => setAuthModalState({ open: true, mode })}
@@ -1280,6 +1283,8 @@ export default function App() {
             </button>
           </div>
 
+          {authToken && <AiUsageSidebarCard key={authToken} authToken={authToken} collapsed={sidebarCollapsed} onOpenInsights={() => setSection('insights')} />}
+
           {/* Nav Links */}
           <nav className="p-2.5 space-y-1">
             {navItems.map((item) => {
@@ -1310,9 +1315,9 @@ export default function App() {
           </nav>
         </div>
 
-        {/* Bottom Corner: Account & 24/7 Sync + Free AI Model Usage + Theme */}
+        {/* Bottom Corner: Account & Sync + Free AI Model Usage + Theme */}
         <div className="pt-2 border-t border-slate-200 dark:border-[#242B3A]">
-          {/* Account & 24/7 Sync Card */}
+          {/* Account & Sync Card */}
           <div className="px-2.5 pb-2">
             {currentUser ? (
               <div
@@ -1344,7 +1349,7 @@ export default function App() {
                             <span>
                               {currentUser.role === 'super_admin'
                                 ? 'Super Admin'
-                                : `24/7 Sync (${publishedWorkflowCount})`}
+                                : `Server Sync (${publishedWorkflowCount})`}
                             </span>
                           </div>
                         </div>
@@ -1371,7 +1376,7 @@ export default function App() {
             ) : (
               <button
                 onClick={() => setAuthModalState({ open: true, mode: 'login' })}
-                title="Sign in or register to enable 24/7 background server execution"
+                title="Sign in or register to enable background server execution"
                 className={`w-full flex items-center gap-2.5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-slate-50 dark:bg-[#141821] hover:border-[#EA4B2B] transition-colors cursor-pointer ${
                   sidebarCollapsed ? 'p-2 justify-center' : 'px-3 py-2'
                 }`}
@@ -1383,7 +1388,7 @@ export default function App() {
                       Sign In / Register
                     </div>
                     <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
-                      Sync & 24/7 Runner
+                      Sync & Background Runner
                     </div>
                   </div>
                 )}
@@ -1391,16 +1396,13 @@ export default function App() {
             )}
           </div>
 
-          <AiUsageSidebarCard
-            usage={aiUsage}
-            collapsed={sidebarCollapsed}
-            onResetUsage={() => setAiUsage(resetAiUsageStats())}
-          />
+
 
           {!sidebarCollapsed && (
             <div className="px-2.5 pb-2">
               <LanguageSelector
                 hasActiveWorkflow={Boolean(activeWorkflow)}
+                onSelectLanguage={saveWorkspaceLanguage}
                 onTranslateActiveWorkflow={handleTranslateActiveWorkflow}
               />
             </div>
@@ -1487,7 +1489,7 @@ export default function App() {
                     }
                   >
                     <Server className="w-3 h-3" />
-                    <span>{currentUser ? t('editor.server_live') : 'Sign in for 24/7'}</span>
+                    <span>{currentUser ? t('editor.server_live') : 'Sign in for server runs'}</span>
                   </button>
                 )}
 
@@ -1545,6 +1547,7 @@ export default function App() {
                   <LanguageSelector
                     compact
                     hasActiveWorkflow={Boolean(activeWorkflow)}
+                    onSelectLanguage={saveWorkspaceLanguage}
                     onTranslateActiveWorkflow={handleTranslateActiveWorkflow}
                   />
                 </div>
@@ -1895,7 +1898,10 @@ export default function App() {
         {section === 'credentials' && (
           <CredentialsView
             credentials={credentials}
-            onAddCredential={(cred) => setCredentials((prev) => [cred, ...prev])}
+            onSaveCredential={(credential) => setCredentials((previous) => {
+              const exists = previous.some(({ id }) => id === credential.id);
+              return exists ? previous.map((entry) => entry.id === credential.id ? credential : entry) : [credential, ...previous];
+            })}
             onDeleteCredential={(id) =>
               setCredentials((prev) => prev.filter((c) => c.id !== id))
             }
@@ -1906,7 +1912,7 @@ export default function App() {
           <SuperAdminView
             authToken={authToken}
             currentUser={currentUser}
-            onSettingsUpdated={(settings) => setPlatformSettings(settings)}
+            onSettingsUpdated={setPlatformSettings}
           />
         )}
       </div>

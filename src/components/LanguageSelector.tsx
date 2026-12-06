@@ -1,27 +1,29 @@
 import React, { useState } from 'react';
 import { Check, Globe, Languages, Loader2, Sparkles } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
-import { LANGUAGE_OPTIONS } from '../i18n/translations';
 import { AppLocale } from '../types/workflow';
 
 interface LanguageSelectorProps {
   compact?: boolean;
+  onSelectLanguage?: (locale: AppLocale) => Promise<void>;
   onTranslateActiveWorkflow?: (targetLocale: AppLocale) => Promise<void>;
   hasActiveWorkflow?: boolean;
 }
 
 export const LanguageSelector: React.FC<LanguageSelectorProps> = ({
   compact = false,
+  onSelectLanguage,
   onTranslateActiveWorkflow,
   hasActiveWorkflow = false,
 }) => {
-  const { locale, setLocale, autoTranslate, setAutoTranslate, isTranslating, t } = useI18n();
+  const { languages, locale, setLocale, autoTranslate, setAutoTranslate, isTranslating, t } = useI18n();
   const [open, setOpen] = useState(false);
 
-  const currentLang = LANGUAGE_OPTIONS.find((l) => l.code === locale) || LANGUAGE_OPTIONS[0];
+  const currentLang = languages.find((l) => l.code === locale) || languages[0];
 
   const handleSelectLanguage = async (code: AppLocale) => {
     setLocale(code);
+    void onSelectLanguage?.(code);
     if (autoTranslate && onTranslateActiveWorkflow && hasActiveWorkflow && code !== 'en') {
       await onTranslateActiveWorkflow(code).catch(() => {
         // Ignore silent translation error if key not present
@@ -68,11 +70,11 @@ export const LanguageSelector: React.FC<LanguageSelectorProps> = ({
                 <Languages className="w-3.5 h-3.5 text-[#EA4B2B]" />
                 {t('lang.title')}
               </span>
-              <span className="text-[10px] font-mono">5 Locales</span>
+              <span className="text-[10px] font-mono">{languages.length} languages</span>
             </div>
 
-            <div className="space-y-0.5">
-              {LANGUAGE_OPTIONS.map((opt) => {
+            <div className="max-h-56 overflow-y-auto space-y-0.5">
+              {languages.map((opt) => {
                 const selected = opt.code === locale;
                 return (
                   <button

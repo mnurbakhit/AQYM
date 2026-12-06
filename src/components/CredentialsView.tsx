@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { KeyRound, Plus, Trash2 } from 'lucide-react';
+import { KeyRound, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Credential } from '../types/workflow';
 
 interface CredentialsViewProps {
   credentials: Credential[];
-  onAddCredential: (cred: Credential) => void;
+  onSaveCredential: (cred: Credential) => void;
   onDeleteCredential: (id: string) => void;
 }
 
@@ -33,12 +33,18 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: 'sendgrid', label: 'SendGrid', defaultName: 'SendGrid API Key', type: 'bearer_token', hint: 'SendGrid Mail Send API key (SG...).' },
   { id: 'google', label: 'Google OAuth', defaultName: 'Google OAuth Bearer', type: 'bearer_token', hint: 'OAuth 2.0 Access Token with Sheets/Drive scopes.' },
   { id: 'shopify', label: 'Shopify', defaultName: 'Shopify Admin Token', type: 'api_key_header', headerName: 'X-Shopify-Access-Token', hint: 'Admin API access token (shpat_...).' },
+  { id: 'cloudflare', label: 'Cloudflare', defaultName: 'Cloudflare API Token', type: 'bearer_token', hint: 'Use a scoped API token for the relevant account or zone.' },
+  { id: 'digitalocean', label: 'DigitalOcean', defaultName: 'DigitalOcean API Token', type: 'bearer_token', hint: 'Use a personal access token with the permissions your workflow needs.' },
+  { id: 'vercel', label: 'Vercel', defaultName: 'Vercel Access Token', type: 'bearer_token', hint: 'Use an access token scoped to your team.' },
+  { id: 'resend', label: 'Resend', defaultName: 'Resend API Key', type: 'bearer_token', hint: 'Use a Resend API key in a generic HTTP Request node.' },
+  { id: 'sentry', label: 'Sentry', defaultName: 'Sentry Auth Token', type: 'bearer_token', hint: 'Use a Sentry authentication token with scoped permissions.' },
+  { id: 'gitlab', label: 'GitLab', defaultName: 'GitLab Access Token', type: 'api_key_header', headerName: 'PRIVATE-TOKEN', hint: 'Use a GitLab personal, project or group access token.' },
   { id: 'custom', label: 'Custom API', defaultName: 'Custom Credential', type: 'bearer_token', hint: 'Any Bearer, Custom Header, or Basic Auth credential.' },
 ];
 
 export const CredentialsView: React.FC<CredentialsViewProps> = ({
   credentials,
-  onAddCredential,
+  onSaveCredential,
   onDeleteCredential,
 }) => {
   const [selectedPreset, setSelectedPreset] = useState<string>('openai');
@@ -47,6 +53,9 @@ export const CredentialsView: React.FC<CredentialsViewProps> = ({
   const [headerName, setHeaderName] = useState('X-API-Key');
   const [username, setUsername] = useState('');
   const [value, setValue] = useState('');
+  const [editing, setEditing] = useState<Credential>();
+  const [search, setSearch] = useState('');
+  const visible = credentials.filter((credential) => `${credential.name} ${credential.provider ?? ''} ${credential.type}`.toLowerCase().includes(search.trim().toLowerCase()));
 
   const activePreset = PROVIDER_PRESETS.find((p) => p.id === selectedPreset) || PROVIDER_PRESETS[0];
 
@@ -54,24 +63,38 @@ export const CredentialsView: React.FC<CredentialsViewProps> = ({
     setSelectedPreset(preset.id);
     setName(preset.defaultName);
     setType(preset.type);
-    if (preset.headerName) setHeaderName(preset.headerName);
+    setHeaderName(preset.headerName ?? 'X-API-Key');
+    setEditing(undefined);
+    setValue('');
+    setUsername('');
+  };
+
+  const editCredential = (credential: Credential) => {
+    setEditing(credential);
+    setSelectedPreset(PROVIDER_PRESETS.find((preset) => preset.label === credential.provider)?.id ?? 'custom');
+    setName(credential.name);
+    setType(credential.type);
+    setHeaderName(credential.headerName ?? 'X-API-Key');
+    setUsername(credential.username ?? '');
+    setValue('');
+    document.getElementById('connection-form')?.scrollIntoView({ block: 'nearest' });
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !value.trim()) return;
-    onAddCredential({
-      id: `cred_${Date.now()}`,
+    const secret = value.trim() || editing?.value;
+    if (!name.trim() || !secret) return;
+    onSaveCredential({
+      id: editing?.id ?? `cred_${crypto.randomUUID()}`,
       name: name.trim(),
-      provider: activePreset.label,
+      provider: editing?.provider ?? activePreset.label,
       type,
       headerName: type === 'api_key_header' ? headerName.trim() || 'X-API-Key' : undefined,
       username: type === 'basic_auth' ? username.trim() : undefined,
-      value: value.trim(),
-      createdAt: new Date().toISOString(),
+      value: secret,
+      createdAt: editing?.createdAt ?? new Date().toISOString(),
     });
-    setValue('');
-    setUsername('');
+    handleSelectPreset(activePreset);
   };
 
   return (
@@ -82,7 +105,7 @@ export const CredentialsView: React.FC<CredentialsViewProps> = ({
             Credentials & Platform Connections
           </h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-            Connect external AI providers and third-party platforms. Google Gemini models run automatically via your workspace configuration.
+            Save provider credentials for connector and HTTP Request nodes. The added platform presets supply authentication headers for HTTP requests.
           </p>
         </div>
 
@@ -111,12 +134,13 @@ export const CredentialsView: React.FC<CredentialsViewProps> = ({
 
         {/* Add Credential Form */}
         <form
+          id="connection-form"
           onSubmit={handleSubmit}
           className="p-5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] space-y-4"
         >
           <div>
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Connect {activePreset.label}
+              {editing ? `Edit ${editing.name}` : `Connect ${activePreset.label}`}
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
               {activePreset.hint}
@@ -186,26 +210,32 @@ export const CredentialsView: React.FC<CredentialsViewProps> = ({
               </label>
               <input
                 type="password"
-                required
+                required={!editing}
+                autoComplete="new-password"
                 value={value}
                 onChange={(e) => setValue(e.target.value)}
-                placeholder="Paste token or API key..."
+                placeholder={editing ? 'Leave empty to keep current secret' : 'Paste token or API key'}
                 className="w-full px-3 py-2 text-xs font-mono bg-slate-50 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-900 dark:text-slate-100"
               />
             </div>
           </div>
 
-          <div className="flex justify-end">
+          <div className="flex justify-end gap-3">
+            {editing && <button type="button" className="text-xs text-slate-500" onClick={() => handleSelectPreset(activePreset)}>Cancel</button>}
             <button
               type="submit"
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold text-white bg-[#EA4B2B] hover:bg-[#D43F21] transition-colors cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              Save Connection
+              {editing ? 'Save changes' : 'Save connection'}
             </button>
           </div>
         </form>
 
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold">Saved connections ({credentials.length})</h2>
+          <input type="search" aria-label="Search saved connections" placeholder="Search saved connections" value={search} onChange={(event) => setSearch(event.target.value)} className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs dark:border-[#262D3D] dark:bg-[#141821]" />
+        </div>
         {/* Stored Credentials List */}
         <div className="border border-slate-200 dark:border-[#262D3D] rounded-xl bg-white dark:bg-[#141821] divide-y divide-slate-200 dark:divide-[#262D3D]">
           {credentials.length === 0 ? (
@@ -216,7 +246,7 @@ export const CredentialsView: React.FC<CredentialsViewProps> = ({
               </p>
             </div>
           ) : (
-            credentials.map((cred) => (
+            visible.length === 0 ? <p className="p-6 text-xs text-slate-500">No connections match your search.</p> : visible.map((cred) => (
               <div
                 key={cred.id}
                 className="px-5 py-3.5 flex items-center justify-between gap-4"
@@ -227,16 +257,21 @@ export const CredentialsView: React.FC<CredentialsViewProps> = ({
                   </p>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 font-mono">
                     {cred.provider ? `${cred.provider} · ` : ''}
-                    {cred.type} · ••••••••{cred.value.slice(-4)}
+                    {cred.type} · ••••••••{cred.value.length > 4 ? cred.value.slice(-4) : ''}
                   </p>
                 </div>
+                <div className="flex items-center gap-1">
+                <button type="button" onClick={() => editCredential(cred)} className="rounded-lg p-1.5 text-slate-400 hover:text-[#EA4B2B]" aria-label={`Edit ${cred.name}`}>
+                  <Pencil className="w-4 h-4" />
+                </button>
                 <button
-                  onClick={() => onDeleteCredential(cred.id)}
+                  onClick={() => { if (editing?.id === cred.id) handleSelectPreset(activePreset); onDeleteCredential(cred.id); }}
                   className="p-1.5 rounded-lg text-slate-400 hover:text-red-500 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                   title="Delete credential"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
+                </div>
               </div>
             ))
           )}

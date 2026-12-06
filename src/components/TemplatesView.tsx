@@ -88,7 +88,7 @@ export const TemplatesView: React.FC<TemplatesViewProps> = ({ onCloneTemplate })
               Automation Templates
             </h1>
             <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-              Ready-to-run workflows for AI agents, 24/7 background monitors, CRM sync, and Telegram bots.
+              Ready-to-run workflows for AI agents, background monitors, CRM sync, and Telegram bots.
             </p>
           </div>
           <div className="relative w-full sm:w-72">
@@ -103,13 +103,13 @@ export const TemplatesView: React.FC<TemplatesViewProps> = ({ onCloneTemplate })
           </div>
         </div>
 
-        {/* 24/7 Always-On Test Spotlight */}
+        {/* Background Server Test Spotlight */}
         {realtimeTemplate && !search.trim() && (category === 'All' || category === 'Realtime & Background') && (
           <div className="p-5 rounded-xl border border-emerald-500/35 bg-emerald-500/6 dark:bg-emerald-500/8 flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div className="space-y-1.5 max-w-2xl">
               <div className="flex items-center gap-2 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
                 <Server className="w-4 h-4" />
-                <span>24/7 Always-On Realtime Test Template</span>
+                <span>Background Server Test Template</span>
               </div>
               <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">
                 {realtimeTemplate.name}
@@ -123,7 +123,7 @@ export const TemplatesView: React.FC<TemplatesViewProps> = ({ onCloneTemplate })
               className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-xs font-semibold text-white bg-emerald-600 hover:bg-emerald-500 transition-colors shrink-0 cursor-pointer"
             >
               <Play className="w-3.5 h-3.5" />
-              Open 24/7 Test Flow
+              Open Test Flow
             </button>
           </div>
         )}

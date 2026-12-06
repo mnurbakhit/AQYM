@@ -227,8 +227,17 @@ export interface KeyValuePair {
 
 export type UserRole = 'super_admin' | 'admin' | 'member';
 export type UserStatus = 'active' | 'suspended';
-export type AppLocale = 'en' | 'mn' | 'kk' | 'zh' | 'ru';
-export type UsagePlanId = 'free' | 'starter' | 'pro' | 'enterprise';
+export type AppLocale = string;
+export type UsagePlanId = string;
+
+export interface WorkspaceLanguage {
+  code: AppLocale;
+  englishName: string;
+  nativeName: string;
+  short: string;
+  translations?: Record<string, string>;
+}
+
 
 export interface PlanLimits {
   maxWorkflows: number;
@@ -305,6 +314,8 @@ export interface PlatformModuleSettings {
     utility: boolean;
   };
   defaultLanguage: AppLocale;
+  customPlans?: UsagePlanDefinition[];
+  customLanguages?: WorkspaceLanguage[];
   updatedAt: string;
 }
 

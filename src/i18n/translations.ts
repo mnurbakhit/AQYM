@@ -1,11 +1,6 @@
-import { AppLocale } from '../types/workflow';
+import type { WorkspaceLanguage } from '../types/workflow';
 
-export const LANGUAGE_OPTIONS: {
-  code: AppLocale;
-  englishName: string;
-  nativeName: string;
-  short: string;
-}[] = [
+export const LANGUAGE_OPTIONS: WorkspaceLanguage[] = [
   { code: 'en', englishName: 'English', nativeName: 'English', short: 'EN' },
   { code: 'mn', englishName: 'Mongolian', nativeName: 'Монгол', short: 'MN' },
   { code: 'kk', englishName: 'Kazakh', nativeName: 'Қазақша', short: 'KK' },
@@ -15,7 +10,7 @@ export const LANGUAGE_OPTIONS: {
 
 type TranslationDict = Record<string, string>;
 
-export const STATIC_TRANSLATIONS: Record<AppLocale, TranslationDict> = {
+export const STATIC_TRANSLATIONS: Record<string, TranslationDict> = {
   en: {
     'brand.name': 'AQYM',
     'nav.home': 'Website',
@@ -28,7 +23,6 @@ export const STATIC_TRANSLATIONS: Record<AppLocale, TranslationDict> = {
     'nav.super_admin': 'Super Admin',
     'home.nav.platform': 'Platform',
     'home.nav.integrations': 'Integrations',
-    'home.nav.languages': 'Languages',
     'home.nav.plans': 'Plans',
     'home.cta.signin': 'Sign In',
     'home.cta.open_app': 'Open AQYM',
@@ -39,7 +33,6 @@ export const STATIC_TRANSLATIONS: Record<AppLocale, TranslationDict> = {
       'Build visual workflows, inspect step-by-step JSON outputs, and keep published triggers running on the cloud server after you close your browser.',
     'home.metrics.connectors': 'Native Connectors',
     'home.metrics.templates': 'Ready Templates',
-    'home.metrics.runtime': 'Background Runner',
     'home.metrics.languages': 'Workspace Languages',
     'home.sections.capabilities_title': 'Built for dependable daily operations',
     'home.sections.capabilities_sub':
@@ -59,16 +52,13 @@ export const STATIC_TRANSLATIONS: Record<AppLocale, TranslationDict> = {
     'home.sections.integrations_title': 'Connect models, messaging bots, and business tools',
     'home.sections.integrations_sub':
       'Filter built-in nodes across AI reasoning, direct bot notifications, commerce, and structured data.',
-    'home.sections.lang_title': 'Multilingual Workspace & Live Translation',
-    'home.sections.lang_desc':
-      'Switch the interface or translate workflow titles and node notes across five supported languages via AI.',
     'home.sections.plans_title': 'Simple Usage Plans',
     'home.sections.plans_sub':
       'Start free and scale daily executions, polling intervals, and monthly AI tokens as your team grows.',
     'home.footer.rights': 'AQYM Visual Automation Platform',
     'auth.signin_title': 'Sign In to AQYM',
     'auth.register_title': 'Create AQYM Account',
-    'auth.signin_sub': 'Access the AQYM workflow platform & 24/7 server runner',
+    'auth.signin_sub': 'Sign in to your AQYM workspace',
     'auth.tab.signin': 'Sign In',
     'auth.tab.register': 'Register',
     'auth.name': 'Full Name',
@@ -92,7 +82,7 @@ export const STATIC_TRANSLATIONS: Record<AppLocale, TranslationDict> = {
     'editor.running': 'Running...',
     'editor.draft': 'Draft',
     'editor.published': 'Published',
-    'editor.server_live': '24/7 Server Live',
+    'editor.server_live': 'Server Live',
     'editor.issues': 'Issues',
     'lang.title': 'Language',
     'lang.auto_translate': 'AI Auto-Translate',
@@ -118,7 +108,6 @@ export const STATIC_TRANSLATIONS: Record<AppLocale, TranslationDict> = {
     'nav.super_admin': 'Супер Админ',
     'home.nav.platform': 'Платформ',
     'home.nav.integrations': 'Холболтууд',
-    'home.nav.languages': 'Хэлнүүд',
     'home.nav.plans': 'Багцууд',
     'home.cta.signin': 'Нэвтрэх',
     'home.cta.open_app': 'AQYM нээх',
@@ -129,7 +118,6 @@ export const STATIC_TRANSLATIONS: Record<AppLocale, TranslationDict> = {
       'Визуал урсгал угсарч, алхам бүрийн JSON гаралтыг шалгаад, нийтэлсэн хуваарь болон webhook-уудаа хөтөч хаагдсан ч сервер дээр тасралтгүй ажиллуул.',
     'home.metrics.connectors': 'Шууд холбогч',
     'home.metrics.templates': 'Бэлэн загвар',
-    'home.metrics.runtime': 'Тасралтгүй сервер',
     'home.metrics.languages': 'Дэмжих хэл',
     'home.sections.capabilities_title': 'Найдвартай өдөр тутмын ажиллагаанд зориулсан',
     'home.sections.capabilities_sub':
@@ -149,16 +137,13 @@ export const STATIC_TRANSLATIONS: Record<AppLocale, TranslationDict> = {
     'home.sections.integrations_title': 'AI загвар, мессенжер бот болон бизнесийн хэрэгслүүдийг холбо',
     'home.sections.integrations_sub':
       'AI боловсруулалт, шууд мэдэгдэл, худалдаа болон өгөгдлийн сангийн зангилаануудыг ангиллаар шүүнэ үү.',
-    'home.sections.lang_title': 'Олон Хэлний Орчин ба Шууд Орчуулга',
-    'home.sections.lang_desc':
-      'Интерфэйсийн хэлээ солих эсвэл ажлын урсгалын гарчиг, тайлбарыг AI-аар таван хэл рүү шууд орчуулна.',
     'home.sections.plans_title': 'Ил Тод Хэрэглээний Багцууд',
     'home.sections.plans_sub':
       'Үнэгүй эхэлж, баг өргөжихийн хэрээр өдрийн гүйцэтгэл болон AI лимитээ нэмэгдүүлээрэй.',
     'home.footer.rights': 'AQYM Визуал Автоматжуулалтын Платформ',
     'auth.signin_title': 'AQYM-д нэвтрэх',
     'auth.register_title': 'AQYM бүртгэл үүсгэх',
-    'auth.signin_sub': 'AQYM платформ болон 24/7 сервер рүү нэвтрэх',
+    'auth.signin_sub': 'AQYM ажлын орчиндоо нэвтэрнэ үү',
     'auth.tab.signin': 'Нэвтрэх',
     'auth.tab.register': 'Бүртгүүлэх',
     'auth.name': 'Бүтэн нэр',
@@ -167,7 +152,7 @@ export const STATIC_TRANSLATIONS: Record<AppLocale, TranslationDict> = {
     'auth.first_owner_note':
       'Анхны тохиргоо: эхний бүртгүүлсэн хэрэглэгч автоматаар Супер Админ болно.',
     'auth.sync_note':
-      'Нэвтэрснээр AQYM интерфэйс нээгдэж, нийтэлсэн урсгалууд 24/7 сервер дээр тасралтгүй ажиллана.',
+      'Нэвтэрснээр AQYM интерфэйс нээгдэж, нийтэлсэн урсгалууд сервер дээр тасралтгүй ажиллана.',
     'auth.submit_signin': 'Нэвтрэх ба AQYM нээх',
     'auth.submit_register': 'Бүртгүүлэх ба Эхлүүлэх',
     'auth.signout': 'Гарах',
@@ -182,7 +167,7 @@ export const STATIC_TRANSLATIONS: Record<AppLocale, TranslationDict> = {
     'editor.running': 'Ажиллаж байна...',
     'editor.draft': 'Ноорог',
     'editor.published': 'Нийтлэгдсэн',
-    'editor.server_live': '24/7 Сервер идэвхтэй',
+    'editor.server_live': 'Сервер идэвхтэй',
     'editor.issues': 'Алдаа',
     'lang.title': 'Хэл',
     'lang.auto_translate': 'AI Авто-орчуулга',
@@ -208,7 +193,6 @@ export const STATIC_TRANSLATIONS: Record<AppLocale, TranslationDict> = {
     'nav.super_admin': 'Супер Админ',
     'home.nav.platform': 'Платформа',
     'home.nav.integrations': 'Интеграциялар',
-    'home.nav.languages': 'Тілдер',
     'home.nav.plans': 'Тарифтер',
     'home.cta.signin': 'Кіру',
     'home.cta.open_app': 'AQYM ашу',
@@ -219,7 +203,6 @@ export const STATIC_TRANSLATIONS: Record<AppLocale, TranslationDict> = {
       'Визуалды сценарийлер құрастырып, әр қадамның JSON деректерін тексеріңіз және браузер жабылса да жарияланған ағындарды серверде үздіксіз іске қосыңыз.',
     'home.metrics.connectors': 'Дайын қосқыш',
     'home.metrics.templates': 'Дайын үлгі',
-    'home.metrics.runtime': 'Серверлік орындау',
     'home.metrics.languages': 'Жұмыс тілі',
     'home.sections.capabilities_title': 'Сенімді күнделікті операциялар үшін',
     'home.sections.capabilities_sub':
@@ -239,16 +222,13 @@ export const STATIC_TRANSLATIONS: Record<AppLocale, TranslationDict> = {
     'home.sections.integrations_title': 'Модельдерді, боттарды және бизнес құралдарын қосыңыз',
     'home.sections.integrations_sub':
       'AI талдау, хабарлама жіберу, сауда және дерекқор қосқыштарын санат бойынша сүзгіден өткізіңіз.',
-    'home.sections.lang_title': 'Көптілді орта және лезде аударма',
-    'home.sections.lang_desc':
-      'Интерфейс тілін ауыстырыңыз немесе ағын атаулары мен жазбаларын AI көмегімен бес тілге аударыңыз.',
     'home.sections.plans_title': 'Қарапайым тарифтік жоспарлар',
     'home.sections.plans_sub':
       'Тегін бастап, команда өскен сайын күнделікті іске қосу және AI токен лимиттерін кеңейтіңіз.',
     'home.footer.rights': 'AQYM Визуалды Автоматтандыру Платформасы',
     'auth.signin_title': 'AQYM жүйесіне кіру',
     'auth.register_title': 'AQYM тіркелгісін жасау',
-    'auth.signin_sub': 'AQYM интерфейсін және 24/7 серверді ашу',
+    'auth.signin_sub': 'AQYM жұмыс кеңістігіне кіріңіз',
     'auth.tab.signin': 'Кіру',
     'auth.tab.register': 'Тіркелу',
     'auth.name': 'Толық аты-жөні',
@@ -257,7 +237,7 @@ export const STATIC_TRANSLATIONS: Record<AppLocale, TranslationDict> = {
     'auth.first_owner_note':
       'Бастапқы орнату: алғаш тіркелген пайдаланушы автоматты түрде Супер Админ болады.',
     'auth.sync_note':
-      'Жүйеге кіру AQYM интерфейсін ашып, жарияланған ағындарыңызды 24/7 серверде іске қосады.',
+      'Жүйеге кіру AQYM интерфейсін ашып, жарияланған ағындарыңызды серверде іске қосады.',
     'auth.submit_signin': 'Кіру және AQYM ашу',
     'auth.submit_register': 'Тіркелу және іске қосу',
     'auth.signout': 'Шығу',
@@ -272,7 +252,7 @@ export const STATIC_TRANSLATIONS: Record<AppLocale, TranslationDict> = {
     'editor.running': 'Орындалуда...',
     'editor.draft': 'Жоба',
     'editor.published': 'Жарияланған',
-    'editor.server_live': '24/7 Сервер белсенді',
+    'editor.server_live': 'Сервер белсенді',
     'editor.issues': 'Мәселе',
     'lang.title': 'Тіл',
     'lang.auto_translate': 'AI Авто-аударма',
@@ -298,7 +278,6 @@ export const STATIC_TRANSLATIONS: Record<AppLocale, TranslationDict> = {
     'nav.super_admin': '超级管理员',
     'home.nav.platform': '平台能力',
     'home.nav.integrations': '集成生态',
-    'home.nav.languages': '多语言',
     'home.nav.plans': '使用方案',
     'home.cta.signin': '登录',
     'home.cta.open_app': '进入 AQYM',
@@ -309,7 +288,6 @@ export const STATIC_TRANSLATIONS: Record<AppLocale, TranslationDict> = {
       '可视化连接业务节点、逐步调试真实 JSON 输出，并让已发布的定时任务与 Webhook 在关闭浏览器后继续于云端稳定运行。',
     'home.metrics.connectors': '原生连接器',
     'home.metrics.templates': '精选工作流模板',
-    'home.metrics.runtime': '云端后台调度',
     'home.metrics.languages': '工作区语言',
     'home.sections.capabilities_title': '专为高可靠日常运营而设计',
     'home.sections.capabilities_sub':
@@ -329,23 +307,20 @@ export const STATIC_TRANSLATIONS: Record<AppLocale, TranslationDict> = {
     'home.sections.integrations_title': '连接 AI 模型、消息机器人与业务系统',
     'home.sections.integrations_sub':
       '按 AI 推理、即时通知、电商数据与流程控制分类浏览内置集成节点。',
-    'home.sections.lang_title': '多语言工作区与 AI 实时翻译',
-    'home.sections.lang_desc':
-      '随时切换界面语言，或一键将工作流标题与节点说明自动翻译为五种支持语言。',
     'home.sections.plans_title': '清晰透明的使用方案',
     'home.sections.plans_sub':
       '免费起步，随着团队规模增长按需提升每日运行次数、最短调度间隔与月度 AI 配额。',
     'home.footer.rights': 'AQYM 可视化自动化平台',
     'auth.signin_title': '登录 AQYM',
     'auth.register_title': '创建 AQYM 账号',
-    'auth.signin_sub': '进入 AQYM 工作台并开启 24/7 服务器运行',
+    'auth.signin_sub': '登录 AQYM 工作台',
     'auth.tab.signin': '登录',
     'auth.tab.register': '注册',
     'auth.name': '姓名',
     'auth.email': '电子邮箱',
     'auth.password': '密码',
     'auth.first_owner_note': '首次初始化：第一个注册的账号将自动成为工作区超级管理员。',
-    'auth.sync_note': '登录后即可进入 AQYM 完整控制台，并让已发布的工作流在服务器上 24/7 持续运行。',
+    'auth.sync_note': '登录后即可进入 AQYM 完整控制台，并让已发布的工作流在服务器上持续运行。',
     'auth.submit_signin': '登录并进入 AQYM',
     'auth.submit_register': '创建账号并启动',
     'auth.signout': '退出登录',
@@ -360,7 +335,7 @@ export const STATIC_TRANSLATIONS: Record<AppLocale, TranslationDict> = {
     'editor.running': '运行中...',
     'editor.draft': '草稿',
     'editor.published': '已发布',
-    'editor.server_live': '24/7 服务器运行中',
+    'editor.server_live': '服务器运行中',
     'editor.issues': '问题',
     'lang.title': '语言',
     'lang.auto_translate': 'AI 自动翻译',
@@ -386,7 +361,6 @@ export const STATIC_TRANSLATIONS: Record<AppLocale, TranslationDict> = {
     'nav.super_admin': 'Суперадмин',
     'home.nav.platform': 'Платформа',
     'home.nav.integrations': 'Интеграции',
-    'home.nav.languages': 'Языки',
     'home.nav.plans': 'Тарифы',
     'home.cta.signin': 'Войти',
     'home.cta.open_app': 'Открыть AQYM',
@@ -397,7 +371,6 @@ export const STATIC_TRANSLATIONS: Record<AppLocale, TranslationDict> = {
       'Собирайте визуальные сценарии, проверяйте JSON-данные на каждом шаге и запускайте опубликованные расписания и вебхуки на сервере даже после закрытия браузера.',
     'home.metrics.connectors': 'Встроенных коннекторов',
     'home.metrics.templates': 'Готовых шаблонов',
-    'home.metrics.runtime': 'Фоновый сервер',
     'home.metrics.languages': 'Языков интерфейса',
     'home.sections.capabilities_title': 'Создано для надежной ежедневной работы',
     'home.sections.capabilities_sub':
@@ -417,16 +390,13 @@ export const STATIC_TRANSLATIONS: Record<AppLocale, TranslationDict> = {
     'home.sections.integrations_title': 'Подключайте AI-модели, ботов и бизнес-сервисы',
     'home.sections.integrations_sub':
       'Фильтруйте встроенные узлы по категориям: AI-инструменты, уведомления, коммерция и логика потоков.',
-    'home.sections.lang_title': 'Мультиязычная среда и живой перевод',
-    'home.sections.lang_desc':
-      'Переключайте язык интерфейса или автоматически переводите названия и описания сценариев на пять языков с помощью AI.',
     'home.sections.plans_title': 'Прозрачные тарифные планы',
     'home.sections.plans_sub':
       'Начните бесплатно и масштабируйте суточные запуски, минимальный интервал опроса и лимит AI-токенов по мере роста команды.',
     'home.footer.rights': 'Платформа визуальной автоматизации AQYM',
     'auth.signin_title': 'Вход в AQYM',
     'auth.register_title': 'Регистрация в AQYM',
-    'auth.signin_sub': 'Доступ к платформе AQYM и фоновому серверу 24/7',
+    'auth.signin_sub': 'Войдите в рабочее пространство AQYM',
     'auth.tab.signin': 'Вход',
     'auth.tab.register': 'Регистрация',
     'auth.name': 'Полное имя',
@@ -435,7 +405,7 @@ export const STATIC_TRANSLATIONS: Record<AppLocale, TranslationDict> = {
     'auth.first_owner_note':
       'Первичная настройка: первый зарегистрированный аккаунт автоматически становится Суперадмином.',
     'auth.sync_note':
-      'Вход открывает интерфейс AQYM и запускает опубликованные сценарии 24/7 на сервере.',
+      'Вход открывает интерфейс AQYM и запускает опубликованные сценарии на сервере.',
     'auth.submit_signin': 'Войти и открыть AQYM',
     'auth.submit_register': 'Создать аккаунт и запустить',
     'auth.signout': 'Выйти',
@@ -450,7 +420,7 @@ export const STATIC_TRANSLATIONS: Record<AppLocale, TranslationDict> = {
     'editor.running': 'Выполняется...',
     'editor.draft': 'Черновик',
     'editor.published': 'Опубликован',
-    'editor.server_live': 'Сервер 24/7 активен',
+    'editor.server_live': 'Сервер активен',
     'editor.issues': 'Проблемы',
     'lang.title': 'Язык',
     'lang.auto_translate': 'AI Автоперевод',

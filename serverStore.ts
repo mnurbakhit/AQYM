@@ -3,6 +3,8 @@ import fs from 'fs';
 import path from 'path';
 import vm from 'vm';
 import { fileURLToPath } from 'url';
+import { LANGUAGE_OPTIONS, STATIC_TRANSLATIONS } from './src/i18n/translations.ts';
+import type { UsagePlanDefinition, WorkspaceLanguage } from './src/types/workflow.ts';
 import { GoogleGenAI } from '@google/genai';
 import {
   PlanLimits,
@@ -25,7 +27,7 @@ const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toSt
 
 export type UserRole = 'super_admin' | 'admin' | 'member';
 export type UserStatus = 'active' | 'suspended';
-export type AppLocale = 'en' | 'mn' | 'kk' | 'zh' | 'ru';
+export type AppLocale = string;
 
 export interface UserUsageCounters {
   dailyDateKey: string;
@@ -81,6 +83,8 @@ export interface PlatformModuleSettings {
     utility: boolean;
   };
   defaultLanguage: AppLocale;
+  customPlans?: UsagePlanDefinition[];
+  customLanguages?: WorkspaceLanguage[];
   updatedAt: string;
 }
 
@@ -366,7 +370,7 @@ export function getUserEffectiveLimits(user: StoredUser): {
   const plan: UsagePlanId = user.plan || (user.role === 'super_admin' ? 'pro' : 'free');
   return {
     plan,
-    limits: resolvePlanLimits(plan, user.customLimits),
+    limits: resolvePlanLimits(plan, user.customLimits, getPlatformSettings().customPlans, user.role === 'super_admin'),
   };
 }
 
@@ -407,7 +411,7 @@ export function checkExecutionQuota(userId: string): {
     ? getUserEffectiveLimits(user)
     : { plan: 'free' as UsagePlanId, limits: resolvePlanLimits('free') };
 
-  if (usage.dailyExecutions >= limits.dailyExecutionsLimit) {
+  if (limits.dailyExecutionsLimit > 0 && usage.dailyExecutions >= limits.dailyExecutionsLimit) {
     return {
       allowed: false,
       reason: `Daily execution quota reached (${usage.dailyExecutions}/${limits.dailyExecutionsLimit} on ${plan.toUpperCase()} plan). Upgrade plan in Insights to continue.`,
@@ -443,7 +447,7 @@ export function checkAiQuota(userId: string): {
     ? getUserEffectiveLimits(user)
     : { plan: 'free' as UsagePlanId, limits: resolvePlanLimits('free') };
 
-  if (usage.dailyAiRequests >= limits.dailyAiRequestsLimit) {
+  if (limits.dailyAiRequestsLimit > 0 && usage.dailyAiRequests >= limits.dailyAiRequestsLimit) {
     return {
       allowed: false,
       reason: `Daily AI request limit reached (${usage.dailyAiRequests}/${limits.dailyAiRequestsLimit} on ${plan.toUpperCase()} plan).`,
@@ -452,7 +456,7 @@ export function checkAiQuota(userId: string): {
       plan,
     };
   }
-  if (usage.monthlyAiTokens >= limits.monthlyAiTokensLimit) {
+  if (limits.monthlyAiTokensLimit > 0 && usage.monthlyAiTokens >= limits.monthlyAiTokensLimit) {
     return {
       allowed: false,
       reason: `Monthly AI token budget reached (${usage.monthlyAiTokens.toLocaleString()}/${limits.monthlyAiTokensLimit.toLocaleString()} tokens).`,
@@ -651,6 +655,74 @@ export function getPlatformSettings(): PlatformModuleSettings {
   return ensureStoreLoaded().platformSettings;
 }
 
+export function getUsagePlans(): UsagePlanDefinition[] {
+  return [...USAGE_PLAN_CATALOG, ...(getPlatformSettings().customPlans ?? [])];
+}
+
+export function savePreferredLocale(userId: string, locale: unknown): boolean {
+  const user = ensureStoreLoaded().users.find(({ id }) => id === userId);
+  if (!user || !getWorkspaceLanguages().some(({ code }) => code === locale)) return false;
+  user.preferredLocale = String(locale);
+  saveStore();
+  return true;
+}
+
+export function getWorkspaceLanguages(): WorkspaceLanguage[] {
+  return [...LANGUAGE_OPTIONS, ...(getPlatformSettings().customLanguages ?? [])];
+}
+
+export function saveUsagePlan(actorEmail: string, input: Partial<UsagePlanDefinition>) {
+  const { id, name, audience, description, monthlyPriceUsd, limits } = input;
+  if (typeof id !== 'string' || !/^[a-z][a-z0-9-]{1,31}$/.test(id) ||
+      USAGE_PLAN_CATALOG.some((plan) => plan.id === id)) {
+    return { error: 'Choose a custom plan ID using 2–32 lowercase letters, digits or hyphens.' };
+  }
+  if (typeof name !== 'string' || !name.trim() || name.length > 80 ||
+      typeof audience !== 'string' || audience.length > 120 ||
+      typeof description !== 'string' || description.length > 500 ||
+      typeof monthlyPriceUsd !== 'number' || !Number.isFinite(monthlyPriceUsd) ||
+      monthlyPriceUsd < 0 || monthlyPriceUsd > 1000000) {
+    return { error: 'Enter a valid name, audience, description and monthly price.' };
+  }
+  if (!limits || !(['maxWorkflows', 'maxPublishedWorkflows', 'dailyExecutionsLimit',
+      'dailyAiRequestsLimit', 'monthlyAiTokensLimit', 'minScheduleIntervalSeconds'] as const)
+      .every((key) => Number.isSafeInteger(limits[key]) && limits[key] >= (key === 'minScheduleIntervalSeconds' ? 10 : 1)) ||
+      limits.maxPublishedWorkflows > limits.maxWorkflows) {
+    return { error: 'Enter positive whole limits, at least 10 seconds between runs, and no more published than total workflows.' };
+  }
+  const plan = { id, name: name.trim(), audience: audience.trim(), description: description.trim(), monthlyPriceUsd, limits: resolvePlanLimits('free', limits) };
+  const settings = getPlatformSettings();
+  settings.customPlans = [...(settings.customPlans ?? []).filter((entry) => entry.id !== id), plan];
+  settings.updatedAt = new Date().toISOString();
+  recordAudit(actorEmail, 'USAGE_PLAN_SAVED', `Saved usage plan ${plan.name}`, id);
+  saveStore();
+  return { plan, settings };
+}
+
+export function saveWorkspaceLanguage(actorEmail: string, input: Partial<WorkspaceLanguage>) {
+  const { code, englishName, nativeName, translations } = input;
+  if (typeof code !== 'string' || !/^[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,2}$/.test(code) ||
+      LANGUAGE_OPTIONS.some((language) => language.code === code)) {
+    return { error: 'Choose a language code such as ja or pt-br. Built-in languages are reserved.' };
+  }
+  if (typeof englishName !== 'string' || !englishName.trim() || englishName.length > 80 ||
+      typeof nativeName !== 'string' || !nativeName.trim() || nativeName.length > 80) {
+    return { error: 'Enter the English and native names of the language.' };
+  }
+  if (translations && (typeof translations !== 'object' || Array.isArray(translations) ||
+      Object.entries(translations).some(([key, value]) => !Object.hasOwn(STATIC_TRANSLATIONS.en, key) ||
+        typeof value !== 'string' || !value.trim() || value.length > 1200))) {
+    return { error: 'Use existing interface translation keys and non-empty text values of up to 1,200 characters.' };
+  }
+  const language = { code, englishName: englishName.trim(), nativeName: nativeName.trim(), short: code.toUpperCase(), translations };
+  const settings = getPlatformSettings();
+  settings.customLanguages = [...(settings.customLanguages ?? []).filter((entry) => entry.code !== code), language];
+  settings.updatedAt = new Date().toISOString();
+  recordAudit(actorEmail, 'LANGUAGE_SAVED', `Saved language ${language.englishName}`, code);
+  saveStore();
+  return { language, settings };
+}
+
 export function updatePlatformSettings(
   actorEmail: string,
   patch: Partial<PlatformModuleSettings>
@@ -680,7 +752,7 @@ export function updatePlatformSettings(
     ...(typeof patch.maintenanceMode === 'boolean'
       ? { maintenanceMode: patch.maintenanceMode }
       : {}),
-    ...(patch.defaultLanguage && ['en', 'mn', 'kk', 'zh', 'ru'].includes(patch.defaultLanguage)
+    ...(patch.defaultLanguage && getWorkspaceLanguages().some(({ code }) => code === patch.defaultLanguage)
       ? { defaultLanguage: patch.defaultLanguage }
       : {}),
     enabledCategories: {
@@ -753,7 +825,7 @@ export function getInsightsSummary(requestingUser: PublicUser) {
     currentPlan: myEffective.plan,
     limits: myEffective.limits,
     usage: myUsage,
-    plans: USAGE_PLAN_CATALOG,
+    plans: getUsagePlans(),
     selfServePlanSwitchEnabled: store.platformSettings.selfServePlanSwitchEnabled !== false,
     creators,
   };
@@ -766,7 +838,7 @@ export function changeUserPlan(
   customLimits?: Partial<PlanLimits>
 ): { user: PublicUser; limits: PlanLimits } | { error: string; status: number } {
   const store = ensureStoreLoaded();
-  if (!['free', 'starter', 'pro', 'enterprise'].includes(plan)) {
+  if (!getUsagePlans().some((entry) => entry.id === plan)) {
     return { error: 'Invalid usage plan tier.', status: 400 };
   }
   const target = store.users.find((u) => u.id === targetUserId);
@@ -907,7 +979,7 @@ export function adminUpdateUser(
   if (patch.status && ['active', 'suspended'].includes(patch.status)) {
     target.status = patch.status;
   }
-  if (patch.plan && ['free', 'starter', 'pro', 'enterprise'].includes(patch.plan)) {
+  if (patch.plan && getUsagePlans().some((entry) => entry.id === patch.plan)) {
     target.plan = patch.plan;
   }
   if (patch.customLimits && typeof patch.customLimits === 'object') {
@@ -1072,7 +1144,7 @@ export function clearUserLogs(userId: string, workflowId?: string): ServerLogEnt
 }
 
 // ============================================================================
-// SERVER-SIDE 24/7 REALTIME BACKGROUND WORKFLOW ENGINE
+// SERVER-SIDE BACKGROUND WORKFLOW ENGINE
 // ============================================================================
 
 export function isBlockedHostname(hostname: string): boolean {
@@ -1217,6 +1289,7 @@ function evalCondition(left: unknown, op: string, right: unknown): boolean {
 const TRIGGER_TYPES = new Set(['manual_trigger', 'webhook', 'schedule']);
 
 async function executeServerNode(
+  userId: string,
   node: ServerWorkflowNode,
   inputItems: ServerDataItem[],
   credentials: ServerCredential[],
@@ -1375,6 +1448,8 @@ async function executeServerNode(
       const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
       const outItems: ServerDataItem[] = [];
       for (let i = 0; i < itemsToProcess.length; i++) {
+        const quota = checkAiQuota(userId);
+        if (!quota.allowed) throw new Error(quota.reason);
         const item = itemsToProcess[i];
         const prompt = String(resolveExpr(String(params.prompt || ''), item, i, byName));
         const systemPrompt = String(resolveExpr(String(params.systemPrompt || ''), item, i, byName));
@@ -1388,6 +1463,7 @@ async function executeServerNode(
               ...(systemPrompt ? { config: { systemInstruction: systemPrompt } } : {}),
             });
             responseText = (response.text ?? '').trim();
+            recordServerAiUsage(userId, response.usageMetadata?.totalTokenCount ?? 0);
             lastErr = null;
             break;
           } catch (err) {
@@ -1496,6 +1572,7 @@ export async function runPublishedWorkflowOnServer(args: {
   webhookPayload?: unknown;
 }): Promise<ServerExecutionRecord> {
   const { userId, workflow, mode, getAiClient, webhookPayload } = args;
+  recordExecutionUsage(userId);
   const ws = getOrCreateWorkspace(userId);
   const startedMs = Date.now();
   const startedAt = new Date().toISOString();
@@ -1573,6 +1650,7 @@ export async function runPublishedWorkflowOnServer(args: {
     const nStartedAt = new Date().toISOString();
     try {
       const outputByHandle = await executeServerNode(
+        userId,
         node,
         combinedInputs,
         ws.credentials,
@@ -1645,15 +1723,11 @@ export async function runPublishedWorkflowOnServer(args: {
     status: overallError ? 'error' : 'success',
     startedAt,
     durationMs: Date.now() - startedMs,
-    triggeredByName: workflow.createdByName || owner?.name || '24/7 Server',
+    triggeredByName: workflow.createdByName || owner?.name || 'Server',
     nodeResults,
     executionOrder,
     errorMessage: overallError,
   };
-
-  const usage = ensureUserUsage(ws);
-  usage.dailyExecutions += 1;
-  usage.monthlyExecutions += 1;
 
   ws.executions.unshift(record);
   ws.executions = ws.executions.slice(0, 60);
@@ -1691,6 +1765,7 @@ export async function runSchedulerTickNow(
     if (!quota.allowed) continue;
 
     for (const wf of ws.workflows) {
+      if (quota.limits.dailyExecutionsLimit > 0 && quota.usage.dailyExecutions >= quota.limits.dailyExecutionsLimit) break;
       if (!wf.active) continue;
       const scheduleNode = wf.nodes.find((n) => n.type === 'schedule' && !n.disabled);
       if (!scheduleNode) continue;
@@ -1749,6 +1824,7 @@ export async function triggerPublishedWebhooksOnServer(
     const quota = checkExecutionQuota(userId);
     if (!quota.allowed) continue;
     for (const wf of ws.workflows) {
+      if (quota.limits.dailyExecutionsLimit > 0 && quota.usage.dailyExecutions >= quota.limits.dailyExecutionsLimit) break;
       if (!wf.active) continue;
       const hookNode = wf.nodes.find(
         (n) => n.type === 'webhook' && !n.disabled && String(n.parameters?.hookId || '') === hookId

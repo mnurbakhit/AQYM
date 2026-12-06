@@ -1,4 +1,4 @@
-import { Workflow } from '../types/workflow';
+import { Workflow, WorkflowNode } from '../types/workflow';
 
 const nowIso = new Date().toISOString();
 
@@ -274,10 +274,29 @@ export interface WorkflowTemplate {
   workflow: Omit<Workflow, 'id' | 'createdAt' | 'updatedAt'>;
 }
 
+function sequentialTemplate(
+  id: string,
+  name: string,
+  category: string,
+  description: string,
+  platforms: string[],
+  flowType: Workflow['flowType'],
+  steps: Omit<WorkflowNode, 'id' | 'position'>[]
+): WorkflowTemplate {
+  const nodes = steps.map((step, index) => ({ ...step, id: `step_${index + 1}`, position: { x: 90 + index * 285, y: 210 } }));
+  return {
+    id, name, category, description, platforms, nodeCount: nodes.length,
+    workflow: {
+      name, description, flowType, active: false, nodes,
+      edges: nodes.slice(1).map((node, index) => ({ id: `edge_${index + 1}`, source: nodes[index].id, target: node.id, sourceHandle: 'main', targetHandle: 'main' })),
+    },
+  };
+}
+
 export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
   {
     id: 'tpl_realtime_always_on',
-    name: '24/7 Always-On Realtime Heartbeat Test',
+    name: 'Background Heartbeat Test',
     category: 'Realtime & Background',
     platforms: ['Schedule (15s)', 'HTTP Request', 'JavaScript', 'Edit Fields'],
     description:
@@ -285,7 +304,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
     nodeCount: 4,
     featuredRealtime: true,
     workflow: {
-      name: '24/7 Realtime Heartbeat Monitor',
+      name: 'Background Heartbeat Monitor',
       description: 'Runs continuously on the server every 15 seconds once published while signed in.',
       flowType: 'scheduled_batch',
       active: false,
@@ -293,7 +312,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
         {
           id: 'rt_note',
           type: 'sticky_note',
-          name: '24/7 Server Test Guide',
+          name: 'Server Test Guide',
           position: { x: 80, y: 40 },
           parameters: {
             content: '1. Sign in via Account in sidebar. 2. Click Publish on this workflow. 3. Close this tab or exit — the server runs every 15s and logs results to Logs & Insights.',
@@ -1135,4 +1154,50 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
       ],
     },
   },
+  sequentialTemplate(
+    'tpl_inventory_reorder', 'Inventory Reorder Queue', 'E-Commerce & Finance',
+    'Filter sample stock records below the reorder point and prepare purchase quantities.',
+    ['Manual Trigger', 'Filter', 'Edit Fields'], 'standard', [
+      { type: 'manual_trigger', name: 'Sample inventory', parameters: { samplePayload: '[{"sku":"A-15","stock":3},{"sku":"B-20","stock":14}]' } },
+      { type: 'filter', name: 'Stock below five', parameters: { leftValue: '{{ $json.stock }}', operator: 'lt', rightValue: '5' } },
+      { type: 'set_fields', name: 'Set purchase quantity', parameters: { assignments: [{ id: 'qty', name: 'reorderQuantity', type: 'number', value: '20' }] } },
+    ]
+  ),
+  sequentialTemplate(
+    'tpl_invoice_aging', 'Invoice Aging Report', 'E-Commerce & Finance',
+    'Keep overdue invoices and calculate the remaining balance from sample invoice data.',
+    ['Manual Trigger', 'Filter', 'JavaScript'], 'standard', [
+      { type: 'manual_trigger', name: 'Sample invoices', parameters: { samplePayload: '[{"invoice":"INV-20","daysOverdue":18,"total":300,"paid":100},{"invoice":"INV-21","daysOverdue":0,"total":140,"paid":140}]' } },
+      { type: 'filter', name: 'Past due', parameters: { leftValue: '{{ $json.daysOverdue }}', operator: 'gt', rightValue: '0' } },
+      { type: 'code', name: 'Calculate remaining balance', parameters: { jsCode: 'return items.map(({ json }) => ({ json: { invoice: json.invoice, daysOverdue: json.daysOverdue, balance: Number(json.total) - Number(json.paid) } }));' } },
+    ]
+  ),
+  sequentialTemplate(
+    'tpl_contact_cleanup', 'Contact Import Cleanup', 'Productivity & CRM',
+    'Normalize email addresses, remove incomplete records and deduplicate an imported contact list.',
+    ['Manual Trigger', 'JavaScript'], 'standard', [
+      { type: 'manual_trigger', name: 'Sample contacts', parameters: { samplePayload: '[{"name":"  Nara  ","email":" NARA@example.test "},{"name":"Nara duplicate","email":"nara@example.test"},{"name":"Missing Email"}]' } },
+      { type: 'code', name: 'Clean and deduplicate contacts', parameters: { jsCode: 'const contacts = new Map(); for (const { json } of items) { const email = String(json.email || "").trim().toLowerCase(); if (email && !contacts.has(email)) contacts.set(email, { json: { email, name: String(json.name || "").trim() } }); } return [...contacts.values()];' } },
+    ]
+  ),
+  sequentialTemplate(
+    'tpl_support_webhook', 'Support Ticket Intake', 'API & Data',
+    'Accept a support ticket and map its ID, summary and priority into a consistent record. A sample payload is included.',
+    ['Webhook', 'Edit Fields'], 'webhook_event', [
+      { type: 'webhook', name: 'Support ticket webhook', parameters: { hookId: 'support-intake', method: 'POST', testBody: '{"id":"T-108","subject":"Unable to open invoice","priority":"normal"}' } },
+      { type: 'set_fields', name: 'Normalize ticket', parameters: { keepOnlySet: true, assignments: [
+        { id: 'ticket', name: 'ticketId', type: 'string', value: '{{ $json.id }}' },
+        { id: 'summary', name: 'summary', type: 'string', value: '{{ $json.subject }}' },
+        { id: 'priority', name: 'priority', type: 'string', value: '{{ $json.priority }}' },
+      ] } },
+    ]
+  ),
+  sequentialTemplate(
+    'tpl_scheduled_marker', 'Hourly Scheduler Check', 'Reliability & Flow',
+    'Record a timestamped scheduler check every hour after publishing. The workflow needs no external API.',
+    ['Schedule', 'JavaScript'], 'scheduled_batch', [
+      { type: 'schedule', name: 'Every hour', parameters: { intervalValue: 1, intervalUnit: 'hours', cronExpression: '0 * * * *' } },
+      { type: 'code', name: 'Record check time', parameters: { jsCode: 'return [{ json: { check: "scheduler", status: "ok", checkedAt: $now } }];' } },
+    ]
+  ),
 ];

@@ -7,7 +7,7 @@ interface AuthModalProps {
   isOpen: boolean;
   initialMode?: 'login' | 'register';
   onClose: () => void;
-  onAuthenticated: (user: AuthUser, token: string) => void;
+  onAuthenticated: (user: AuthUser, token: string) => Promise<void>;
 }
 
 export const AuthModal: React.FC<AuthModalProps> = ({
@@ -82,11 +82,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         return;
       }
 
-      onAuthenticated(data.user, data.token);
+      await onAuthenticated(data.user, data.token);
       setPassword('');
       onClose();
-    } catch {
-      setError('Unable to reach the authentication server. Please try again.');
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Unable to reach the authentication server. Please try again.');
     } finally {
       setLoading(false);
     }

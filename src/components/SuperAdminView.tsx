@@ -22,8 +22,8 @@ import {
   Workflow as WorkflowIcon,
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
-import { LANGUAGE_OPTIONS } from '../i18n/translations';
-import { USAGE_PLAN_CATALOG } from '../data/usagePlans';
+import { UsagePlanEditor, WorkspaceLanguageEditor } from './AdminCatalogEditors';
+import { formatQuota, USAGE_PLAN_CATALOG } from '../data/usagePlans';
 import {
   AdminAuditEntry,
   AppLocale,
@@ -31,7 +31,9 @@ import {
   ExecutionRecord,
   PlanLimits,
   PlatformModuleSettings,
+  UsagePlanDefinition,
   UsagePlanId,
+  WorkspaceLanguage,
   UserRole,
   UserStatus,
   UserUsageCounters,
@@ -77,20 +79,22 @@ interface SuperAdminViewProps {
   onSettingsUpdated?: (settings: PlatformModuleSettings) => void;
 }
 
-type AdminTab = 'overview' | 'users' | 'modules' | 'workflows' | 'localization';
+type AdminTab = 'overview' | 'users' | 'modules' | 'workflows' | 'localization' | 'plans';
 
 export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
   authToken,
   currentUser,
   onSettingsUpdated,
 }) => {
-  const { t } = useI18n();
+  const { languages, t } = useI18n();
   const [tab, setTab] = useState<AdminTab>('overview');
   const [data, setData] = useState<AdminOverviewResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [userSearch, setUserSearch] = useState('');
+  const [auditSearch, setAuditSearch] = useState('');
 
   const loadOverview = useCallback(async () => {
     setError(null);
@@ -141,6 +145,32 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
         if (onSettingsUpdated) onSettingsUpdated(json.settings);
         setNotice('Platform module configuration saved.');
       }
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const saveCatalogEntry = async (
+    resource: 'usage-plans' | 'languages',
+    entry: UsagePlanDefinition | Omit<WorkspaceLanguage, 'short'>
+  ) => {
+    setBusyAction(resource);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/admin/${resource}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${authToken}` },
+        body: JSON.stringify(entry),
+      });
+      const result = await res.json();
+      if (!res.ok) throw new Error(result.error || 'Unable to save this catalog entry.');
+      await loadOverview();
+      setNotice(resource === 'usage-plans' ? 'Usage plan saved.' : 'Workspace language saved.');
+      return true;
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to save this catalog entry.');
+      return false;
     } finally {
       setBusyAction(null);
     }
@@ -267,10 +297,14 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
     { id: 'users', label: t('admin.tabs.users'), icon: <Users className="w-3.5 h-3.5" /> },
     { id: 'modules', label: t('admin.tabs.modules'), icon: <Sliders className="w-3.5 h-3.5" /> },
     { id: 'workflows', label: t('admin.tabs.workflows'), icon: <WorkflowIcon className="w-3.5 h-3.5" /> },
+    { id: 'plans', label: 'Usage Plans', icon: <Sliders className="w-3.5 h-3.5" /> },
     { id: 'localization', label: t('admin.tabs.localization'), icon: <Languages className="w-3.5 h-3.5" /> },
   ];
 
   const settings = data?.platformSettings;
+  const plans = [...USAGE_PLAN_CATALOG, ...(settings?.customPlans ?? [])];
+  const users = data?.users.filter(({ user }) => `${user.name} ${user.email} ${user.role} ${user.status}`.toLowerCase().includes(userSearch.trim().toLowerCase())) ?? [];
+  const auditEvents = data?.auditLogs.filter((event) => `${event.action} ${event.actorEmail} ${event.target ?? ''} ${event.details}`.toLowerCase().includes(auditSearch.trim().toLowerCase())) ?? [];
 
   return (
     <div className="flex-1 overflow-y-auto p-6 md:p-8">
@@ -301,7 +335,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
               ) : (
                 <Play className="w-3.5 h-3.5 text-emerald-500" />
               )}
-              <span>Run 24/7 Sweep</span>
+              <span>Run Scheduler Now</span>
             </button>
             <button
               onClick={loadOverview}
@@ -378,7 +412,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
 
               <div className="p-4 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821]">
                 <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                  <span>Live 24/7</span>
+                  <span>Live</span>
                   <Server className="w-3.5 h-3.5 text-emerald-500" />
                 </div>
                 <div className="text-xl font-bold mt-1.5 tabular-nums">
@@ -477,13 +511,16 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
           </div>
         )}
 
+        {tab === 'plans' && settings && <UsagePlanEditor plans={settings.customPlans ?? []} busy={busyAction === 'usage-plans'} onSave={(plan) => saveCatalogEntry('usage-plans', plan)} />}
+
         {/* Tab 2: Users & Roles */}
         {tab === 'users' && data && (
           <div className="rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] overflow-hidden">
             <div className="px-5 py-3.5 border-b border-slate-200 dark:border-[#242B3A] flex items-center justify-between">
               <h2 className="text-sm font-semibold">User Directory & Role Access Control</h2>
+              <input type="search" aria-label="Search accounts" placeholder="Search accounts" value={userSearch} onChange={(event) => setUserSearch(event.target.value)} className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs dark:border-[#262D3D] dark:bg-[#0D1017]" />
               <span className="text-[11px] text-slate-500 tabular-nums">
-                {data.users.length} accounts
+                {users.length} of {data.users.length} accounts
               </span>
             </div>
             <div className="overflow-x-auto">
@@ -500,7 +537,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-[#202636]">
-                  {data.users.map((entry) => {
+                  {users.map((entry) => {
                     const isSelf = entry.user.id === currentUser.id;
                     const activePlan = entry.plan || entry.user.plan || 'free';
                     return (
@@ -538,7 +575,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                             }
                             className="px-2.5 py-1 rounded-md text-xs bg-slate-50 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] disabled:opacity-60 cursor-pointer"
                           >
-                            {USAGE_PLAN_CATALOG.map((p) => (
+                            {plans.map((p) => (
                               <option key={p.id} value={p.id}>
                                 {p.name}
                               </option>
@@ -566,8 +603,8 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                           {entry.workflowCount}/{entry.limits?.maxWorkflows ?? '—'} ({entry.publishedCount} live)
                         </td>
                         <td className="py-3 px-4 text-right font-mono tabular-nums text-[11px] text-slate-600 dark:text-slate-300 whitespace-nowrap">
-                          {entry.usage?.dailyExecutions ?? 0}/{entry.limits?.dailyExecutionsLimit ?? '—'} runs ·{' '}
-                          {entry.usage?.dailyAiRequests ?? 0}/{entry.limits?.dailyAiRequestsLimit ?? '—'} AI
+                          {entry.usage?.dailyExecutions ?? 0}/{entry.limits ? formatQuota(entry.limits.dailyExecutionsLimit) : '—'} runs ·{' '}
+                          {entry.usage?.dailyAiRequests ?? 0}/{entry.limits ? formatQuota(entry.limits.dailyAiRequestsLimit) : '—'} AI
                         </td>
                         <td className="py-3 px-4 text-right">
                           <button
@@ -610,7 +647,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                 },
                 {
                   key: 'realtimeSchedulerEnabled' as const,
-                  title: '24/7 Background Scheduler',
+                  title: 'Background Scheduler',
                   desc: 'Execute published Schedule triggers automatically on the server.',
                 },
                 {
@@ -758,7 +795,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                                 : 'text-slate-500'
                             }
                           >
-                            {row.workflow.active ? 'Live 24/7' : 'Draft'}
+                            {row.workflow.active ? 'Live' : 'Draft'}
                           </span>
                         </td>
                         <td className="py-2.5 px-4 text-right">
@@ -798,6 +835,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
         {/* Tab 5: Languages, Translation Cache & Audit Logs */}
         {tab === 'localization' && data && settings && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="lg:col-span-12"><WorkspaceLanguageEditor settings={settings} busy={busyAction === 'languages'} onSave={(language) => saveCatalogEntry('languages', language)} /></div>
             <div className="lg:col-span-5 p-5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] space-y-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 text-sm font-semibold">
@@ -823,7 +861,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                   }
                   className="w-full px-3 py-2 text-xs rounded-lg bg-slate-50 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D]"
                 >
-                  {LANGUAGE_OPTIONS.map((opt) => (
+                  {languages.map((opt) => (
                     <option key={opt.code} value={opt.code}>
                       {opt.nativeName} ({opt.englishName})
                     </option>
@@ -832,7 +870,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
               </div>
 
               <div className="space-y-2 pt-2">
-                {LANGUAGE_OPTIONS.map((opt) => {
+                {languages.map((opt) => {
                   const cached = data.translationCacheCounts[opt.code] || 0;
                   return (
                     <div
@@ -870,14 +908,15 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                   <span>Super Admin Audit Trail</span>
                 </div>
                 <span className="text-[11px] text-slate-500 tabular-nums">
-                  {data.auditLogs.length} events
+                  {auditEvents.length} events
                 </span>
               </div>
+              <div className="px-5 py-2"><input type="search" aria-label="Search audit trail" placeholder="Search audit trail" value={auditSearch} onChange={(event) => setAuditSearch(event.target.value)} className="w-full rounded-md border border-slate-200 bg-slate-50 px-2 py-1 text-xs dark:border-[#262D3D] dark:bg-[#0D1017]" /></div>
               <div className="max-h-96 overflow-y-auto divide-y divide-slate-100 dark:divide-[#202636] text-xs">
-                {data.auditLogs.length === 0 ? (
-                  <div className="p-8 text-center text-slate-500">No audit events recorded yet.</div>
+                {auditEvents.length === 0 ? (
+                  <div className="p-8 text-center text-slate-500">No matching audit events.</div>
                 ) : (
-                  data.auditLogs.map((log) => (
+                  auditEvents.map((log) => (
                     <div key={log.id} className="px-5 py-3 space-y-0.5">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-mono text-[11px] font-semibold text-[#EA4B2B]">

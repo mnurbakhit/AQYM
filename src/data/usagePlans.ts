@@ -8,7 +8,7 @@ export const USAGE_PLAN_CATALOG: UsagePlanDefinition[] = [
     name: 'Free',
     audience: 'For individual builders',
     monthlyPriceUsd: 0,
-    description: 'Core visual canvas, manual runs, and limited 24/7 background triggers.',
+    description: 'Core visual canvas, manual runs, and limited background triggers.',
     limits: {
       maxWorkflows: 12,
       maxPublishedWorkflows: 2,
@@ -74,9 +74,22 @@ export const USAGE_PLAN_MAP: Record<UsagePlanId, UsagePlanDefinition> = {
 
 export function resolvePlanLimits(
   planId: UsagePlanId = 'free',
-  customLimits?: Partial<PlanLimits>
+  customLimits?: Partial<PlanLimits>,
+  customPlans: UsagePlanDefinition[] = [],
+  unlimited = false
 ): PlanLimits {
-  const base = USAGE_PLAN_MAP[planId]?.limits ?? USAGE_PLAN_MAP.free.limits;
+  const base = customPlans.find((plan) => plan.id === planId)?.limits ??
+    USAGE_PLAN_CATALOG.find((plan) => plan.id === planId)?.limits ?? USAGE_PLAN_MAP.free.limits;
+  const limits = applyPlanOverrides(base, customLimits);
+  if (!unlimited) return limits;
+  return { ...limits, dailyExecutionsLimit: 0, dailyAiRequestsLimit: 0, monthlyAiTokensLimit: 0 };
+}
+
+export function formatQuota(limit: number): string {
+  return limit === 0 ? 'Unlimited' : limit.toLocaleString();
+}
+
+function applyPlanOverrides(base: PlanLimits, customLimits?: Partial<PlanLimits>): PlanLimits {
   if (!customLimits) return { ...base };
   return {
     maxWorkflows:

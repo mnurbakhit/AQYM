@@ -1,4 +1,8 @@
-const TOKEN_STORAGE_KEY = 'aqym_session_token';
+let apiSessionToken: string | null = null;
+
+export function setApiSessionToken(token: string | null): void {
+  apiSessionToken = token;
+}
 
 function isHtmlPayload(text: string, contentType: string): boolean {
   const ct = contentType.toLowerCase();
@@ -56,15 +60,8 @@ export async function fetchJsonSafe<T = Record<string, unknown>>(
   const attachAuth = options.attachAuth ?? true;
 
   const headers = new Headers(init.headers || {});
-  if (attachAuth && !headers.has('Authorization')) {
-    try {
-      const token = localStorage.getItem(TOKEN_STORAGE_KEY);
-      if (token) {
-        headers.set('Authorization', `Bearer ${token}`);
-      }
-    } catch {
-      // Ignore storage access errors in non-browser contexts
-    }
+  if (attachAuth && apiSessionToken && url.startsWith('/api/') && !headers.has('Authorization')) {
+    headers.set('Authorization', `Bearer ${apiSessionToken}`);
   }
 
   let lastError: Error | null = null;

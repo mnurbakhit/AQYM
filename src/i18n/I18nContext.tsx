@@ -1,14 +1,16 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { AppLocale } from '../types/workflow';
+import { AppLocale, WorkspaceLanguage } from '../types/workflow';
 import { recordFreeAiUsage } from '../utils/aiUsage';
 import { fetchJsonSafe } from '../utils/apiClient';
-import { STATIC_TRANSLATIONS } from './translations';
+import { LANGUAGE_OPTIONS, STATIC_TRANSLATIONS } from './translations';
 
 const LOCALE_STORAGE_KEY = 'aqym_locale_v1';
 const AUTO_TRANSLATE_KEY = 'aqym_auto_translate_v1';
 
 interface I18nContextValue {
   locale: AppLocale;
+  languages: WorkspaceLanguage[];
+  configureLanguages: (custom: WorkspaceLanguage[], defaultLocale: AppLocale) => void;
   setLocale: (next: AppLocale) => void;
   autoTranslate: boolean;
   setAutoTranslate: (val: boolean) => void;
@@ -26,16 +28,23 @@ const I18nContext = createContext<I18nContextValue | null>(null);
 export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [locale, setLocaleState] = useState<AppLocale>(() => {
     const saved = localStorage.getItem(LOCALE_STORAGE_KEY);
-    if (saved === 'en' || saved === 'mn' || saved === 'kk' || saved === 'zh' || saved === 'ru') {
-      return saved;
-    }
-    return 'en';
+    return saved || 'en';
   });
 
   const [autoTranslate, setAutoTranslateState] = useState<boolean>(() => {
     const saved = localStorage.getItem(AUTO_TRANSLATE_KEY);
     return saved ? saved === 'true' : true;
   });
+
+  const [customLanguages, setCustomLanguages] = useState<WorkspaceLanguage[]>([]);
+  const configureLanguages = useCallback((custom: WorkspaceLanguage[], defaultLocale: AppLocale) => {
+    setCustomLanguages(custom);
+    const available = [...LANGUAGE_OPTIONS, ...custom];
+    const saved = localStorage.getItem(LOCALE_STORAGE_KEY);
+    setLocaleState(available.find(({ code }) => code === saved)?.code ?? defaultLocale);
+  }, []);
+  const languages = [...LANGUAGE_OPTIONS, ...customLanguages];
+  const customDictionary = customLanguages.find(({ code }) => code === locale)?.translations;
 
   const [isTranslating, setIsTranslating] = useState(false);
   const [dynamicMap, setDynamicMap] = useState<Record<string, Record<string, string>>>({});
@@ -56,9 +65,9 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const t = useCallback(
     (key: string, fallback?: string) => {
-      return STATIC_TRANSLATIONS[locale]?.[key] ?? STATIC_TRANSLATIONS.en[key] ?? fallback ?? key;
+      return customDictionary?.[key] ?? STATIC_TRANSLATIONS[locale]?.[key] ?? STATIC_TRANSLATIONS.en[key] ?? fallback ?? key;
     },
-    [locale]
+    [locale, customDictionary]
   );
 
   const tx = useCallback(
@@ -140,6 +149,8 @@ export const I18nProvider: React.FC<{ children: React.ReactNode }> = ({ children
     <I18nContext.Provider
       value={{
         locale,
+        languages,
+        configureLanguages,
         setLocale,
         autoTranslate,
         setAutoTranslate,

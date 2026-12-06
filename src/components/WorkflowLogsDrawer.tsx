@@ -103,7 +103,7 @@ export const WorkflowLogsDrawer: React.FC<WorkflowLogsDrawerProps> = ({
                   : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
               }`}
             >
-              Server 24/7 ({counts.server})
+              Server ({counts.server})
             </button>
             <button
               onClick={() => setFilter('error')}
@@ -125,7 +125,7 @@ export const WorkflowLogsDrawer: React.FC<WorkflowLogsDrawerProps> = ({
               className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-medium text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/10 transition-colors cursor-pointer"
             >
               <Server className="w-3 h-3" />
-              Sign in for 24/7 logs
+              Sign in for server logs
             </button>
           )}
 
@@ -169,7 +169,7 @@ export const WorkflowLogsDrawer: React.FC<WorkflowLogsDrawerProps> = ({
             </p>
             <p className="text-[11px] mt-1">
               Click <span className="font-semibold">Test Workflow</span> to stream step logs, or{' '}
-              <span className="font-semibold">Publish</span> while signed in to collect 24/7 server logs.
+              <span className="font-semibold">Publish</span> while signed in to collect server logs.
             </p>
           </div>
         ) : (
@@ -189,7 +189,7 @@ export const WorkflowLogsDrawer: React.FC<WorkflowLogsDrawerProps> = ({
                     : 'text-slate-500 dark:text-slate-400'
                 }`}
               >
-                {entry.source === 'server' ? '24/7 SRV' : 'BROWSER'}
+                {entry.source === 'server' ? 'SERVER' : 'BROWSER'}
               </span>
 
               <span className="shrink-0">

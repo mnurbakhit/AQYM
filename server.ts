@@ -20,6 +20,10 @@ import {
   getInsightsSummary,
   getOrCreateWorkspace,
   getPlatformSettings,
+  getWorkspaceLanguages,
+  saveUsagePlan,
+  savePreferredLocale,
+  saveWorkspaceLanguage,
   getPublicPlatformConfig,
   loginUser,
   PublicUser,
@@ -227,9 +231,7 @@ async function startServer() {
   };
 
   const requireAuth: express.RequestHandler = (req, res, next) => {
-    const authHeader = req.headers.authorization || '';
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    const user = verifySessionToken(token);
+    const user = getOptionalAuthUser(req);
     if (!user) {
       res.status(401).json({ error: 'Authentication required. Please sign in.' });
       return;
@@ -253,10 +255,10 @@ async function startServer() {
 
   app.post('/api/auth/register', (req, res) => {
     const { name, email, password, preferredLocale } = req.body ?? {};
-    const validLocales = new Set(['en', 'mn', 'kk', 'zh', 'ru']);
+    const validLocales = new Set(getWorkspaceLanguages().map(({ code }) => code));
     const locale: AppLocale = validLocales.has(String(preferredLocale))
       ? (String(preferredLocale) as AppLocale)
-      : 'en';
+      : getPlatformSettings().defaultLanguage;
     const result = registerUser(
       String(name ?? ''),
       String(email ?? ''),
@@ -298,6 +300,18 @@ async function startServer() {
 
   app.get('/api/admin/overview', requireAuth, requireSuperAdmin, (_req, res) => {
     res.json(getAdminOverview());
+  });
+
+  app.put('/api/admin/usage-plans', requireAuth, requireSuperAdmin, (req, res) => {
+    const actor = (req as AuthenticatedRequest).authUser!;
+    const result = saveUsagePlan(actor.email, req.body ?? {});
+    res.status('error' in result ? 400 : 200).json(result);
+  });
+
+  app.put('/api/admin/languages', requireAuth, requireSuperAdmin, (req, res) => {
+    const actor = (req as AuthenticatedRequest).authUser!;
+    const result = saveWorkspaceLanguage(actor.email, req.body ?? {});
+    res.status('error' in result ? 400 : 200).json(result);
   });
 
   app.put('/api/admin/settings', requireAuth, requireSuperAdmin, (req, res) => {
@@ -364,8 +378,7 @@ async function startServer() {
     res.json({ cleared: true });
   });
 
-  // Server-side automatic AI translation route for EN / MN / KK / ZH / RU
-  app.post('/api/ai/translate', async (req, res) => {
+  app.post('/api/ai/translate', requireAuth, async (req, res) => {
     const startedAt = Date.now();
     try {
       const settings = getPlatformSettings();
@@ -392,7 +405,9 @@ async function startServer() {
       };
 
       const targetKey = String(targetLanguage);
-      if (!langMap[targetKey]) {
+      const targetName = (Object.hasOwn(langMap, targetKey) ? langMap[targetKey] : undefined) ??
+        getWorkspaceLanguages().find(({ code }) => code === targetKey)?.englishName;
+      if (!targetName) {
         res.status(400).json({ error: 'Unsupported target language.' });
         return;
       }
@@ -445,7 +460,7 @@ async function startServer() {
 
       const response = await generateContentWithRetry(ai, {
         model: 'gemini-4-hydrogen',
-        contents: `Translate every item in this JSON array into ${langMap[targetKey]}. Preserve product names ("AQYM", "Telegram", "Slack", "HubSpot", "GitHub", "Gemini") and template variables like {{ $json.name }} unchanged.\n${JSON.stringify(
+        contents: `Translate every item in this JSON array into ${targetName}. Preserve product names ("AQYM", "Telegram", "Slack", "HubSpot", "GitHub", "Gemini") and template variables like {{ $json.name }} unchanged.\n${JSON.stringify(
           missing
         )}`,
         config: {
@@ -521,6 +536,15 @@ async function startServer() {
     res.json(getInsightsSummary(user));
   });
 
+  app.patch('/api/workspace/language', requireAuth, (req, res) => {
+    const user = (req as AuthenticatedRequest).authUser!;
+    if (!savePreferredLocale(user.id, req.body?.locale)) {
+      res.status(400).json({ error: 'Unsupported workspace language.' });
+      return;
+    }
+    res.json({ locale: req.body.locale });
+  });
+
   app.put('/api/workspace/plan', requireAuth, (req, res) => {
     const actor = (req as AuthenticatedRequest).authUser!;
     const { plan, targetUserId, customLimits } = req.body ?? {};
@@ -540,6 +564,12 @@ async function startServer() {
       ...result,
       summary: getInsightsSummary(actor),
     });
+  });
+
+  app.get('/api/workspace/usage', requireAuth, (req, res) => {
+    const user = (req as AuthenticatedRequest).authUser!;
+    const { usage, limits } = checkAiQuota(user.id);
+    res.json({ usage, limits });
   });
 
   app.post('/api/workspace/usage/execution', requireAuth, (req, res) => {
@@ -609,7 +639,7 @@ async function startServer() {
   });
 
   // Server-side Gemini AI generation route for workflow AI nodes
-  app.post('/api/ai/gemini', async (req, res) => {
+  app.post('/api/ai/gemini', requireAuth, async (req, res) => {
     const startedAt = Date.now();
     try {
       const optionalUser = getOptionalAuthUser(req);
@@ -690,7 +720,7 @@ async function startServer() {
   });
 
   // Server-side Free Gemini AI Error & Workflow Fixer route
-  app.post('/api/ai/fix-workflow', async (req, res) => {
+  app.post('/api/ai/fix-workflow', requireAuth, async (req, res) => {
     const startedAt = Date.now();
     try {
       if (!getPlatformSettings().aiErrorFixerEnabled) {

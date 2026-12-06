@@ -18,7 +18,8 @@ import {
   Users,
   Zap,
 } from 'lucide-react';
-import { USAGE_PLAN_CATALOG, USAGE_PLAN_MAP, resolvePlanLimits } from '../data/usagePlans';
+import { formatQuota, USAGE_PLAN_CATALOG, USAGE_PLAN_MAP, resolvePlanLimits } from '../data/usagePlans';
+import { quotaPercentage, UsagePressure } from './UsagePressure';
 import {
   AiUsageStats,
   AuthUser,
@@ -164,7 +165,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
       }
       setPlanNotice({
         type: 'success',
-        text: `Updated usage limits plan to ${USAGE_PLAN_MAP[planId].name}.`,
+        text: `Updated usage limits plan to ${json.summary?.plans.find((plan) => plan.id === planId)?.name ?? planId}.`,
       });
     } catch {
       setPlanNotice({
@@ -178,9 +179,9 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
 
   const activePlanId: UsagePlanId =
     summary?.currentPlan || currentUser?.plan || (currentUser?.role === 'super_admin' ? 'pro' : 'free');
-  const activePlanDef = USAGE_PLAN_MAP[activePlanId] || USAGE_PLAN_MAP.free;
+  const activePlanDef = summary?.plans.find(({ id }) => id === activePlanId) ?? USAGE_PLAN_MAP[activePlanId] ?? USAGE_PLAN_MAP.free;
   const activeLimits: PlanLimits =
-    summary?.limits || resolvePlanLimits(activePlanId, currentUser?.customLimits);
+    summary?.limits || resolvePlanLimits(activePlanId, currentUser?.customLimits, undefined, currentUser?.role === 'super_admin');
 
   const effectiveDailyRuns = summary?.usage.dailyExecutions ?? executions.length;
   const effectiveDailyAiReq = summary?.usage.dailyAiRequests ?? aiUsage.totalRequests;
@@ -432,7 +433,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
         row.workflow.name,
         row.creatorName,
         row.workflow.flowType || 'standard',
-        row.workflow.active ? 'Published 24/7' : 'Draft',
+        row.workflow.active ? 'Published' : 'Draft',
         row.runs,
         row.successRate === null ? '' : row.successRate,
         row.runs === 0 ? '' : row.avgMs,
@@ -460,7 +461,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
       unit: 'flows',
     },
     {
-      label: 'Published 24/7 Active',
+      label: 'Active Published Workflows',
       used: stats.publishedCount,
       limit: activeLimits.maxPublishedWorkflows,
       unit: 'live',
@@ -542,7 +543,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                 className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] text-slate-700 dark:text-slate-200 hover:border-[#EA4B2B] inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
               >
                 <Server className="w-3.5 h-3.5 text-[#EA4B2B]" />
-                <span>Sign in for 24/7 quota metrics</span>
+                <span>Sign in for quota metrics</span>
               </button>
             )}
           </div>
@@ -605,7 +606,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                 >
                   <option value="all">All triggers</option>
                   <option value="manual">Manual runs</option>
-                  <option value="schedule">24/7 Schedules</option>
+                  <option value="schedule">Schedules</option>
                   <option value="webhook">Webhooks</option>
                   <option value="single_node">Single-node tests</option>
                 </select>
@@ -643,7 +644,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
               {stats.total}
             </div>
             <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-              {stats.backgroundRuns} 24/7 trigger runs · ~{stats.estimatedMinutesSaved}m saved
+              {stats.backgroundRuns} background trigger runs · ~{stats.estimatedMinutesSaved}m saved
             </div>
           </div>
 
@@ -684,11 +685,11 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
             <div className="mt-2 text-2xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
               {effectiveDailyRuns}
               <span className="text-sm font-medium text-slate-400">
-                /{activeLimits.dailyExecutionsLimit}
+                /{formatQuota(activeLimits.dailyExecutionsLimit)}
               </span>
             </div>
             <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-              AI: {effectiveDailyAiReq}/{activeLimits.dailyAiRequestsLimit} today ·{' '}
+              AI: {effectiveDailyAiReq}/{formatQuota(activeLimits.dailyAiRequestsLimit)} today ·{' '}
               <button
                 onClick={() => setActiveTab('plans')}
                 className="text-[#EA4B2B] hover:underline font-medium cursor-pointer"
@@ -700,6 +701,10 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
         </div>
 
         {/* OVERVIEW TAB */}
+        {activeTab === 'overview' && summary && (
+          <UsagePressure creators={currentUser?.role === 'super_admin' ? summary.creators : summary.creators.filter(({ userId }) => userId === currentUser?.id)} />
+        )}
+
         {activeTab === 'overview' && (
           <>
             {/* Dual Analytics Row: Latency Chart + Trigger Distribution */}
@@ -711,7 +716,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                       Execution Latency & P95 Baseline
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Duration per run across manual tests and 24/7 background triggers
+                      Duration per run across manual tests and background triggers
                     </p>
                   </div>
                   <div className="flex items-center gap-4 text-[11px] text-slate-500 dark:text-slate-400">
@@ -837,7 +842,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                   {(
                     [
                       ['manual', 'Manual Test Runs', 'bg-sky-500'],
-                      ['schedule', '24/7 Scheduled Triggers', 'bg-emerald-500'],
+                      ['schedule', 'Scheduled Triggers', 'bg-emerald-500'],
                       ['webhook', 'Live Webhook Events', 'bg-[#EA4B2B]'],
                       ['single_node', 'Single-Node Debug', 'bg-violet-500'],
                     ] as const
@@ -949,7 +954,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                                   : 'text-slate-500 dark:text-slate-400'
                               }`}
                             >
-                              {row.workflow.active ? 'Published 24/7' : 'Draft'}
+                              {row.workflow.active ? 'Published' : 'Draft'}
                             </span>
                           </td>
                           <td className="py-2.5 px-4 text-right tabular-nums text-slate-700 dark:text-slate-300">
@@ -1039,7 +1044,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                     Users Who Created Workflows & Usage Limits
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Per-user workflow capacity, 24/7 live slot usage, daily run limits, and AI token consumption.
+                    Per-user workflow capacity, published workflow slots, daily run limits, and AI token consumption.
                   </p>
                 </div>
                 <span className="text-[11px] text-slate-500 tabular-nums">
@@ -1058,7 +1063,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                       <tr>
                         <th className="py-2.5 px-4 font-medium">User Name & Role</th>
                         <th className="py-2.5 px-4 font-medium">Active Plan</th>
-                        <th className="py-2.5 px-4 font-medium">Workflows / 24/7 Live</th>
+                        <th className="py-2.5 px-4 font-medium">Workflows / Published</th>
                         <th className="py-2.5 px-4 font-medium">Daily Runs Quota</th>
                         <th className="py-2.5 px-4 font-medium">AI Requests & Tokens</th>
                         <th className="py-2.5 px-4 font-medium text-right">Last Active</th>
@@ -1070,20 +1075,8 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                           100,
                           Math.round((creator.workflowCount / creator.limits.maxWorkflows) * 100)
                         );
-                        const runPct = Math.min(
-                          100,
-                          Math.round(
-                            (creator.usage.dailyExecutions / creator.limits.dailyExecutionsLimit) *
-                              100
-                          )
-                        );
-                        const aiPct = Math.min(
-                          100,
-                          Math.round(
-                            (creator.usage.dailyAiRequests / creator.limits.dailyAiRequestsLimit) *
-                              100
-                          )
-                        );
+                        const runPct = Math.min(100, quotaPercentage(creator.usage.dailyExecutions, creator.limits.dailyExecutionsLimit));
+                        const aiPct = Math.min(100, quotaPercentage(creator.usage.dailyAiRequests, creator.limits.dailyAiRequestsLimit));
                         const canEditRowPlan =
                           currentUser?.role === 'super_admin' ||
                           (currentUser?.id === creator.userId && canSwitchSelfPlan);
@@ -1117,7 +1110,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                                   }
                                   className="px-2.5 py-1 rounded-md text-xs font-medium bg-slate-50 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] cursor-pointer"
                                 >
-                                  {USAGE_PLAN_CATALOG.map((p) => (
+                                  {availablePlans.map((p) => (
                                     <option key={p.id} value={p.id}>
                                       {p.name}
                                     </option>
@@ -1125,7 +1118,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                                 </select>
                               ) : (
                                 <span className="font-medium text-slate-800 dark:text-slate-200">
-                                  {USAGE_PLAN_MAP[creator.plan]?.name || creator.plan}
+                                  {availablePlans.find(({ id }) => id === creator.plan)?.name || creator.plan}
                                 </span>
                               )}
                             </td>
@@ -1149,9 +1142,9 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                               <div className="flex items-center justify-between text-[11px] tabular-nums mb-1">
                                 <span className="text-slate-700 dark:text-slate-200">
                                   {creator.usage.dailyExecutions}/
-                                  {creator.limits.dailyExecutionsLimit}
+                                  {formatQuota(creator.limits.dailyExecutionsLimit)}
                                 </span>
-                                <span className="text-slate-400">{runPct}%</span>
+                                <span className="text-slate-400">{creator.limits.dailyExecutionsLimit > 0 ? `${runPct}%` : '—'}</span>
                               </div>
                               <div className="h-1.5 rounded-full bg-slate-100 dark:bg-[#0D1017] overflow-hidden">
                                 <div
@@ -1164,7 +1157,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                               <div className="flex items-center justify-between text-[11px] tabular-nums mb-1">
                                 <span className="text-slate-700 dark:text-slate-200">
                                   {creator.usage.dailyAiRequests}/
-                                  {creator.limits.dailyAiRequestsLimit} req
+                                  {formatQuota(creator.limits.dailyAiRequestsLimit)} req
                                 </span>
                                 <span className="text-slate-400 font-mono">
                                   {creator.usage.monthlyAiTokens.toLocaleString()} tok
@@ -1232,7 +1225,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                           : 'text-slate-500 dark:text-slate-400'
                       }`}
                     >
-                      {wf.active ? 'Published 24/7' : 'Draft'}
+                      {wf.active ? 'Published' : 'Draft'}
                     </span>
                   </div>
                 ))}
@@ -1252,7 +1245,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                     Current Account Usage vs {activePlanDef.name} Limits
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    Enforced automatically across manual runs, 24/7 schedules, webhooks, and AI requests.
+                    Enforced automatically across manual runs, schedules, webhooks, and AI requests.
                   </p>
                 </div>
                 <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
@@ -1265,7 +1258,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
                 {quotaMeters.map((m) => {
-                  const pct = Math.min(100, Math.round((m.used / Math.max(1, m.limit)) * 100));
+                  const pct = Math.min(100, quotaPercentage(m.used, m.limit));
                   return (
                     <div
                       key={m.label}
@@ -1278,7 +1271,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                         {m.used.toLocaleString()}
                         <span className="text-xs font-normal text-slate-400">
                           {' '}
-                          / {m.limit.toLocaleString()} {m.unit}
+                          / {formatQuota(m.limit)} {m.limit > 0 ? m.unit : ''}
                         </span>
                       </div>
                       <div className="h-1.5 rounded-full bg-slate-200 dark:bg-[#1C2230] overflow-hidden">
@@ -1332,7 +1325,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                           </dd>
                         </div>
                         <div className="flex items-center justify-between">
-                          <dt className="text-slate-500 dark:text-slate-400">Published 24/7</dt>
+                          <dt className="text-slate-500 dark:text-slate-400">Published</dt>
                           <dd className="font-mono tabular-nums font-semibold">
                             {plan.limits.maxPublishedWorkflows}
                           </dd>

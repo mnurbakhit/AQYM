@@ -21,9 +21,12 @@ import {
 import { WORKFLOW_TEMPLATES } from '../data/starterWorkflows';
 import { useI18n } from '../i18n/I18nContext';
 import { AuthUser } from '../types/workflow';
+import { PlanCheckout } from './PlanCheckout';
 
 interface AqymHomePageProps {
   currentUser: AuthUser | null;
+  authToken: string | null;
+  onBillingAuth: (mode: 'login' | 'register') => void;
   darkMode: boolean;
   onToggleDarkMode: () => void;
   onOpenAuth: (mode: 'login' | 'register') => void;
@@ -112,6 +115,8 @@ const INTEGRATION_TABS: { id: IntegrationCategory; label: string }[] = [
 
 export const AqymHomePage: React.FC<AqymHomePageProps> = ({
   currentUser,
+  authToken,
+  onBillingAuth,
   darkMode,
   onToggleDarkMode,
   onOpenAuth,
@@ -152,6 +157,7 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
             >
               {t('home.nav.integrations')}
             </a>
+            <a href="#plans" className="hover:underline underline-offset-4 whitespace-nowrap">{t('home.nav.plans')}</a>
           </nav>
 
           <div className="flex items-center shrink-0">
@@ -421,6 +427,8 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
         </div>
       </section>
 
+      <PlanCheckout authToken={authToken} user={currentUser} onSignInForBilling={() => onBillingAuth('login')} onRegister={() => onBillingAuth('register')} />
+
       <footer className="border-t border-slate-200 dark:border-[#1E2433] bg-white dark:bg-[#0D1017]">
         <div className="max-w-7xl mx-auto px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500 dark:text-slate-400">
           <div className="flex items-center gap-3">
@@ -436,6 +444,7 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
             <a href="#integrations" className="hover:text-slate-900 dark:hover:text-white whitespace-nowrap">
               {t('home.nav.integrations')}
             </a>
+            <a href="#plans" className="hover:underline underline-offset-4 whitespace-nowrap">{t('home.nav.plans')}</a>
             <button
               type="button"
               onClick={onToggleDarkMode}

@@ -22,6 +22,7 @@ import {
   Workflow as WorkflowIcon,
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
+import { BillingAdminView } from './BillingAdminView';
 import { UsagePlanEditor, WorkspaceLanguageEditor } from './AdminCatalogEditors';
 import { formatQuota } from '../data/usagePlans';
 import {
@@ -81,7 +82,7 @@ interface SuperAdminViewProps {
   onSettingsUpdated?: (settings: PlatformModuleSettings) => void;
 }
 
-type AdminTab = 'overview' | 'users' | 'modules' | 'workflows' | 'localization' | 'plans';
+type AdminTab = 'overview' | 'users' | 'modules' | 'workflows' | 'localization' | 'plans' | 'payments';
 
 export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
   authToken,
@@ -339,6 +340,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
     { id: 'modules', label: t('admin.tabs.modules'), icon: <Sliders className="w-3.5 h-3.5" /> },
     { id: 'workflows', label: t('admin.tabs.workflows'), icon: <WorkflowIcon className="w-3.5 h-3.5" /> },
     { id: 'plans', label: 'Usage Plans', icon: <Sliders className="w-3.5 h-3.5" /> },
+    { id: 'payments', label: 'Payments', icon: <KeyRound className="w-3.5 h-3.5" /> },
     { id: 'localization', label: t('admin.tabs.localization'), icon: <Languages className="w-3.5 h-3.5" /> },
   ];
 
@@ -552,6 +554,8 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
             </div>
           </div>
         )}
+
+        {tab === 'payments' && <BillingAdminView token={authToken} />}
 
         {tab === 'plans' && settings && <UsagePlanEditor plans={plans} busy={busyAction === 'usage-plans'} onSave={(plan) => saveCatalogEntry('usage-plans', plan)} onRemove={(id, replacement) => removeCatalogEntry('usage-plans', id, replacement)} />}
 

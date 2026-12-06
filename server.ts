@@ -3,6 +3,10 @@ import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
+import {
+  billingConfiguration, billingHistory, billingOffers, paypalWebhook, saveBillingConfiguration,
+  startBillingCheckout, stripeWebhook, verifyBillingCheckout,
+} from './serverBilling.ts';
 import { STATIC_TRANSLATIONS } from './src/i18n/translations.ts';
 import { GoogleGenAI, Type } from '@google/genai';
 import {
@@ -16,6 +20,7 @@ import {
   claimSuperAdminAccess,
   clearTranslationCache,
   clearUserLogs,
+  chooseFreePlan,
   getAdminOverview,
   getCachedTranslations,
   getInsightsSummary,
@@ -256,7 +261,11 @@ async function startServer() {
   const app = express();
   const PORT = 3000;
 
+  const billingRoute = (handler: (req: express.Request, res: express.Response) => unknown): express.RequestHandler =>
+    (req, res, next) => { Promise.resolve().then(() => handler(req, res)).catch(next); };
+  app.post('/api/billing/webhooks/stripe/:mode', express.raw({ type: 'application/json', limit: '256kb' }), billingRoute(stripeWebhook));
   app.use(express.json({ limit: '16mb' }));
+  app.post('/api/billing/webhooks/paypal/:mode', billingRoute(paypalWebhook));
   app.use(express.urlencoded({ extended: true, limit: '16mb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -290,6 +299,28 @@ async function startServer() {
     }
     next();
   };
+
+  app.get('/api/billing/offers', (_req, res) => res.json(billingOffers()));
+  app.get('/api/billing/orders', requireAuth, billingRoute((req, res) =>
+    res.json(billingHistory((req as AuthenticatedRequest).authUser!))));
+  app.post('/api/billing/free-plan', requireAuth, (req, res) => {
+    const user = (req as AuthenticatedRequest).authUser!;
+    const result = chooseFreePlan(user.id, req.body?.planId);
+    res.status('error' in result ? result.status! : 200).json(result);
+  });
+  app.post('/api/billing/checkout', requireAuth, billingRoute(async (req, res) => {
+    const user = (req as AuthenticatedRequest).authUser!;
+    res.status(201).json(await startBillingCheckout(user, req.body?.planId, req.body?.gateway));
+  }));
+  app.post('/api/billing/orders/:id/verify', requireAuth, billingRoute(async (req, res) => {
+    const user = (req as AuthenticatedRequest).authUser!;
+    res.json(await verifyBillingCheckout(user, req.params.id));
+  }));
+  app.get('/api/admin/billing', requireAuth, requireSuperAdmin, (_req, res) => res.json(billingConfiguration()));
+  app.put('/api/admin/billing', requireAuth, requireSuperAdmin, billingRoute((req, res) => {
+    const actor = (req as AuthenticatedRequest).authUser!;
+    res.json(saveBillingConfiguration(actor, req.body));
+  }));
 
   app.get('/api/platform/public', (_req, res) => {
     res.json(getPublicPlatformConfig());

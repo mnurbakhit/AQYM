@@ -98,6 +98,7 @@ export default function App() {
   const [editorSubTab, setEditorSubTab] = useState<EditorSubTab>('canvas');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [showPublicHome, setShowPublicHome] = useState(false);
+  const [billingAuth, setBillingAuth] = useState(false);
 
   // In-memory account session (never stored in localStorage)
   const [workspaceLimits, setWorkspaceLimits] = useState<PlanLimits>();
@@ -323,7 +324,8 @@ export default function App() {
     setCurrentUser(user);
     setAuthToken(token);
     setApiSessionToken(token);
-    setShowPublicHome(false);
+    setShowPublicHome(billingAuth || new URLSearchParams(window.location.search).has('checkout'));
+    setBillingAuth(false);
     if (user.preferredLocale) setLocale(user.preferredLocale);
     setRunNotice({ type: 'success', text: `Signed in as ${user.name} · AQYM workspace synced` });
   };
@@ -1156,9 +1158,11 @@ export default function App() {
       <>
         <AqymHomePage
           currentUser={currentUser}
+          authToken={authToken}
+          onBillingAuth={(mode) => { setBillingAuth(true); setAuthModalState({ open: true, mode }); }}
           darkMode={darkMode}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
-          onOpenAuth={(mode) => setAuthModalState({ open: true, mode })}
+          onOpenAuth={(mode) => { setBillingAuth(false); setAuthModalState({ open: true, mode }); }}
           onEnterWorkspace={() => {
             if (currentUser) {
               setShowPublicHome(false);

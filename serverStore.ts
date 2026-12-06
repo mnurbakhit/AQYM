@@ -4,6 +4,8 @@ import path from 'path';
 import vm from 'vm';
 import { fileURLToPath } from 'url';
 import { LANGUAGE_OPTIONS, STATIC_TRANSLATIONS } from './src/i18n/translations.ts';
+import { ACCESS_DAYS } from './src/data/billing.ts';
+import type { BillingOrder, BillingReceipt, BillingSettings } from './src/data/billing.ts';
 import type { SupportTicket, TicketMessage } from './src/data/support.ts';
 import type { SupportTier, UsagePlanDefinition, WorkspaceLanguage } from './src/types/workflow.ts';
 import { GoogleGenAI } from '@google/genai';
@@ -208,7 +210,15 @@ interface PersistedStore {
   adminAuditLogs: AdminAuditEntry[];
   translationCache: Record<string, Record<string, string>>;
   supportTickets: SupportTicket[];
+  billingOrders: BillingOrder[];
+  billingSettings: BillingSettings;
 }
+
+const defaultBillingSettings: BillingSettings = {
+  siteOrigin: 'http://localhost:3000',
+  stripe: { enabled: false, mode: 'test' },
+  paypal: { enabled: false, mode: 'test' },
+};
 
 function todayDateKey(): string {
   return new Date().toISOString().slice(0, 10);
@@ -288,6 +298,8 @@ function ensureStoreLoaded(): PersistedStore {
         },
         adminAuditLogs: Array.isArray(parsed.adminAuditLogs) ? parsed.adminAuditLogs : [],
         supportTickets: Array.isArray(parsed.supportTickets) ? parsed.supportTickets : [],
+        billingOrders: Array.isArray(parsed.billingOrders) ? parsed.billingOrders : [],
+        billingSettings: parsed.billingSettings ?? structuredClone(defaultBillingSettings),
         translationCache:
           parsed.translationCache && typeof parsed.translationCache === 'object'
             ? parsed.translationCache
@@ -304,6 +316,8 @@ function ensureStoreLoaded(): PersistedStore {
     platformSettings: defaultPlatformSettings(),
     adminAuditLogs: [],
     supportTickets: [],
+    billingOrders: [],
+    billingSettings: structuredClone(defaultBillingSettings),
     translationCache: {},
   };
   return storeCache;
@@ -353,9 +367,77 @@ function saveStore(): boolean {
   }
 }
 
+function getPaidAccess(user?: StoredUser) {
+  if (!user) return undefined;
+  const now = Date.now();
+  return getBillingOrders(user.id).find((order) => order.mode === 'live' && order.paidAt &&
+    Date.parse(order.accessStartsAt ?? '') <= now && Date.parse(order.accessExpiresAt ?? '') > now);
+}
+
+export function getBillingSettings(): BillingSettings {
+  return ensureStoreLoaded().billingSettings;
+}
+
+export function updateBillingSettings(actor: PublicUser, settings: BillingSettings): boolean {
+  const store = ensureStoreLoaded();
+  const previous = store.billingSettings;
+  const previousAudit = [...store.adminAuditLogs];
+  store.billingSettings = settings;
+  recordAudit(actor.email, 'BILLING_SETTINGS_UPDATED', 'Updated payment gateway settings');
+  if (saveStore()) return true;
+  store.billingSettings = previous;
+  store.adminAuditLogs = previousAudit;
+  return false;
+}
+
+export function getBillingOrders(userId?: string): BillingOrder[] {
+  return ensureStoreLoaded().billingOrders.filter((order) => !userId || order.userId === userId);
+}
+
+export function billingReceipt(order: BillingOrder): BillingReceipt {
+  return { id: order.id, gateway: order.gateway, planName: order.plan.name, amountCents: order.amountCents,
+    createdAt: order.createdAt, paidAt: order.paidAt, accessStartsAt: order.accessStartsAt, accessExpiresAt: order.accessExpiresAt };
+}
+
+export function persistBillingOrder(order: BillingOrder): boolean {
+  const records = ensureStoreLoaded().billingOrders;
+  const index = records.findIndex(({ id }) => id === order.id);
+  const previous = records[index];
+  if (index >= 0) records[index] = order;
+  else records.push(order);
+  if (saveStore()) return true;
+  if (index >= 0) records[index] = previous;
+  else records.pop();
+  return false;
+}
+
+export function settleBillingOrder(id: string, paymentId: string): BillingOrder {
+  const store = ensureStoreLoaded();
+  const order = store.billingOrders.find((entry) => entry.id === id);
+  if (!order) throw new Error('Checkout not found.');
+  if (order.paidAt) return order;
+  if (store.billingOrders.some((entry) => entry.gateway === order.gateway && entry.mode === order.mode && entry.paymentId === paymentId)) {
+    throw new Error('This payment already belongs to another checkout.');
+  }
+  const user = store.users.find(({ id }) => id === order.userId);
+  if (!user || user.role === 'super_admin') throw new Error('The purchasing account is unavailable.');
+  if (order.mode === 'test') {
+    const completed = { ...order, paymentId, paidAt: new Date().toISOString() };
+    if (!persistBillingOrder(completed)) throw new Error('Could not save the test payment.');
+    return completed;
+  }
+  const start = getBillingOrders(user.id).reduce((latest, entry) =>
+    entry.mode === 'live' && entry.accessExpiresAt ? Math.max(latest, Date.parse(entry.accessExpiresAt)) : latest, Date.now());
+  const completed = { ...order, paymentId, paidAt: new Date().toISOString(),
+    accessStartsAt: new Date(start).toISOString(), accessExpiresAt: new Date(start + ACCESS_DAYS * 86400000).toISOString() };
+  if (!persistBillingOrder(completed)) throw new Error('Could not save the verified payment. Try verifying the checkout again.');
+  return completed;
+}
+
 function getSupportTier(user: PublicUser): SupportTier {
   if (user.role === 'super_admin') return 'priority';
-  return getUsagePlans().find(({ id }) => id === user.plan)?.supportTier ?? 'standard';
+  const stored = ensureStoreLoaded().users.find(({ id }) => id === user.id);
+  return getAccountPlan(stored).supportTier ?? 'standard';
 }
 
 export function listSupportTickets(user: PublicUser) {
@@ -450,9 +532,8 @@ export function getUserEffectiveLimits(user: StoredUser): {
   limits: PlanLimits;
 } {
   if (user.role === 'super_admin') return { plan: null, limits: resolvePlanLimits(null, undefined, undefined, true) };
-  const plans = getUsagePlans();
-  const definition = plans.find(({ id }) => id === user.plan) ?? getDefaultPlan();
-  return { plan: definition.id, limits: resolvePlanLimits(definition.id, user.customLimits, plans) };
+  const definition = getAccountPlan(user);
+  return { plan: definition.id, limits: resolvePlanLimits(definition.id, getPaidAccess(user) ? undefined : user.customLimits, [definition]) };
 }
 
 export function getOrCreateWorkspace(userId: string): UserWorkspaceData {
@@ -652,7 +733,6 @@ export function registerUser(
     email: cleanEmail,
     role: assignedRole,
     status: 'active',
-    plan: assignedRole === 'super_admin' ? undefined : getDefaultPlan().id,
     preferredLocale,
     passwordHash: hash,
     salt,
@@ -759,7 +839,29 @@ export function getUsagePlans(): UsagePlanDefinition[] {
 
 function getDefaultPlan(): UsagePlanDefinition {
   const plans = getUsagePlans();
-  return plans.find(({ id }) => id === 'free') ?? plans[0] ?? USAGE_PLAN_CATALOG[0];
+  return plans.find(({ id, monthlyPriceUsd }) => id === 'free' && monthlyPriceUsd === 0) ??
+    plans.find(({ monthlyPriceUsd }) => monthlyPriceUsd === 0) ?? USAGE_PLAN_CATALOG[0];
+}
+
+function getAccountPlan(user?: StoredUser): UsagePlanDefinition {
+  return getPaidAccess(user)?.plan ?? getUsagePlans().find(({ id }) => id === user?.plan) ?? getDefaultPlan();
+}
+
+export function chooseFreePlan(userId: string, planId: unknown) {
+  const user = ensureStoreLoaded().users.find(({ id }) => id === userId);
+  const plan = getUsagePlans().find(({ id, monthlyPriceUsd }) => id === planId && monthlyPriceUsd === 0);
+  if (!user || user.role === 'super_admin') return { error: 'This account does not need a usage plan.', status: 403 };
+  if (!plan) return { error: 'Select a free usage plan.', status: 400 };
+  const previous = user.plan;
+  const previousLimits = user.customLimits;
+  user.plan = plan.id;
+  delete user.customLimits;
+  if (!saveStore()) {
+    user.plan = previous;
+    user.customLimits = previousLimits;
+    return { error: 'Could not save the free plan.', status: 503 };
+  }
+  return { plan: plan.name, startsAfter: getPaidAccess(user)?.accessExpiresAt };
 }
 
 export function savePreferredLocale(userId: string, locale: unknown): boolean {
@@ -785,7 +887,7 @@ export function saveUsagePlan(actorEmail: string, input: Partial<UsagePlanDefini
       typeof audience !== 'string' || audience.length > 120 ||
       typeof description !== 'string' || description.length > 500 ||
       typeof monthlyPriceUsd !== 'number' || !Number.isFinite(monthlyPriceUsd) ||
-      monthlyPriceUsd < 0 || monthlyPriceUsd > 1000000) {
+      monthlyPriceUsd < 0 || monthlyPriceUsd > 1000000 || Math.round(monthlyPriceUsd * 100) / 100 !== monthlyPriceUsd) {
     return { error: 'Enter a valid name, audience, description and monthly price.' };
   }
   if (!limits || !(['maxWorkflows', 'maxPublishedWorkflows', 'dailyExecutionsLimit',
@@ -809,7 +911,7 @@ export function removeUsagePlan(actorEmail: string, id: string, replacementId: u
   if (!getUsagePlans().some((plan) => plan.id === id)) return { error: 'Plan not found.', status: 404 };
   if (remaining.length === 0) return { error: 'Keep at least one usage plan.', status: 409 };
   const store = ensureStoreLoaded();
-  const assigned = store.users.filter((user) => getUserEffectiveLimits(user).plan === id);
+  const assigned = store.users.filter((user) => user.role !== 'super_admin' && (user.plan ?? getDefaultPlan().id) === id);
   const replacement = remaining.find((plan) => plan.id === replacementId);
   if (assigned.length && !replacement) return { error: 'Choose a replacement plan for assigned users.', status: 409 };
   if (replacement) assigned.forEach((user) => { user.plan = replacement.id; });
@@ -958,7 +1060,7 @@ export function getInsightsSummary(requestingUser: PublicUser) {
     currentPlan: myEffective.plan,
     limits: myEffective.limits,
     usage: myUsage,
-    plans: getUsagePlans().filter(({ id }) => isSuperAdmin || id === myEffective.plan),
+    plans: isSuperAdmin ? getUsagePlans() : [getAccountPlan(me)],
     creators,
   };
 }

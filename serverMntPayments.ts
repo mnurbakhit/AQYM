@@ -1,15 +1,17 @@
+import { isPublicPaymentOrigin } from './src/data/billing.ts';
 import type { BillingOrder, PaymentMode } from './src/data/billing.ts';
 import { BillingError, providerJson } from './serverPaymentHttp.ts';
 
 const QPAY_ORIGIN = { test: 'https://merchant-sandbox.qpay.mn', live: 'https://merchant.qpay.mn' };
 const HIPAY_TEST_ORIGIN = 'https://test.hipay.mn';
 
-const qpaySettings = (mode: PaymentMode) => {
+const serverValue = (key: string) => process.env[key]?.trim();
+const qpaySettings = (mode: PaymentMode, read = serverValue) => {
   const prefix = `QPAY_${mode.toUpperCase()}`;
   return {
-    client: process.env[`${prefix}_CLIENT_ID`]?.trim(),
-    secret: process.env[`${prefix}_CLIENT_SECRET`]?.trim(),
-    invoiceCode: process.env[`${prefix}_INVOICE_CODE`]?.trim(),
+    client: read(`${prefix}_CLIENT_ID`),
+    secret: read(`${prefix}_CLIENT_SECRET`),
+    invoiceCode: read(`${prefix}_INVOICE_CODE`),
   };
 };
 
@@ -24,12 +26,12 @@ export function parseHipayLiveOrigin(value: string) {
   return undefined;
 }
 
-function hipaySettings(mode: PaymentMode) {
+function hipaySettings(mode: PaymentMode, read = serverValue) {
   const prefix = `HIPAY_${mode.toUpperCase()}`;
   return {
-    client: process.env[`${prefix}_CLIENT_ID`]?.trim(),
-    secret: process.env[`${prefix}_CLIENT_SECRET`]?.trim(),
-    origin: mode === 'test' ? HIPAY_TEST_ORIGIN : parseHipayLiveOrigin(process.env.HIPAY_LIVE_ORIGIN?.trim() ?? ''),
+    client: read(`${prefix}_CLIENT_ID`),
+    secret: read(`${prefix}_CLIENT_SECRET`),
+    origin: mode === 'test' ? HIPAY_TEST_ORIGIN : parseHipayLiveOrigin(read('HIPAY_LIVE_ORIGIN') ?? ''),
   };
 }
 
@@ -42,12 +44,12 @@ export function mntCredentialsReady(gateway: 'qpay' | 'hipay', mode: PaymentMode
   return Boolean(keys.client && keys.secret && keys.origin);
 }
 
-async function qpayToken(mode: PaymentMode) {
-  const { client, secret } = qpaySettings(mode);
+async function qpayToken(mode: PaymentMode, read = serverValue) {
+  const { client, secret } = qpaySettings(mode, read);
   if (!client || !secret) throw new BillingError(503, 'QPay credentials are unavailable for this checkout.');
   const token = await providerJson<{ access_token?: string }>(`${QPAY_ORIGIN[mode]}/v2/auth/token`, {
     method: 'POST', headers: { Authorization: `Basic ${Buffer.from(`${client}:${secret}`).toString('base64')}`, 'Content-Type': 'application/json' },
-  }, 'Could not authenticate QPay.');
+  }, `Could not authenticate QPay in ${mode === 'test' ? 'Test' : 'Live'} mode. Check the credentials for that mode in Payment connections.`);
   if (!token.access_token) throw new BillingError(502, 'QPay returned no access token.');
   return token.access_token;
 }
@@ -67,8 +69,8 @@ interface HipayRow {
   paymentId?: string;
 }
 
-async function hipayRequest(order: BillingOrder, onRequest: (origin: string, client: string) => { url: string; body?: object }) {
-  const { origin, client, secret } = hipaySettings(order.mode);
+async function hipayRequest(order: BillingOrder, read: typeof serverValue, onRequest: (origin: string, client: string) => { url: string; body?: object }) {
+  const { origin, client, secret } = hipaySettings(order.mode, read);
   if (!origin || !client || !secret) throw new BillingError(503, 'Hipay credentials or origin are unavailable for this checkout.');
   const request = onRequest(origin, client);
   const data = await providerJson<HipayRow[]>(request.url, {
@@ -100,14 +102,14 @@ function amountMatches(value: unknown, order: BillingOrder) {
   return Number(value) === order.amountCents / 100;
 }
 
-export async function createMntCheckout(order: BillingOrder) {
+export async function createMntCheckout(order: BillingOrder, read = serverValue) {
   const callback = `${order.origin}/api/billing/webhooks/${order.gateway}/${order.mode}/${order.id}/${order.callbackToken}`;
-  const canReceiveCallback = order.origin.startsWith('https://');
+  const canReceiveCallback = isPublicPaymentOrigin(order.origin);
   const description = order.description ?? `AQYM plan payment ${order.id.replaceAll('-', '')}`;
   if (order.gateway === 'qpay') {
-    const { invoiceCode } = qpaySettings(order.mode);
+    const { invoiceCode } = qpaySettings(order.mode, read);
     if (!invoiceCode) throw new BillingError(503, 'QPay invoice code is unavailable.');
-    const token = await qpayToken(order.mode);
+    const token = await qpayToken(order.mode, read);
     const invoice = await qpayRequest<{ invoice_id?: string; qr_image?: string; qPay_shortUrl?: string }>(order.mode, token, '/v2/invoice', {
       invoice_code: invoiceCode, sender_invoice_no: order.id.replaceAll('-', ''),
       invoice_receiver_code: order.userId.replace(/[^A-Za-z0-9]/g, ''), invoice_description: description,
@@ -120,7 +122,7 @@ export async function createMntCheckout(order: BillingOrder) {
     return { providerId: invoice.invoice_id, qrImage, checkoutUrl };
   }
   const returning = `${order.origin}/api/billing/return/hipay/${order.mode}/${order.id}/${order.callbackToken}`;
-  const { row, origin } = await hipayRequest(order, (gatewayOrigin, client) => ({
+  const { row, origin } = await hipayRequest(order, read, (gatewayOrigin, client) => ({
     url: `${gatewayOrigin}/checkout`, body: { entityId: client, amount: order.amountCents / 100,
       redirect_uri: returning, ...(canReceiveCallback ? { webhook_url: callback } : {}), txndesc: description, qrData: false },
   }));
@@ -132,10 +134,10 @@ export async function createMntCheckout(order: BillingOrder) {
   return { providerId: row.checkoutId, checkoutUrl: url.href };
 }
 
-export async function verifyMntPayment(order: BillingOrder, providerId: string): Promise<string | undefined> {
+export async function verifyMntPayment(order: BillingOrder, providerId: string, read = serverValue): Promise<string | undefined> {
   if (order.currency !== 'MNT' || order.providerId !== providerId) throw new BillingError(409, 'Payment does not match this invoice.');
   if (order.gateway === 'qpay') {
-    const token = await qpayToken(order.mode);
+    const token = await qpayToken(order.mode, read);
     const result = await qpayRequest<{ rows?: { payment_id?: string; payment_status?: string; payment_currency?: string; payment_amount?: unknown }[] }>(order.mode, token, '/v2/payment/check', {
       object_type: 'INVOICE', object_id: providerId, offset: { page_number: 1, page_limit: 20 },
     });
@@ -146,7 +148,7 @@ export async function verifyMntPayment(order: BillingOrder, providerId: string):
     }
     return paid[0].payment_id;
   }
-  const { row } = await hipayRequest(order, (origin, client) => ({
+  const { row } = await hipayRequest(order, read, (origin, client) => ({
     url: `${origin}/checkout/get/${encodeURIComponent(providerId)}?${new URLSearchParams({ entityId: client })}`,
   }));
   if (row.status?.toLowerCase().split(' ')[0] !== 'paid') return undefined;

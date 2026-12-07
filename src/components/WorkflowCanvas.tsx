@@ -51,7 +51,7 @@ interface WorkflowCanvasProps {
   onDuplicateNodes: (nodeIds: string[]) => void;
   onToggleDisableNode: (nodeId: string) => void;
   onRunSingleNode: (nodeId: string) => void;
-  onOpenPaletteFromPort: (sourceNodeId: string, sourceHandle: string) => void;
+  onOpenPaletteFromPort: (sourceNodeId: string, sourceHandle: string, position?: { x: number; y: number }) => void;
   onOpenPaletteAtPosition: (pos: { x: number; y: number }) => void;
   onInsertNodeOnEdge: (edge: WorkflowEdge) => void;
   onOpenPaletteBlank: () => void;
@@ -551,6 +551,16 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
           screenY: e.clientY - (rect?.top || 0),
           canvasX: pt.x,
           canvasY: pt.y,
+        });
+      }}
+      onMouseUp={(event) => {
+        if (!connecting || event.button !== 0 ||
+            (event.target !== event.currentTarget && !(event.target instanceof HTMLElement && event.target.dataset.canvasBg === 'true'))) return;
+        const { x, y } = screenToCanvas(event.clientX, event.clientY);
+        if (Math.hypot(x - connecting.startX, y - connecting.startY) * zoom < 12) return;
+        onOpenPaletteFromPort(connecting.sourceNodeId, connecting.sourceHandle, {
+          x: Math.round(x / 10) * 10,
+          y: Math.round(y / 10) * 10,
         });
       }}
       onMouseDown={(e) => {

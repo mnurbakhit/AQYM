@@ -22,6 +22,7 @@ import {
   Workflow as WorkflowIcon,
 } from 'lucide-react';
 import { useI18n } from '../i18n/I18nContext';
+import { AdminDialog } from './AdminDialog';
 import { BillingAdminView } from './BillingAdminView';
 import { UsagePlanEditor, WorkspaceLanguageEditor } from './AdminCatalogEditors';
 import { formatQuota } from '../data/usagePlans';
@@ -97,6 +98,9 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [userSearch, setUserSearch] = useState('');
+  const [banTarget, setBanTarget] = useState<{ id: string; name: string }>();
+  const [banType, setBanType] = useState<'timed' | 'permanent'>('timed');
+  const [banHours, setBanHours] = useState(24);
   const [auditSearch, setAuditSearch] = useState('');
 
   const loadOverview = useCallback(async () => {
@@ -220,7 +224,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
 
   const handleUpdateUser = async (
     userId: string,
-    patch: { role?: UserRole; status?: UserStatus; plan?: UsagePlanId }
+    patch: { role?: UserRole; status?: UserStatus; plan?: UsagePlanId; banHours?: number }
   ) => {
     setBusyAction(`user_${userId}`);
     setNotice(null);
@@ -236,10 +240,14 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
       const json = (await res.json()) as { error?: string };
       if (!res.ok) {
         setError(json.error || 'Failed to update user.');
-      } else {
-        setNotice('User account updated.');
-        await loadOverview();
+        return false;
       }
+      await loadOverview();
+      setNotice('User account updated.');
+      return true;
+    } catch {
+      setError('Failed to update user.');
+      return false;
     } finally {
       setBusyAction(null);
     }
@@ -557,6 +565,25 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
 
         {tab === 'payments' && <BillingAdminView token={authToken} />}
 
+        {banTarget && (
+          <AdminDialog title={`Ban ${banTarget.name}`} onClose={() => setBanTarget(undefined)} busy={busyAction === `user_${banTarget.id}`}>
+            <form className="space-y-4" onSubmit={async (event) => {
+              event.preventDefault();
+              if (await handleUpdateUser(banTarget.id, { status: 'suspended', banHours: banType === 'timed' ? banHours : undefined })) setBanTarget(undefined);
+            }}>
+              <label className="block text-sm">Ban duration
+                <select value={banType} onChange={(event) => setBanType(event.target.value as typeof banType)} className="block w-full rounded-lg border p-2 dark:bg-[#0D1017]">
+                  <option value="timed">Timed</option><option value="permanent">Permanent</option>
+                </select>
+              </label>
+              {banType === 'timed' && <label className="block text-sm">Hours
+                <input type="number" min={1} max={8760} required value={Number.isFinite(banHours) ? banHours : ''} onChange={(event) => setBanHours(event.target.valueAsNumber)} className="block w-full rounded-lg border p-2 dark:bg-[#0D1017]" />
+              </label>}
+              {error && <p role="alert" className="text-xs text-red-500">{error}</p>}
+              <button disabled={Boolean(busyAction)} className="rounded-lg bg-red-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">Confirm ban</button>
+            </form>
+          </AdminDialog>
+        )}
         {tab === 'plans' && settings && <UsagePlanEditor plans={plans} error={error} busy={busyAction === 'usage-plans'} onSave={(plan) => saveCatalogEntry('usage-plans', plan)} onRemove={(id, replacement) => removeCatalogEntry('usage-plans', id, replacement)} />}
 
         {/* Tab 2: Users & Roles */}
@@ -631,19 +658,26 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                         <td className="py-3 px-4">
                           <button
                             disabled={isSelf || busyAction === `user_${entry.user.id}`}
-                            onClick={() =>
-                              handleUpdateUser(entry.user.id, {
-                                status: entry.user.status === 'active' ? 'suspended' : 'active',
-                              })
-                            }
+                            onClick={() => {
+                              if (entry.user.status === 'suspended') {
+                                void handleUpdateUser(entry.user.id, { status: 'active' });
+                                return;
+                              }
+                              setError(null);
+                              setBanType('timed');
+                              setBanHours(24);
+                              setBanTarget({ id: entry.user.id, name: entry.user.name });
+                            }}
                             className={`text-xs font-medium cursor-pointer disabled:opacity-50 ${
                               entry.user.status === 'active'
                                 ? 'text-emerald-600 dark:text-emerald-400'
                                 : 'text-red-500'
                             }`}
                           >
-                            {entry.user.status === 'active' ? 'Active' : 'Suspended'}
+                            {entry.user.status === 'active' ? 'Ban user' : 'Unban user'}
                           </button>
+                          {entry.user.status === 'suspended' && <p className="text-[11px] text-slate-500">{entry.user.suspendedUntil
+                            ? `Until ${new Date(entry.user.suspendedUntil).toLocaleString()}` : 'Permanent ban'}</p>}
                         </td>
                         <td className="py-3 px-4 text-right tabular-nums">
                           {entry.workflowCount}/{entry.limits ? formatQuota(entry.limits.maxWorkflows) : '—'} ({entry.publishedCount} live)

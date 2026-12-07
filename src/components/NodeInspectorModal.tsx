@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -12,8 +12,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { BILLING_PERIODS, BILLING_PERIOD_LABELS, checkoutNodeGateway, GATEWAYS, GATEWAY_CURRENCIES, GATEWAY_NAMES, paymentTriggerMode, standaloneNodeGateway } from '../data/billing';
-import type { BillingOffers, Gateway } from '../data/billing';
+import { checkoutNodeGateway, GATEWAYS, GATEWAY_CURRENCIES, GATEWAY_NAMES, paymentTriggerMode, requiresPaymentWebhookSecret, standaloneNodeGateway } from '../data/billing';
+import type { Gateway } from '../data/billing';
 import { AI_MODEL_OPTIONS, NODE_CATALOG_MAP } from '../data/nodeCatalog';
 import {
   ConditionOperator,
@@ -25,7 +25,7 @@ import {
   Workflow,
   WorkflowNode,
 } from '../types/workflow';
-import { usePaymentConnections } from './PaymentConnections';
+import { useWorkspacePayments } from './WorkspacePaymentConnections';
 import { DataPaneViewer } from './DataPaneViewer';
 import { getCategoryAccent, NodeIcon } from './NodeIcon';
 import { fetchJsonSafe } from '../utils/apiClient';
@@ -140,7 +140,8 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
       }
       await fetch(`/api/webhook/${encodeURIComponent(hookId)}`, {
         method: String(node.parameters.method || 'POST'),
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json',
+          ...(node.parameters.paymentWebhookSecret ? { 'X-AQYM-Webhook-Secret': String(node.parameters.paymentWebhookSecret) } : {}) },
         body:
           String(node.parameters.method || 'POST') === 'GET'
             ? undefined
@@ -262,22 +263,8 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
   const fixedCheckoutGateway = checkoutNodeGateway(node.type);
   const standaloneGateway = standaloneNodeGateway(node.type);
   const triggerMode = paymentTriggerMode(node.type);
+  const { connections: triggerConnections } = useWorkspacePayments(triggerMode ? paymentConnectionToken : null);
   const isCheckoutNode = !!fixedCheckoutGateway || node.type === 'payment_checkout';
-  const checkoutPlanList = useId();
-  const [checkoutPlans, setCheckoutPlans] = useState<BillingOffers['plans']>([]);
-  const selectedGateway = fixedCheckoutGateway ?? GATEWAYS.find((gateway) => gateway === params.gateway);
-  const offeredPlans = checkoutPlans.filter((plan) => plan.monthlyPriceUsd > 0 &&
-    (params.period !== 'yearly' || plan.yearlyEnabled !== false) &&
-    (!selectedGateway || GATEWAY_CURRENCIES[selectedGateway] === 'USD' || (plan.priceMnt ?? 0) > 0));
-
-  useEffect(() => {
-    if (!isCheckoutNode) return;
-    const controller = new AbortController();
-    fetchJsonSafe<BillingOffers>('/api/billing/offers', { signal: controller.signal }, { retries: 0 })
-      .then(({ data }) => { if (!controller.signal.aborted) setCheckoutPlans(data.plans); })
-      .catch(() => { /* a plan ID or expression can also be entered directly */ });
-    return () => controller.abort();
-  }, [isCheckoutNode]);
   const isAiNode =
     node.type === 'ai_text' || node.type === 'ai_classifier' || node.type === 'ai_extractor';
   const currentAiProvider = String(params.provider || 'gemini');
@@ -673,14 +660,15 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
 
               {standaloneGateway && (
                 <div className="space-y-3">
-                  <PaymentConnectionField token={paymentConnectionToken} gateway={standaloneGateway} standalone onOpen={onOpenPaymentConnections} />
+                  <WorkspacePaymentPicker token={paymentConnectionToken} gateway={standaloneGateway} connectionId={String(params.connectionId ?? '')}
+                    onChange={(value) => setParam('connectionId', value)} onOpen={onOpenPaymentConnections} />
                   <FieldInput label={`Amount (${GATEWAY_CURRENCIES[standaloneGateway]})`} value={String(params.amount ?? '')}
                     onChange={(value) => setParam('amount', value)} mono placeholder="{{ $json.amount }}" />
                   <FieldInput label="Payment description" value={String(params.description ?? '')}
                     onChange={(value) => setParam('description', value)} placeholder="Invoice description or expression" />
                   <FieldInput label="Unique payment reference" value={String(params.reference ?? '')}
                     onChange={(value) => setParam('reference', value)} mono placeholder="{{ $json.reference }}" />
-                  <p className="text-xs text-slate-500 dark:text-slate-400">Run manually as Super Admin. A matching reference reuses the same checkout for this gateway and mode. The provider link or QR invoice is returned in <code>checkout</code>.</p>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">A matching reference reuses the checkout for the selected merchant connection. The provider link or QR invoice is returned in <code>checkout</code>.</p>
                 </div>
               )}
 
@@ -694,46 +682,26 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                       {GATEWAYS.map((gateway) => <option key={gateway} value={gateway}>{GATEWAY_NAMES[gateway]}</option>)}
                     </select>
                   </label>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">Publish this workflow as Super Admin to receive verified {triggerMode === 'test' ? 'sandbox' : 'live'} payments. The receipt is returned in <code>payment</code>.</p>
+                  <label className="block space-y-1 text-xs font-medium">
+                    <span>Merchant connection filter</span>
+                    <select value={String(params.connectionId ?? '')} onChange={(event) => setParam('connectionId', event.target.value)}
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-[#262D3D] dark:bg-[#0D1017]">
+                      <option value="">All matching connections</option>
+                      {triggerConnections?.filter(({ mode }) => mode === triggerMode).map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+                    </select>
+                  </label>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">Publish this workflow to receive your verified {triggerMode === 'test' ? 'sandbox' : 'live'} payments. The receipt is returned in <code>payment</code>.</p>
                 </div>
               )}
 
-              {isCheckoutNode && (
-                <div className="space-y-3">
-                  {!fixedCheckoutGateway && (
-                    <label className="block space-y-1 text-xs font-medium text-slate-700 dark:text-slate-300">
-                      <span>Payment gateway</span>
-                      <select
-                        value={String(params.gateway || '')}
-                        onChange={(e) => setParam('gateway', e.target.value)}
-                        className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg"
-                      >
-                        <option value="">Choose a gateway</option>
-                        {GATEWAYS.map((gateway) => <option key={gateway} value={gateway}>{GATEWAY_NAMES[gateway]}</option>)}
-                      </select>
-                    </label>
-                  )}
-                  {selectedGateway && <PaymentConnectionField token={paymentConnectionToken} gateway={selectedGateway} onOpen={onOpenPaymentConnections} />}
-                  <FieldInput label="Plan ID" value={String(params.planId || '')} onChange={(v) => setParam('planId', v)}
-                    list={checkoutPlanList} mono placeholder="Select a paid plan or enter an expression" />
-                  <label className="block space-y-1 text-xs font-medium">
-                    <span>Billing period</span>
-                    <select value={String(params.period ?? 'monthly')} onChange={(event) => setParam('period', event.target.value)}
-                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs dark:border-[#262D3D] dark:bg-[#0D1017]">
-                      {BILLING_PERIODS.map((period) => <option key={period} value={period}>{BILLING_PERIOD_LABELS[period]}</option>)}
-                    </select>
-                  </label>
-                  <datalist id={checkoutPlanList}>
-                    {offeredPlans.map((plan) => <option key={plan.id} value={plan.id}>{plan.name}</option>)}
-                  </datalist>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">Run manually from the editor to get an order ID and hosted link or QR code in <code>checkout</code>. The customer completes payment with the provider.</p>
-                </div>
-              )}
+              {isCheckoutNode && <p className="text-xs text-slate-500 dark:text-slate-400">
+                Usage-plan checkout runs on the AQYM website. Replace this node with a merchant Payment node and select your own credentials.
+              </p>}
 
               {(node.type === 'payment_status' || node.type === 'verify_payment') && (
                 <div className="space-y-3">
                   <FieldInput label="Checkout order ID" value={String(params.orderId || '')} onChange={(v) => setParam('orderId', v)} mono placeholder="{{ $json.checkout.id }}" />
-                  {node.type === 'verify_payment' && <p className="text-xs text-slate-500 dark:text-slate-400">Run manually to ask the provider for confirmation. PayPal captures approved orders during verification.</p>}
+                  {node.type === 'verify_payment' && <p className="text-xs text-slate-500 dark:text-slate-400">Ask the provider to confirm a workflow payment. PayPal captures approved orders during verification.</p>}
                   <p className="text-xs text-slate-500 dark:text-slate-400">Returns the signed-in account’s saved receipt in <code>payment</code>, with status <code>pending</code> or <code>paid</code> and mode <code>test</code> or <code>live</code>.</p>
                 </div>
               )}
@@ -1019,6 +987,17 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
 
               {node.type === 'webhook' && (
                 <div className="space-y-4">
+                  {requiresPaymentWebhookSecret(workflow.nodes) && (
+                    <div className="space-y-2 rounded-lg border border-slate-200 p-3 text-xs dark:border-[#262D3D]">
+                      <p>Send <code>X-AQYM-Webhook-Secret</code> with requests that start this payment workflow.</p>
+                      <div className="flex flex-wrap gap-2">
+                        <button type="button" className="font-semibold text-[#EA4B2B]" onClick={() => setParam('paymentWebhookSecret', crypto.randomUUID())}>
+                          {params.paymentWebhookSecret ? 'Rotate webhook secret' : 'Generate webhook secret'}
+                        </button>
+                        {typeof params.paymentWebhookSecret === 'string' && <button type="button" className="font-semibold text-[#EA4B2B]" onClick={() => void navigator.clipboard.writeText(String(params.paymentWebhookSecret))}>Copy secret</button>}
+                      </div>
+                    </div>
+                  )}
                   <div className="space-y-1.5">
                     <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
                       Webhook Path ID
@@ -1643,29 +1622,26 @@ const CredentialPicker: React.FC<{
   </div>
 );
 
-function PaymentConnectionField({ token, gateway, standalone, onOpen }: {
-  token: string | null;
-  gateway: Gateway;
-  standalone?: boolean;
-  onOpen: (gateway: Gateway) => void;
+function WorkspacePaymentPicker({ token, gateway, connectionId, onChange, onOpen }: {
+  token: string | null; gateway: Gateway; connectionId: string;
+  onChange: (value: string) => void; onOpen: (gateway: Gateway) => void;
 }) {
-  const { connections, error } = usePaymentConnections(token);
-  const connection = connections?.find((item) => item.gateway === gateway);
-  const ready = standalone ? connection?.standaloneReady : connection?.checkoutReady;
-  let status = error ? 'Could not load status' : connection ? ready ? 'Ready' : 'Unavailable' : 'Checking…';
-  if (connection && standalone && connection.standaloneReady === undefined) status = 'Super Admin only';
-  if (connection?.credentialsReady === false && !ready) status = 'Credentials needed';
+  const { connections, error } = useWorkspacePayments(token);
+  const available = connections?.filter((connection) => connection.gateway === gateway) ?? [];
+  const selected = available.find(({ id }) => id === connectionId);
   return (
-    <section aria-label="Server credentials" className="space-y-1.5 text-xs">
-      <h3 className="font-medium">Server credentials</h3>
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white p-2.5 dark:border-[#262D3D] dark:bg-[#0D1017]">
-        <span className="font-medium">{GATEWAY_NAMES[gateway]}{connection && ` · ${connection.mode === 'test' ? 'Test' : 'Live'}`}</span>
-        <span role="status" className={ready ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-500 dark:text-slate-400'}>{status}</span>
-      </div>
-      <button type="button" onClick={() => onOpen(gateway)} className="text-left font-semibold text-[#EA4B2B] hover:underline">
-        Credentials &amp; Platform Connections
-      </button>
-    </section>
+    <div className="space-y-1.5 text-xs">
+      <label className="block space-y-1.5 font-medium">Merchant connection
+        <select value={selected ? connectionId : ''} onChange={(event) => onChange(event.target.value)}
+          className="block w-full rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-[#262D3D] dark:bg-[#0D1017]">
+          <option value="">{connections ? 'Select your payment connection' : 'Loading merchant connections…'}</option>
+          {available.map((connection) => <option value={connection.id} key={connection.id}>{connection.name} · {connection.mode === 'live' ? 'Live' : 'Test'}</option>)}
+        </select>
+      </label>
+      {error && <p role="alert" className="text-red-500">{error}</p>}
+      {selected?.mode === 'live' && <p className="text-amber-700 dark:text-amber-300">Running this node creates a real payable invoice.</p>}
+      <button type="button" className="text-left font-semibold text-[#EA4B2B] hover:underline" onClick={() => onOpen(gateway)}>Credentials &amp; Platform Connections</button>
+    </div>
   );
 }
 
@@ -1675,8 +1651,7 @@ const FieldInput: React.FC<{
   onChange: (val: string) => void;
   mono?: boolean;
   placeholder?: string;
-  list?: string;
-}> = ({ label, value, onChange, mono, placeholder, list }) => (
+}> = ({ label, value, onChange, mono, placeholder }) => (
   <div>
     <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
       {label}
@@ -1684,7 +1659,6 @@ const FieldInput: React.FC<{
     <input
       type="text"
       aria-label={label}
-      list={list}
       value={value}
       placeholder={placeholder}
       onChange={(e) => onChange(e.target.value)}

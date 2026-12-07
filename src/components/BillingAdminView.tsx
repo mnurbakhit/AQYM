@@ -2,11 +2,11 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { CreditCard, KeyRound, Settings2 } from 'lucide-react';
 import type { BillingSettings, Gateway, GatewayStatus, PaymentMode, PaymentWorkflow } from '../data/billing';
-import { GATEWAYS, GATEWAY_CURRENCIES, GATEWAY_NAMES, PAYMENT_MESSAGE_MAX_LENGTH } from '../data/billing';
+import { GATEWAYS, GATEWAY_CURRENCIES, GATEWAY_NAMES, PAYMENT_MESSAGE_MAX_LENGTH, isPublicPaymentOrigin } from '../data/billing';
 import { AdminDialog } from './AdminDialog';
 import { PaymentCredentialsDialog } from './PaymentConnections';
 
-type AdminGateway = GatewayStatus & { standaloneReady: boolean };
+type AdminGateway = GatewayStatus;
 type AdminBilling = { settings: BillingSettings; gateways: AdminGateway[] };
 
 const inputClass = 'block w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-normal focus-visible:outline-2 focus-visible:outline-[#EA4B2B] dark:border-[#262D3D] dark:bg-[#0D1017]';
@@ -32,10 +32,6 @@ function GatewaySettings({ gateway, config, status, siteOrigin, onChange }: {
         </label>
       </div>
 
-      <label className="flex items-start gap-2 text-xs font-semibold">
-        <input type="checkbox" checked={config.standaloneEnabled ?? false} onChange={(event) => onChange({ standaloneEnabled: event.target.checked })} />
-        Enable {name} for standalone workflow payments
-      </label>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className={labelClass}>Mode
           <select aria-label={`${name} mode`} className={inputClass} value={config.mode} onChange={(event) => onChange({ mode: event.target.value as PaymentMode })}>
@@ -77,7 +73,7 @@ function GatewaySettings({ gateway, config, status, siteOrigin, onChange }: {
       <div className="space-y-1 text-xs">
         <h3 className="font-semibold">Payment notifications</h3>
         {currency === 'MNT' ? (
-          <p className={mutedClass}>{siteOrigin.startsWith('https://') ? 'AQYM supplies a unique callback URL with each invoice.' : 'Use manual verification with a loopback origin.'}</p>
+          <p className={mutedClass}>{isPublicPaymentOrigin(siteOrigin) ? 'AQYM supplies a unique callback URL with each invoice.' : 'Live usage-plan checkout requires public HTTPS.'}</p>
         ) : (
           <>
             <p className={mutedClass}>{status?.webhookReady ? 'Webhook credentials detected.' : 'Webhook credentials pending.'}</p>
@@ -174,14 +170,12 @@ export function BillingAdminView({ token }: { token: string }) {
         <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 dark:divide-[#262D3D] dark:border-[#262D3D]">
           {data.gateways.map((status) => {
             const { gateway } = status;
-            const standaloneEnabled = data.settings.workflows[gateway].standaloneEnabled;
-            const ready = status.ready || status.standaloneReady;
-            const enabled = status.enabled || standaloneEnabled;
+            const { ready, enabled } = status;
             return (
               <li key={gateway} className="grid items-center gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_9rem_auto]">
                 <div className="min-w-0">
                   <h3 className="text-sm font-semibold">{GATEWAY_NAMES[gateway]}</h3>
-                  <p className={mutedClass}>{GATEWAY_CURRENCIES[gateway]} · {status.mode === 'test' ? 'Test mode' : 'Live mode'}{data.settings.workflows[gateway].standaloneEnabled && ' · Standalone on'}</p>
+                  <p className={mutedClass}>{GATEWAY_CURRENCIES[gateway]} · {status.mode === 'test' ? 'Test mode' : 'Live mode'}</p>
                 </div>
                 <div><span className={`rounded-full px-2.5 py-1 text-xs font-medium ${ready
                   ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
@@ -204,7 +198,7 @@ export function BillingAdminView({ token }: { token: string }) {
       )}
       {selection?.view === 'credentials' && selectedStatus && (
         <PaymentCredentialsDialog token={token} gateway={selection.gateway} initialMode={selectedStatus.mode}
-          onClose={close} onSaved={() => { close(); setNotice('Server credentials updated in .env.'); setRevision((value) => value + 1); }} />
+          onClose={close} onSaved={(message) => { close(); setNotice(message); setRevision((value) => value + 1); }} />
       )}
       {selection?.view === 'settings' && data && draft && (
         <AdminDialog title={`Configure ${GATEWAY_NAMES[selection.gateway]}`} busy={busy} onClose={close}>

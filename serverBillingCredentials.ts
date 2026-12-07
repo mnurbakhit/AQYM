@@ -1,21 +1,15 @@
-import crypto from 'node:crypto';
-import * as fs from 'node:fs';
-import path from 'node:path';
-import dotenv from 'dotenv';
 import { GATEWAYS, paymentCredentialFields } from './src/data/billing.ts';
 import type { Gateway, PaymentMode } from './src/data/billing.ts';
 import { BillingError } from './serverPaymentHttp.ts';
 import { parseHipayLiveOrigin } from './serverMntPayments.ts';
 
-const envFile = path.resolve('.env');
+import { saveServerEnvironment } from './serverEnvironment.ts';
 
 export function paymentCredentialStatus(gateway: Gateway, mode: PaymentMode): Record<string, boolean> {
   return Object.fromEntries(paymentCredentialFields(gateway, mode).map(({ key }) => [key, Boolean(process.env[key]?.trim())]));
 }
 
-export function updatePaymentCredentials(gatewayId: string, modeId: string, input: unknown) {
-  const gateway = GATEWAYS.find((id) => id === gatewayId);
-  if (!gateway || (modeId !== 'test' && modeId !== 'live')) throw new BillingError(404, 'Payment connection not found.');
+export function paymentCredentialUpdates(gateway: Gateway, modeId: PaymentMode, input: unknown): Map<string, string> {
   const fields = paymentCredentialFields(gateway, modeId);
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new BillingError(400, 'Enter the credentials to update.');
 
@@ -35,36 +29,18 @@ export function updatePaymentCredentials(gatewayId: string, modeId: string, inpu
     if (key === 'HIPAY_LIVE_ORIGIN' && !parseHipayLiveOrigin(value)) throw new BillingError(400, 'Enter the HTTPS merchant API origin provided by Hipay.');
     updates.set(key, value);
   }
-  if (!updates.size) throw new BillingError(400, 'Enter at least one new credential value.');
+  return updates;
+}
 
-  const tempFile = `${envFile}.${crypto.randomUUID()}.tmp`;
-  try {
-    const existing = fs.lstatSync(envFile, { throwIfNoEntry: false });
-    if (existing && !existing.isFile()) throw new Error('Unsupported environment file');
-    const previous = existing ? fs.readFileSync(envFile, 'utf8') : '';
-    const newline = previous.includes('\r\n') ? '\r\n' : '\n';
-    let next = previous;
-    for (const [key, value] of updates) {
-      // Keep the rest of the environment file verbatim, including comments and multiline values.
-      const assignment = new RegExp(
-        `^[ \\t]*(?:export[ \\t]+)?${key}[ \\t]*(?:=|:[ \\t]+)[ \\t]*(?:"(?:\\\\"|[^"])*"|'(?:\\\\'|[^'])*'|\`(?:\\\\\`|[^\`])*\`|[^#\\r\\n]*)[ \\t]*`, 'gm'
-      );
-      const line = `${key}=${value}`;
-      if (assignment.test(next)) next = next.replace(assignment, () => line + ' ');
-      else next += `${next && !next.endsWith('\n') ? newline : ''}${line}${newline}`;
-    }
-    const parsed = dotenv.parse(next);
-    const previousValues = dotenv.parse(previous);
-    if ([...updates].some(([key, value]) => parsed[key] !== value) ||
-        Object.entries(previousValues).some(([key, value]) => !updates.has(key) && parsed[key] !== value)) {
-      throw new Error('Could not preserve environment settings');
-    }
-    fs.writeFileSync(tempFile, next, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
-    fs.renameSync(tempFile, envFile);
-  } catch {
-    try { fs.unlinkSync(tempFile); } catch { /* missing or already renamed */ }
-    throw new BillingError(503, 'Could not update the server .env file. Check that the AQYM server can write to it.');
+export function updatePaymentCredentials(gatewayId: string, modeId: string, input: unknown, allowEmpty = false): { gateway: Gateway; mode: PaymentMode } {
+  const gateway = GATEWAYS.find((id) => id === gatewayId);
+  if (!gateway || (modeId !== 'test' && modeId !== 'live')) throw new BillingError(404, 'Payment connection not found.');
+  const updates = paymentCredentialUpdates(gateway, modeId, input);
+  if (!updates.size) {
+    if (allowEmpty) return { gateway, mode: modeId };
+    throw new BillingError(400, 'Enter at least one new credential value.');
   }
 
-  for (const [key, value] of updates) process.env[key] = value;
+  saveServerEnvironment(updates);
+  return { gateway, mode: modeId };
 }

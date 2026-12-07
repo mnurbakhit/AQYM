@@ -1,4 +1,4 @@
-import { checkoutNodeGateway, paymentTriggerMode, standaloneNodeGateway } from '../data/billing';
+import { checkoutNodeGateway, requiresPaymentWebhookSecret, standaloneNodeGateway } from '../data/billing';
 import { NODE_CATALOG_MAP } from '../data/nodeCatalog';
 import {
   AiFixResult,
@@ -37,6 +37,7 @@ export function validateWorkflowIssues(
     });
   }
 
+  const paymentWebhook = requiresPaymentWebhookSecret(activeNodes);
   for (const node of activeNodes) {
     if (node.disabled) continue;
     const def = NODE_CATALOG_MAP[node.type];
@@ -68,30 +69,20 @@ export function validateWorkflowIssues(
       }
     }
 
+    if (paymentWebhook && node.type === 'webhook' && String(params.paymentWebhookSecret ?? '').length < 24) {
+      issues.push({ id: `payment_webhook_${node.id}`, severity: 'error', source: 'validation', nodeId: node.id, nodeName: node.name,
+        message: 'Generate an X-AQYM-Webhook-Secret in the Webhook node before publishing a payment workflow.' });
+    }
+
     if (node.type === 'payment_checkout' || checkoutNodeGateway(node.type)) {
-      const message = !String(params.planId || '').trim() || (node.type === 'payment_checkout' && !params.gateway)
-        ? 'Payment Checkout requires a paid plan ID and payment gateway.'
-        : triggers.some((trigger) => trigger.type === 'schedule' || trigger.type === 'webhook' || paymentTriggerMode(trigger.type))
-          ? 'Run Payment Checkout manually in a workflow with a Manual Trigger.'
-          : '';
-      if (message) issues.push({
-        id: `payment_checkout_${node.id}`,
-        severity: 'error',
-        source: 'validation',
-        nodeId: node.id,
-        nodeName: node.name,
-        message,
-      });
+      issues.push({ id: `payment_checkout_${node.id}`, severity: 'error', source: 'validation', nodeId: node.id, nodeName: node.name,
+        message: 'Replace this usage-plan checkout with a merchant Payment node for your workflow.' });
     }
 
     const standalone = standaloneNodeGateway(node.type);
-    if (standalone || node.type === 'verify_payment') {
-      const message = standalone && ['amount', 'description', 'reference'].some((field) => !String(params[field] ?? '').trim())
-        ? 'Standalone payments require an amount, description, and unique reference.'
-        : triggers.some((trigger) => trigger.type === 'schedule' || trigger.type === 'webhook' || paymentTriggerMode(trigger.type))
-          ? `Run ${node.name} manually in a workflow with a Manual Trigger.`
-          : '';
-      if (message) issues.push({ id: `standalone_${node.id}`, severity: 'error', source: 'validation', nodeId: node.id, nodeName: node.name, message });
+    if (standalone && ['connectionId', 'amount', 'description', 'reference'].some((field) => !String(params[field] ?? '').trim())) {
+      issues.push({ id: `standalone_${node.id}`, severity: 'error', source: 'validation', nodeId: node.id, nodeName: node.name,
+        message: 'Choose a workspace payment connection and enter an amount, description, and unique reference.' });
     }
 
     if ((node.type === 'payment_status' || node.type === 'verify_payment') && !String(params.orderId || '').trim()) {

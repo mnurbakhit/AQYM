@@ -1,10 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import { Search, X } from 'lucide-react';
+import { Search } from 'lucide-react';
+import { AdminDialog } from './AdminDialog';
+import { checkoutNodeGateway } from '../data/billing';
 import { NODE_CATALOG } from '../data/nodeCatalog';
 import { NodeCategory, NodeTypeId } from '../types/workflow';
 import { getCategoryAccent, NodeIcon } from './NodeIcon';
 
-interface NodePaletteDrawerProps {
+interface NodePaletteDialogProps {
   isOpen: boolean;
   onClose: () => void;
   onSelectNode: (type: NodeTypeId) => void;
@@ -23,7 +25,7 @@ const CATEGORY_LABELS: { id: 'all' | NodeCategory; label: string }[] = [
   { id: 'utility', label: 'Notes' },
 ];
 
-export const NodePaletteDrawer: React.FC<NodePaletteDrawerProps> = ({
+export const NodePaletteDialog: React.FC<NodePaletteDialogProps> = ({
   isOpen,
   onClose,
   onSelectNode,
@@ -36,7 +38,7 @@ export const NodePaletteDrawer: React.FC<NodePaletteDrawerProps> = ({
   const filteredNodes = useMemo(() => {
     const q = query.trim().toLowerCase();
     return NODE_CATALOG.filter((n) => {
-      if (n.type === 'payment_checkout') return false;
+      if (n.type === 'payment_checkout' || checkoutNodeGateway(n.type)) return false;
       if (enabledCategories && enabledCategories[n.category] === false) return false;
       if (category !== 'all' && n.category !== category) return false;
       if (!q) return true;
@@ -51,36 +53,17 @@ export const NodePaletteDrawer: React.FC<NodePaletteDrawerProps> = ({
   if (!isOpen) return null;
 
   return (
-    <aside className="absolute top-0 right-0 bottom-0 w-[360px] z-30 bg-white dark:bg-[#141821] border-l border-slate-200 dark:border-[#262D3D] flex flex-col shadow-xl">
-      <div className="px-4 py-3.5 border-b border-slate-200 dark:border-[#262D3D] flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-            Add Node
-          </h2>
-          {contextHint && (
-            <p className="text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
-              {contextHint}
-            </p>
-          )}
-        </div>
-        <button
-          onClick={onClose}
-          className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-          aria-label="Close node palette"
-        >
-          <X className="w-4 h-4" />
-        </button>
-      </div>
-
-      <div className="p-3 border-b border-slate-200 dark:border-[#262D3D] space-y-2.5">
+    <AdminDialog title="Add Node" subtitle={contextHint} onClose={onClose}>
+      <div className="sticky top-0 z-10 space-y-3 border-b border-slate-200 bg-white pb-3 dark:border-[#262D3D] dark:bg-[#141821]">
         <div className="relative">
           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
-            autoFocus
+            aria-label="Search nodes"
+            ref={(input) => { input?.setAttribute('autofocus', ''); }}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search Gemini, GitHub, Slack, Stripe..."
+            placeholder="Search nodes"
             className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-100 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-md text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[#EA4B2B]"
           />
         </div>
@@ -102,7 +85,7 @@ export const NodePaletteDrawer: React.FC<NodePaletteDrawerProps> = ({
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-2 space-y-1">
+      <div className="space-y-1 pt-2">
         {filteredNodes.length === 0 ? (
           <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
             No nodes match "{query}".
@@ -113,6 +96,7 @@ export const NodePaletteDrawer: React.FC<NodePaletteDrawerProps> = ({
             return (
               <button
                 key={item.type}
+                type="button"
                 onClick={() => {
                   onSelectNode(item.type);
                   setQuery('');
@@ -148,6 +132,6 @@ export const NodePaletteDrawer: React.FC<NodePaletteDrawerProps> = ({
           })
         )}
       </div>
-    </aside>
+    </AdminDialog>
   );
 };

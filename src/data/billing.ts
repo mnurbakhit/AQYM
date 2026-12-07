@@ -3,6 +3,19 @@ import type { PlanLimits, UsagePlanDefinition } from '../types/workflow';
 export const GATEWAYS = ['stripe', 'paypal', 'qpay', 'hipay'] as const;
 export type Gateway = typeof GATEWAYS[number];
 export type PaymentMode = 'test' | 'live';
+export function isLoopbackPaymentHost(hostname: string): boolean {
+  return ['localhost', '127.0.0.1', '[::1]'].includes(hostname);
+}
+
+export function isPublicPaymentOrigin(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !isLoopbackPaymentHost(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export type BillingCurrency = 'USD' | 'MNT';
 export const GATEWAY_NAMES: Record<Gateway, string> = { stripe: 'Stripe', paypal: 'PayPal', qpay: 'QPay Merchant', hipay: 'Hipay' };
 export const GATEWAY_CURRENCIES: Record<Gateway, BillingCurrency> = { stripe: 'USD', paypal: 'USD', qpay: 'MNT', hipay: 'MNT' };
@@ -39,6 +52,10 @@ export type StandalonePaymentNode = (typeof PAYMENT_NODE_TYPES)[Gateway];
 
 export function standaloneNodeGateway(nodeType: string): Gateway | undefined {
   return GATEWAYS.find((gateway) => PAYMENT_NODE_TYPES[gateway] === nodeType);
+}
+
+export function requiresPaymentWebhookSecret(nodes: ReadonlyArray<{ type: string; disabled?: boolean }>): boolean {
+  return nodes.some((node) => !node.disabled && (standaloneNodeGateway(node.type) || node.type === 'verify_payment'));
 }
 
 export function paymentTriggerMode(nodeType: string): PaymentMode | undefined {
@@ -82,6 +99,15 @@ export interface PaymentWorkflow {
   messages?: Partial<Record<PaymentMessageStep, string>>;
 }
 
+export interface WorkspacePaymentConnection {
+  id: string;
+  name: string;
+  gateway: Gateway;
+  mode: PaymentMode;
+  configured: Record<string, boolean>;
+  webhookUrl?: string;
+}
+
 export interface PaymentConnection {
   gateway: Gateway;
   mode: PaymentMode;
@@ -112,6 +138,7 @@ export interface BillingOrder {
   amountCents: number;
   currency?: BillingCurrency;
   callbackToken?: string;
+  connectionId?: string;
   qrImage?: string;
   origin: string;
   createdAt: string;

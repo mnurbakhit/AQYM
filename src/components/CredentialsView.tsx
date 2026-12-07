@@ -2,7 +2,8 @@ import React, { useState } from 'react';
 import { KeyRound, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Credential } from '../types/workflow';
 import type { Gateway } from '../data/billing';
-import { PaymentConnections } from './PaymentConnections';
+import { SharedGeminiConnection } from './SharedGeminiConnection';
+import { WorkspacePaymentConnections } from './WorkspacePaymentConnections';
 
 interface CredentialsViewProps {
   credentials: Credential[];
@@ -119,7 +120,9 @@ export const CredentialsView: React.FC<CredentialsViewProps> = ({
           </p>
         </div>
 
-        {authToken && <PaymentConnections token={authToken} canManage={canManagePayments}
+        {authToken && canManagePayments && <SharedGeminiConnection token={authToken} />}
+
+        {authToken && <WorkspacePaymentConnections token={authToken}
           initialGateway={selectedPaymentGateway} onBack={onBackToPaymentNode} />}
 
         {/* Provider Quick-Select Presets */}

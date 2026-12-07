@@ -288,6 +288,7 @@ export interface WorkspaceCreatorSummary {
   email: string;
   role: UserRole;
   status: UserStatus;
+  suspendedUntil?: string;
   plan: UsagePlanId | null;
   limits: PlanLimits;
   usage: UserUsageCounters;
@@ -305,6 +306,7 @@ export interface AuthUser {
   email: string;
   role: UserRole;
   status: UserStatus;
+  suspendedUntil?: string;
   plan?: UsagePlanId | null;
   customLimits?: Partial<PlanLimits>;
   preferredLocale?: AppLocale;

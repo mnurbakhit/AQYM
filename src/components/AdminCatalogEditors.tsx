@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { fetchJsonSafe } from '../utils/apiClient';
+import { convertPlanPrice, type PlanExchangeRate } from '../data/planExchangeRate';
 import { AdminDialog } from './AdminDialog';
 import { BILLING_ACCESS_DAYS, MAX_YEARLY_DISCOUNT, planPrice } from '../data/billing';
 import { formatQuota, USAGE_PLAN_CATALOG } from '../data/usagePlans';
@@ -28,7 +30,7 @@ export function UsagePlanEditor({ plans, busy, error, onSave, onRemove }: {
   plans: UsagePlanDefinition[];
   busy: boolean;
   error?: string | null;
-  onSave: (plan: UsagePlanDefinition) => Promise<boolean>;
+  onSave: (plan: UsagePlanDefinition & { priceCurrency?: 'USD' | 'MNT' }) => Promise<boolean>;
   onRemove: (id: string, replacementId: string) => Promise<boolean>;
 }) {
   const [draft, setDraft] = useState(newPlan);
@@ -36,8 +38,27 @@ export function UsagePlanEditor({ plans, busy, error, onSave, onRemove }: {
   const [replacementId, setReplacementId] = useState('');
   const [submitted, setSubmitted] = useState(false);
   const editing = dialog === 'edit';
+  const [rate, setRate] = useState<PlanExchangeRate>();
+  const [rateError, setRateError] = useState('');
+  const [priceCurrency, setPriceCurrency] = useState<'USD' | 'MNT'>();
+  useEffect(() => {
+    if (dialog !== 'create' && dialog !== 'edit') return;
+    const controller = new AbortController();
+    setRateError('');
+    fetchJsonSafe<PlanExchangeRate>('/api/admin/usage-plans/exchange-rate', { signal: controller.signal }, { retries: 0 })
+      .then(({ data }) => { if (!controller.signal.aborted) setRate(data); })
+      .catch((cause) => { if (!controller.signal.aborted) setRateError(cause.message); });
+    return () => controller.abort();
+  }, [dialog]);
+  const sourcePrice = priceCurrency === 'MNT' ? draft.priceMnt : draft.monthlyPriceUsd;
+  const prices = priceCurrency && rate && typeof sourcePrice === 'number' && Number.isFinite(sourcePrice) ? convertPlanPrice(sourcePrice, priceCurrency, rate.mntPerUsd) : draft;
+  const setPrice = (amount: number, currency: 'USD' | 'MNT') => {
+    setPriceCurrency(currency);
+    setDraft((plan) => ({ ...plan, ...(currency === 'USD' ? { monthlyPriceUsd: amount } : { priceMnt: amount }) }));
+  };
   const open = (kind: 'create' | 'edit' | 'remove', plan = newPlan) => {
     setDraft(plan);
+    setPriceCurrency(undefined);
     setReplacementId('');
     setSubmitted(false);
     setDialog(kind);
@@ -83,24 +104,28 @@ export function UsagePlanEditor({ plans, busy, error, onSave, onRemove }: {
             event.preventDefault();
             if (!editing && plans.some((plan) => plan.id === draft.id)) { setSubmitted(true); return; }
             setSubmitted(true);
-            if (await onSave(draft)) close();
+            if (await onSave({ ...draft, monthlyPriceUsd: prices.monthlyPriceUsd,
+              priceMnt: priceCurrency === 'MNT' ? draft.priceMnt : prices.priceMnt, priceCurrency })) close();
           }}>
             <fieldset disabled={busy} className="min-w-0">
               <div className="grid gap-3 sm:grid-cols-2">
                 <label>Plan ID<input className={fieldClass} required readOnly={editing} pattern="[a-z][a-z0-9\-]{1,31}" value={draft.id} placeholder="team-plus" onChange={(event) => setDraft({ ...draft, id: event.target.value.toLowerCase() })} /></label>
                 <label>Plan name<input className={fieldClass} required maxLength={80} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
                 <label>Audience<input className={fieldClass} maxLength={120} value={draft.audience} onChange={(event) => setDraft({ ...draft, audience: event.target.value })} /></label>
-                <label>Monthly price (USD)<input className={fieldClass} type="number" required min={0} max={1000000} step="0.01" value={Number.isNaN(draft.monthlyPriceUsd) ? '' : draft.monthlyPriceUsd} onChange={(event) => setDraft({ ...draft, monthlyPriceUsd: event.target.valueAsNumber })} /></label>
+                <label>Monthly price (USD)<input className={fieldClass} type="number" required min={0} max={1000000} step="0.01" value={Number.isFinite(prices.monthlyPriceUsd) ? prices.monthlyPriceUsd : ''} onChange={(event) => setPrice(event.target.valueAsNumber, 'USD')} /></label>
                 <label>30-day price (MNT)
-                  <input className={fieldClass} type="number" min={10} max={1000000000} step={1} value={draft.priceMnt ?? ''}
-                    placeholder="Optional for QPay / Hipay" onChange={(event) => setDraft({ ...draft, priceMnt: event.target.value ? event.target.valueAsNumber : undefined })} />
+                  <input className={fieldClass} type="number" min={0} max={1000000000} step={1} required={priceCurrency === 'MNT'} value={priceCurrency === 'MNT' && Number.isFinite(draft.priceMnt) ? draft.priceMnt : Number.isFinite(prices.priceMnt) ? prices.priceMnt : ''}
+                    placeholder="Auto-calculated or enter MNT" onChange={(event) => setPrice(event.target.valueAsNumber, 'MNT')} />
                 </label>
+                <p role="status" className="text-xs text-slate-500 sm:col-span-2">{rateError || (rate
+                  ? `Монголбанк ${rate.date} · 1 USD = ${rate.mntPerUsd.toLocaleString()} MNT`
+                  : 'Loading the Bank of Mongolia exchange rate…')}</p>
                 <label>Ticket support
                   <select className={fieldClass} value={draft.supportTier ?? 'standard'} onChange={(event) => setDraft({ ...draft, supportTier: event.target.value as SupportTier })}>
                     {Object.entries(SUPPORT_TIER_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
                   </select>
                 </label>
-                {draft.monthlyPriceUsd > 0 && (
+                {prices.monthlyPriceUsd > 0 && (
                   <div className="space-y-3 rounded-lg border border-slate-200 p-3 sm:col-span-2 dark:border-[#262D3D]">
                     <label className="flex items-center gap-2"><input type="checkbox" checked={draft.yearlyEnabled !== false}
                       onChange={(event) => setDraft({ ...draft, yearlyEnabled: event.target.checked })} /> Offer yearly billing</label>
@@ -113,7 +138,7 @@ export function UsagePlanEditor({ plans, busy, error, onSave, onRemove }: {
                         </label>
                         <output className="pb-2 text-xs text-slate-500" aria-live="polite">
                           {Number.isInteger(draft.yearlyDiscountPercent ?? 0) && (draft.yearlyDiscountPercent ?? 0) >= 0 && (draft.yearlyDiscountPercent ?? 0) <= MAX_YEARLY_DISCOUNT &&
-                            <>{usdPrice.format(planPrice(draft, 'yearly', 'USD') / 100)}{draft.priceMnt ? ` · ${mntPrice.format(planPrice(draft, 'yearly', 'MNT') / 100)}` : ''} for {BILLING_ACCESS_DAYS.yearly} days</>}
+                            <>{usdPrice.format(planPrice({ ...draft, monthlyPriceUsd: prices.monthlyPriceUsd, priceMnt: prices.priceMnt }, 'yearly', 'USD') / 100)}{prices.priceMnt ? ` · ${mntPrice.format(planPrice({ ...draft, monthlyPriceUsd: prices.monthlyPriceUsd, priceMnt: prices.priceMnt }, 'yearly', 'MNT') / 100)}` : ''} for {BILLING_ACCESS_DAYS.yearly} days</>}
                         </output>
                       </div>
                     )}
@@ -128,7 +153,8 @@ export function UsagePlanEditor({ plans, busy, error, onSave, onRemove }: {
             ) : submitted && error && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{error}</p>}
             <div className="flex justify-end gap-3 border-t border-slate-200 pt-3 dark:border-[#262D3D]">
               <button type="button" disabled={busy} onClick={close} className="px-2 text-xs text-slate-500">Cancel</button>
-              <button type="submit" disabled={busy} className={buttonClass}>{busy ? 'Saving…' : 'Save plan'}</button>
+              <button type="submit" disabled={busy || Boolean(priceCurrency && (!Number.isFinite(sourcePrice) || (!rate && sourcePrice !== 0)))}
+                className={buttonClass}>{busy ? 'Saving…' : 'Save plan'}</button>
             </div>
           </form>
         </AdminDialog>

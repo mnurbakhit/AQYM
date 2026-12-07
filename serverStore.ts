@@ -4,10 +4,11 @@ import path from 'path';
 import vm from 'vm';
 import { fileURLToPath } from 'url';
 import { LANGUAGE_OPTIONS, STATIC_TRANSLATIONS } from './src/i18n/translations.ts';
-import { BILLING_ACCESS_DAYS, GATEWAYS, GATEWAY_NAMES, MAX_YEARLY_DISCOUNT, paymentTriggerMode, standaloneNodeGateway } from './src/data/billing.ts';
-import type { BillingOrder, BillingReceipt, BillingSettings, Gateway, PaymentWorkflow } from './src/data/billing.ts';
+import { BILLING_ACCESS_DAYS, GATEWAYS, GATEWAY_NAMES, MAX_YEARLY_DISCOUNT, paymentTriggerMode, requiresPaymentWebhookSecret, standaloneNodeGateway } from './src/data/billing.ts';
+import type { BillingOrder, BillingReceipt, BillingSettings, Gateway, PaymentMode, PaymentWorkflow } from './src/data/billing.ts';
 import type { SupportTicket, TicketMessage } from './src/data/support.ts';
 import type { SupportTier, UsagePlanDefinition, WorkspaceLanguage } from './src/types/workflow.ts';
+import { openPaymentConnection, sealPaymentConnection } from './serverWorkspacePaymentSecrets.ts';
 import { GoogleGenAI } from '@google/genai';
 import {
   PlanLimits,
@@ -48,6 +49,7 @@ export interface StoredUser {
   email: string;
   role: UserRole;
   status: UserStatus;
+  suspendedUntil?: string;
   plan?: UsagePlanId;
   customLimits?: Partial<PlanLimits>;
   preferredLocale?: AppLocale;
@@ -62,6 +64,7 @@ export interface PublicUser {
   email: string;
   role: UserRole;
   status: UserStatus;
+  suspendedUntil?: string;
   plan: UsagePlanId | null;
   customLimits?: Partial<PlanLimits>;
   preferredLocale?: AppLocale;
@@ -203,7 +206,19 @@ export interface UserWorkspaceData {
   usage?: UserUsageCounters;
 }
 
+export interface StoredPaymentConnection {
+  id: string;
+  ownerId: string;
+  name: string;
+  gateway: Gateway;
+  mode: PaymentMode;
+  values: Record<string, string>;
+}
+
+type EncryptedPaymentConnection = Omit<StoredPaymentConnection, 'values'> & { encryptedValues: string };
+
 interface PersistedStore {
+  paymentConnections: EncryptedPaymentConnection[];
   users: StoredUser[];
   workspaces: Record<string, UserWorkspaceData>;
   platformSettings: PlatformModuleSettings;
@@ -321,6 +336,7 @@ function ensureStoreLoaded(): PersistedStore {
         adminAuditLogs: Array.isArray(parsed.adminAuditLogs) ? parsed.adminAuditLogs : [],
         supportTickets: Array.isArray(parsed.supportTickets) ? parsed.supportTickets : [],
         billingOrders: Array.isArray(parsed.billingOrders) ? parsed.billingOrders : [],
+        paymentConnections: Array.isArray(parsed.paymentConnections) ? parsed.paymentConnections : [],
         billingSettings: hydrateBillingSettings(parsed.billingSettings),
         translationCache:
           parsed.translationCache && typeof parsed.translationCache === 'object'
@@ -339,10 +355,15 @@ function ensureStoreLoaded(): PersistedStore {
     adminAuditLogs: [],
     supportTickets: [],
     billingOrders: [],
+    paymentConnections: [],
     billingSettings: structuredClone(defaultBillingSettings),
     translationCache: {},
   };
   return storeCache;
+}
+
+function isSuspended(user?: StoredUser): boolean {
+  return user?.status === 'suspended' && (!user.suspendedUntil || !(Date.parse(user.suspendedUntil) <= Date.now()));
 }
 
 function toPublicUser(user: StoredUser): PublicUser {
@@ -352,7 +373,8 @@ function toPublicUser(user: StoredUser): PublicUser {
     name: user.name,
     email: user.email,
     role: user.role || 'member',
-    status: user.status || 'active',
+    status: isSuspended(user) ? 'suspended' : 'active',
+    suspendedUntil: isSuspended(user) ? user.suspendedUntil : undefined,
     plan,
     ...(user.role !== 'super_admin' && user.customLimits ? { customLimits: user.customLimits } : {}),
     preferredLocale: user.preferredLocale || 'en',
@@ -381,7 +403,7 @@ function saveStore(): boolean {
     }
     const tmpFile = path.resolve(DATA_DIR, `store.${process.pid}.tmp.json`);
     if (!tmpFile.startsWith(DATA_DIR + path.sep)) return false;
-    fs.writeFileSync(tmpFile, JSON.stringify(store, null, 2), 'utf-8');
+    fs.writeFileSync(tmpFile, JSON.stringify(store, null, 2), { encoding: 'utf-8', mode: 0o600 });
     fs.renameSync(tmpFile, STORE_FILE);
     return true;
   } catch {
@@ -409,6 +431,30 @@ export function updateBillingSettings(actor: PublicUser, settings: BillingSettin
   if (saveStore()) return true;
   store.billingSettings = previous;
   store.adminAuditLogs = previousAudit;
+  return false;
+}
+
+function readPaymentConnection({ encryptedValues, ...connection }: EncryptedPaymentConnection): StoredPaymentConnection {
+  return { ...connection, values: openPaymentConnection(connection.id, connection.ownerId, encryptedValues) };
+}
+
+export function getWorkspacePaymentConnections(ownerId: string): StoredPaymentConnection[] {
+  return ensureStoreLoaded().paymentConnections.filter((connection) => connection.ownerId === ownerId).map(readPaymentConnection);
+}
+
+export function findWorkspacePaymentConnection(id: string, ownerId?: string): StoredPaymentConnection | undefined {
+  const connection = ensureStoreLoaded().paymentConnections.find((entry) => entry.id === id && (!ownerId || entry.ownerId === ownerId));
+  return connection && readPaymentConnection(connection);
+}
+
+export function saveWorkspacePaymentConnection(connection: StoredPaymentConnection): boolean {
+  const store = ensureStoreLoaded();
+  const previous = store.paymentConnections;
+  const { values, ...entry } = connection;
+  const encryptedValues = sealPaymentConnection(connection.id, connection.ownerId, values);
+  store.paymentConnections = [...previous.filter(({ id }) => id !== connection.id), { ...entry, encryptedValues }];
+  if (saveStore()) return true;
+  store.paymentConnections = previous;
   return false;
 }
 
@@ -446,13 +492,13 @@ export function settleBillingOrder(id: string, paymentId: string): BillingOrder 
   const order = store.billingOrders.find((entry) => entry.id === id);
   if (!order) throw new Error('Checkout not found.');
   if (order.paidAt) return order;
-  if (store.billingOrders.some((entry) => entry.gateway === order.gateway && entry.mode === order.mode && entry.paymentId === paymentId)) {
+  if (store.billingOrders.some((entry) => entry.gateway === order.gateway && entry.mode === order.mode && entry.connectionId === order.connectionId && entry.paymentId === paymentId)) {
     throw new Error('This payment already belongs to another checkout.');
   }
   const user = store.users.find(({ id }) => id === order.userId);
   if (order.plan && (!user || user.role === 'super_admin')) throw new Error('The purchasing account is unavailable.');
   if (!order.plan || order.mode === 'test') {
-    const pendingPaymentWorkflowIds = order.plan || user?.role !== 'super_admin' ? undefined
+    const pendingPaymentWorkflowIds = order.plan || !user ? undefined
       : getOrCreateWorkspace(user.id).workflows
         .filter((workflow) => workflow.active && workflow.nodes.some((node) => matchesPaymentTrigger(node, order)))
         .map((workflow) => workflow.id);
@@ -732,7 +778,7 @@ export function verifySessionToken(token: string): PublicUser | null {
     if (!parsed.sub || !parsed.exp || Date.now() > parsed.exp) return null;
     const store = ensureStoreLoaded();
     const user = store.users.find((u) => u.id === parsed.sub);
-    if (!user || user.status === 'suspended') return null;
+    if (!user || isSuspended(user)) return null;
     return toPublicUser(user);
   } catch {
     return null;
@@ -813,7 +859,7 @@ export function loginUser(
   if (!user || !verifyPassword(password, user.salt, user.passwordHash)) {
     return { error: 'Invalid email or password.', status: 401 };
   }
-  if (user.status === 'suspended') {
+  if (isSuspended(user)) {
     return { error: 'This account has been suspended by the Super Admin.', status: 403 };
   }
   const publicUser = toPublicUser(user);
@@ -1107,7 +1153,7 @@ export function getInsightsSummary(requestingUser: PublicUser) {
       name: u.name,
       email: u.email,
       role: u.role || 'member',
-      status: u.status || 'active',
+      status: isSuspended(u) ? 'suspended' : 'active',
       plan,
       limits,
       usage,
@@ -1216,7 +1262,7 @@ export function getAdminOverview() {
   return {
     metrics: {
       totalUsers: store.users.length,
-      activeUsers: store.users.filter((u) => u.status !== 'suspended').length,
+      activeUsers: store.users.filter((u) => !isSuspended(u)).length,
       totalWorkflows: globalWorkflows.length,
       publishedWorkflows: globalWorkflows.filter((g) => g.workflow.active).length,
       totalExecutions: globalExecutions.length,
@@ -1240,6 +1286,7 @@ export function adminUpdateUser(
   patch: {
     role?: UserRole;
     status?: UserStatus;
+    banHours?: unknown;
     name?: string;
     plan?: UsagePlanId;
     customLimits?: Partial<PlanLimits>;
@@ -1258,6 +1305,12 @@ export function adminUpdateUser(
     }
   }
 
+  if (patch.banHours != null && (patch.status !== 'suspended' || typeof patch.banHours !== 'number' ||
+      !Number.isSafeInteger(patch.banHours) || patch.banHours < 1 || patch.banHours > 8760)) {
+    return { error: 'Choose 1–8760 hours or a permanent ban.', status: 400 };
+  }
+  const previous = { ...target };
+  const previousAudit = [...store.adminAuditLogs];
   if ((patch.role ?? target.role) === 'super_admin' && (patch.plan !== undefined || patch.customLimits !== undefined)) {
     return { error: 'Super Admins have unlimited access without a usage plan.', status: 409 };
   }
@@ -1270,6 +1323,8 @@ export function adminUpdateUser(
   }
   if (patch.status && ['active', 'suspended'].includes(patch.status)) {
     target.status = patch.status;
+    target.suspendedUntil = patch.status === 'suspended' && typeof patch.banHours === 'number'
+      ? new Date(Date.now() + patch.banHours * 3600000).toISOString() : undefined;
   }
   if (patch.plan && getUsagePlans().some((entry) => entry.id === patch.plan)) {
     target.plan = patch.plan;
@@ -1284,10 +1339,14 @@ export function adminUpdateUser(
   recordAudit(
     actor.email,
     'USER_UPDATED',
-    `Updated role=${target.role}, status=${target.status}, plan=${getUserEffectiveLimits(target).plan ?? 'unlimited'}`,
+    `Updated role=${target.role}, status=${target.status}${target.suspendedUntil ? ` until ${target.suspendedUntil}` : ''}, plan=${getUserEffectiveLimits(target).plan ?? 'unlimited'}`,
     target.email
   );
-  saveStore();
+  if (!saveStore()) {
+    store.users[store.users.indexOf(target)] = previous;
+    store.adminAuditLogs = previousAudit;
+    return { error: 'Could not save user access settings.', status: 503 };
+  }
   return { user: toPublicUser(target) };
 }
 
@@ -1302,10 +1361,20 @@ export function adminDeleteUser(
   const idx = store.users.findIndex((u) => u.id === targetUserId);
   if (idx === -1) return { error: 'User not found.', status: 404 };
   const removed = store.users[idx];
+  const workspace = store.workspaces[targetUserId];
+  const previousConnections = store.paymentConnections;
+  const previousAudit = [...store.adminAuditLogs];
   store.users.splice(idx, 1);
   delete store.workspaces[targetUserId];
+  store.paymentConnections = previousConnections.filter((entry) => entry.ownerId !== targetUserId);
   recordAudit(actor.email, 'USER_DELETED', 'Removed user account and workspace', removed.email);
-  saveStore();
+  if (!saveStore()) {
+    store.users.splice(idx, 0, removed);
+    if (workspace) store.workspaces[targetUserId] = workspace;
+    store.paymentConnections = previousConnections;
+    store.adminAuditLogs = previousAudit;
+    return { error: 'Could not delete the user account.', status: 503 };
+  }
   return { deleted: true };
 }
 
@@ -1591,8 +1660,9 @@ function evalCondition(left: unknown, op: string, right: unknown): boolean {
 const TRIGGER_TYPES = new Set(['manual_trigger', 'webhook', 'schedule', 'payment_received', 'test_payment_received']);
 
 function matchesPaymentTrigger(node: ServerWorkflowNode, order: BillingOrder): boolean {
-  const gateway = node.parameters?.gateway;
-  return !node.disabled && paymentTriggerMode(node.type) === order.mode && (!gateway || gateway === order.gateway);
+  const { gateway, connectionId } = node.parameters ?? {};
+  return !node.disabled && paymentTriggerMode(node.type) === order.mode &&
+    (!gateway || gateway === order.gateway) && (!connectionId || connectionId === order.connectionId);
 }
 
 async function executeServerNode(
@@ -1607,8 +1677,24 @@ async function executeServerNode(
   const params = node.parameters || {};
   if (node.disabled) return { main: inputItems };
 
-  if (standaloneNodeGateway(node.type) || node.type === 'verify_payment') {
-    throw new Error('Run this payment action manually in the signed-in workflow editor.');
+  const gateway = standaloneNodeGateway(node.type);
+  if (gateway || node.type === 'verify_payment') {
+    if (isSuspended(ensureStoreLoaded().users.find(({ id }) => id === userId))) throw new Error('Account access is suspended.');
+    const { startStandaloneCheckout, verifyBillingCheckout } = await import('./serverBilling.ts');
+    const main: ServerDataItem[] = [];
+    for (const [index, item] of inputItems.entries()) {
+      const read = (field: string) => String(resolveExpr(params[field], item, index, byName) ?? '').trim();
+      if (gateway) {
+        const checkout = await startStandaloneCheckout({ id: userId }, {
+          gateway, connectionId: params.connectionId, amount: read('amount'), description: read('description'), reference: read('reference'),
+        });
+        main.push({ ...item, json: { ...item.json, checkout } });
+      } else {
+        const receipt = await verifyBillingCheckout({ id: userId }, read('orderId'), true);
+        main.push({ ...item, json: { ...item.json, payment: { ...receipt, status: receipt.paidAt ? 'paid' : 'pending' } } });
+      }
+    }
+    return { main };
   }
   const findCred = () => credentials.find((c) => c.id === String(params.credentialId || ''));
 
@@ -1618,7 +1704,7 @@ async function executeServerNode(
     case 'qpay_checkout':
     case 'hipay_checkout':
     case 'payment_checkout':
-      throw new Error('Run Payment Checkout manually in the signed-in workflow editor.');
+      throw new Error('Usage-plan checkout is available on the AQYM website. Use a merchant Payment node for your workflow.');
 
     case 'payment_received':
     case 'test_payment_received':
@@ -1901,9 +1987,9 @@ export async function runPublishedWorkflowOnServer(args: {
   mode: 'schedule' | 'webhook' | 'payment';
   getAiClient: () => GoogleGenAI | null;
   webhookPayload?: unknown;
-  paymentTriggerId?: string;
+  startTriggerId?: string;
 }): Promise<ServerExecutionRecord> {
-  const { userId, workflow, mode, getAiClient, webhookPayload, paymentTriggerId } = args;
+  const { userId, workflow, mode, getAiClient, webhookPayload, startTriggerId } = args;
   recordExecutionUsage(userId);
   const ws = getOrCreateWorkspace(userId);
   const startedMs = Date.now();
@@ -1913,7 +1999,7 @@ export async function runPublishedWorkflowOnServer(args: {
   const executable = workflow.nodes.filter((n) => n.type !== 'sticky_note');
   const nodeMap = new Map(executable.map((n) => [n.id, n]));
   const triggers = executable.filter((n) => TRIGGER_TYPES.has(n.type));
-  const startNodes = paymentTriggerId ? triggers.filter((node) => node.id === paymentTriggerId)
+  const startNodes = startTriggerId ? triggers.filter((node) => node.id === startTriggerId)
     : triggers.length > 0 ? triggers.filter((node) => !paymentTriggerMode(node.type)) : executable.slice(0, 1);
 
   const nodeResults: Record<string, ServerNodeExecutionResult> = {};
@@ -1944,8 +2030,8 @@ export async function runPublishedWorkflowOnServer(args: {
     const currentId = queue.shift()!;
     if (visited.has(currentId)) continue;
     const node = nodeMap.get(currentId);
-    if (!node || (paymentTriggerMode(node.type) && node.id !== paymentTriggerId) ||
-        (paymentTriggerId && node.id !== paymentTriggerId && TRIGGER_TYPES.has(node.type))) continue;
+    if (!node || (paymentTriggerMode(node.type) && node.id !== startTriggerId) ||
+        (startTriggerId && node.id !== startTriggerId && TRIGGER_TYPES.has(node.type))) continue;
 
     const incomingEdges = workflow.edges.filter((e) => e.target === currentId);
     const pendingUpstream = incomingEdges.some(
@@ -2094,7 +2180,7 @@ export async function runSchedulerTickNow(
 
   for (const [userId, ws] of Object.entries(store.workspaces)) {
     const owner = store.users.find((u) => u.id === userId);
-    if (owner?.status === 'suspended') continue;
+    if (isSuspended(owner)) continue;
     const quota = checkExecutionQuota(userId);
     if (!quota.allowed) continue;
 
@@ -2121,7 +2207,7 @@ export async function runSchedulerTickNow(
         userId,
         workflow: wf,
         mode: 'schedule',
-        getAiClient,
+        getAiClient, startTriggerId: scheduleNode.id,
       })
         .catch(() => {
           // Errors are recorded in logs & executions
@@ -2140,7 +2226,7 @@ export function dispatchVerifiedPayments(getAiClient: () => GoogleGenAI | null):
   let dispatched = 0;
   for (const order of store.billingOrders) {
     if (!order.paidAt || !order.pendingPaymentWorkflowIds?.length) continue;
-    const owner = store.users.find((user) => user.id === order.userId && user.role === 'super_admin' && user.status === 'active');
+    const owner = store.users.find((user) => user.id === order.userId && !isSuspended(user));
     const workspace = owner && store.workspaces[owner.id];
     const jobs = (workspace?.workflows ?? []).flatMap((workflow) => {
       if (!workflow.active || !order.pendingPaymentWorkflowIds?.includes(workflow.id)) return [];
@@ -2152,7 +2238,7 @@ export function dispatchVerifiedPayments(getAiClient: () => GoogleGenAI | null):
     for (const { workflow, trigger } of jobs) {
       dispatched++;
       void runPublishedWorkflowOnServer({
-        userId: order.userId, workflow, mode: 'payment', getAiClient, paymentTriggerId: trigger.id,
+        userId: order.userId, workflow, mode: 'payment', getAiClient, startTriggerId: trigger.id,
         webhookPayload: { ...billingReceipt(order), status: 'paid' },
       }).catch(() => { /* workflow errors are recorded in executions */ });
     }
@@ -2169,10 +2255,19 @@ export function startRealtimeBackgroundScheduler(getAiClient: () => GoogleGenAI 
   }, 5000);
 }
 
+function validPaymentWebhookSecret(node: ServerWorkflowNode, presented: string): boolean {
+  const expected = node.parameters?.paymentWebhookSecret;
+  if (typeof expected !== 'string' || expected.length < 24 || presented.length > 256) return false;
+  const a = Buffer.from(expected);
+  const b = Buffer.from(presented);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 export async function triggerPublishedWebhooksOnServer(
   hookId: string,
   payload: unknown,
-  getAiClient: () => GoogleGenAI | null
+  getAiClient: () => GoogleGenAI | null,
+  webhookSecret = ''
 ): Promise<number> {
   const store = ensureStoreLoaded();
   if (store.platformSettings.maintenanceMode || !store.platformSettings.webhookIngestionEnabled) {
@@ -2181,7 +2276,7 @@ export async function triggerPublishedWebhooksOnServer(
   let triggered = 0;
   for (const [userId, ws] of Object.entries(store.workspaces)) {
     const owner = store.users.find((u) => u.id === userId);
-    if (owner?.status === 'suspended') continue;
+    if (isSuspended(owner)) continue;
     const quota = checkExecutionQuota(userId);
     if (!quota.allowed) continue;
     for (const wf of ws.workflows) {
@@ -2190,9 +2285,10 @@ export async function triggerPublishedWebhooksOnServer(
       const hookNode = wf.nodes.find(
         (n) => n.type === 'webhook' && !n.disabled && String(n.parameters?.hookId || '') === hookId
       );
-      if (!hookNode) continue;
+      if (!hookNode || ((webhookSecret || requiresPaymentWebhookSecret(wf.nodes)) &&
+          !validPaymentWebhookSecret(hookNode, webhookSecret))) continue;
       triggered++;
-      runPublishedWebhooksExec(userId, wf, payload, getAiClient);
+      runPublishedWebhooksExec(userId, wf, hookNode.id, payload, getAiClient);
     }
   }
   return triggered;
@@ -2201,6 +2297,7 @@ export async function triggerPublishedWebhooksOnServer(
 function runPublishedWebhooksExec(
   userId: string,
   wf: ServerWorkflow,
+  startTriggerId: string,
   payload: unknown,
   getAiClient: () => GoogleGenAI | null
 ): void {
@@ -2208,7 +2305,7 @@ function runPublishedWebhooksExec(
     userId,
     workflow: wf,
     mode: 'webhook',
-    getAiClient,
+    getAiClient, startTriggerId,
     webhookPayload: payload,
   }).catch(() => {
     // Recorded in executions/logs

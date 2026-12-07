@@ -9,7 +9,7 @@ import {
   Workflow,
   WorkflowNode,
 } from '../types/workflow';
-import { checkoutNodeGateway, paymentTriggerMode, standaloneNodeGateway } from '../data/billing';
+import { paymentTriggerMode, standaloneNodeGateway } from '../data/billing';
 import type { BillingReceipt, CheckoutSession } from '../data/billing';
 import { NODE_CATALOG_MAP } from '../data/nodeCatalog';
 import { recordFreeAiUsage } from '../utils/aiUsage';
@@ -330,7 +330,7 @@ async function executeSingleNode(
         const read = (key: string) => String(resolveExpression(String(params[key] ?? ''), item, index, nodeOutputsByName) ?? '').trim();
         const { data: checkout } = await fetchJsonSafe<CheckoutSession>('/api/billing/standalone', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ gateway, amount: read('amount'), description: read('description'), reference: read('reference') }), signal,
+          body: JSON.stringify({ gateway, connectionId: params.connectionId, amount: read('amount'), description: read('description'), reference: read('reference') }), signal,
         }, { retries: 0 });
         output.push({ ...item, json: { ...item.json, checkout } });
       }
@@ -346,20 +346,8 @@ async function executeSingleNode(
     case 'paypal_checkout':
     case 'qpay_checkout':
     case 'hipay_checkout':
-    case 'payment_checkout': {
-      const gateway = checkoutNodeGateway(node.type) ?? params.gateway;
-      const output: DataItem[] = [];
-      for (const [index, item] of inputItems.entries()) {
-        const planId = String(resolveExpression(String(params.planId || ''), item, index, nodeOutputsByName) ?? '').trim();
-        if (!planId || !gateway) throw new Error('Choose a paid plan and payment gateway.');
-        const { data: checkout } = await fetchJsonSafe<CheckoutSession>('/api/billing/checkout', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ planId, gateway, period: params.period ?? 'monthly' }), signal,
-        }, { retries: 0 });
-        output.push({ ...item, json: { ...item.json, checkout } });
-      }
-      return { main: output };
-    }
+    case 'payment_checkout':
+      throw new Error('Usage-plan checkout is available on the AQYM website. Use a merchant Payment node for your workflow.');
 
     case 'verify_payment':
     case 'payment_status': {
@@ -368,7 +356,8 @@ async function executeSingleNode(
         const orderId = String(resolveExpression(String(params.orderId || ''), item, index, nodeOutputsByName) ?? '').trim();
         if (!orderId) throw new Error('Enter a checkout order ID.');
         const verifying = node.type === 'verify_payment';
-        const endpoint = `/api/billing/orders/${encodeURIComponent(orderId)}${verifying ? '/verify' : ''}`;
+        const encodedId = encodeURIComponent(orderId);
+        const endpoint = verifying ? `/api/billing/workflow-orders/${encodedId}/verify` : `/api/billing/orders/${encodedId}`;
         const { data: receipt } = await fetchJsonSafe<BillingReceipt>(endpoint, { method: verifying ? 'POST' : 'GET', signal }, { retries: verifying ? 0 : 2 });
         output.push({ ...item, json: { ...item.json, payment: { ...receipt, status: receipt.paidAt ? 'paid' : 'pending' } } });
       }

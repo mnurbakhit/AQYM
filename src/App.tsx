@@ -38,7 +38,7 @@ import { ExecutionsView } from './components/ExecutionsView';
 import { InsightsView } from './components/InsightsView';
 import { LanguageSelector } from './components/LanguageSelector';
 import { NodeInspectorModal } from './components/NodeInspectorModal';
-import { NodePaletteDrawer } from './components/NodePaletteDrawer';
+import { NodePaletteDialog } from './components/NodePaletteDialog';
 import { SuperAdminView } from './components/SuperAdminView';
 import { TemplatesView } from './components/TemplatesView';
 import { WorkflowCanvas } from './components/WorkflowCanvas';
@@ -535,7 +535,7 @@ export default function App() {
         const siblingOutEdges = activeWorkflow.edges.filter(
           (e) => e.source === src.id
         ).length;
-        pos = {
+        pos = paletteState.atPosition ?? {
           x: src.position.x + 290,
           y: src.position.y + siblingOutEdges * 120,
         };
@@ -1599,10 +1599,11 @@ export default function App() {
                       }));
                     }}
                     onRunSingleNode={(nid) => runWorkflowExecution(nid)}
-                    onOpenPaletteFromPort={(sourceNodeId, sourceHandle) =>
+                    onOpenPaletteFromPort={(sourceNodeId, sourceHandle, position) =>
                       setPaletteState({
                         open: true,
                         connectFrom: { nodeId: sourceNodeId, handleId: sourceHandle },
+                        atPosition: position,
                       })
                     }
                     onOpenPaletteAtPosition={(pos) =>
@@ -1623,14 +1624,14 @@ export default function App() {
                     onFixNodeWithAi={(nid) => openAiErrorFixModal('fix', nid)}
                   />
 
-                  <NodePaletteDrawer
+                  <NodePaletteDialog
                     isOpen={paletteState.open}
                     onClose={() => setPaletteState({ open: false })}
                     onSelectNode={handleAddNode}
                     enabledCategories={platformSettings?.enabledCategories}
                     contextHint={
                       paletteState.connectFrom
-                        ? 'Connects automatically from selected output'
+                        ? paletteState.atPosition ? 'Places and connects the node at the drop location' : 'Connects automatically from selected output'
                         : paletteState.insertOnEdge
                         ? 'Inserts between connected nodes'
                         : paletteState.atPosition

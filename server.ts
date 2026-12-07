@@ -3,10 +3,13 @@ import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
+import { getPlanExchangeRate } from './serverExchangeRate.ts';
+import { convertPlanPrice } from './src/data/planExchangeRate.ts';
+import { saveServerEnvironment } from './serverEnvironment.ts';
 import { updatePaymentCredentials } from './serverBillingCredentials.ts';
 import {
-  billingConfiguration, billingConnections, billingHistory, billingOffers, billingOrderStatus, paypalWebhook, saveBillingConfiguration,
-  startBillingCheckout, startStandaloneCheckout, stripeWebhook, verifyBillingCheckout, mntWebhook, hipayReturn,
+  billingConfiguration, billingConnections, saveGatewayCredentialMode, billingHistory, billingOffers, billingOrderStatus, paypalWebhook, saveBillingConfiguration,
+  startBillingCheckout, startStandaloneCheckout, workspaceBillingConnections, saveWorkspaceBillingConnection, stripeWebhook, verifyBillingCheckout, mntWebhook, hipayReturn,
 } from './serverBilling.ts';
 import { STATIC_TRANSLATIONS } from './src/i18n/translations.ts';
 import { GoogleGenAI, Type } from '@google/genai';
@@ -66,7 +69,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) return null;
   return new GoogleGenAI({
     apiKey,
@@ -136,10 +139,13 @@ function extractGeminiError(err: unknown, fallback = 'Gemini API request failed'
     }
   }
 
+  const sharedKey = process.env.GEMINI_API_KEY?.trim();
+  if (sharedKey) message = message.replaceAll(sharedKey, '[redacted]');
+
   if (status === 400 || /API_KEY_INVALID|invalid api key/i.test(message)) {
     return {
       status: 400,
-      message: `${message} Check your Gemini API key in Settings > Secrets.`,
+      message: `${message} Ask a Super Admin to check the shared Gemini key under Credentials.`,
     };
   }
   if (status === 402 || /prepayment credits are depleted/i.test(message)) {
@@ -148,7 +154,7 @@ function extractGeminiError(err: unknown, fallback = 'Gemini API request failed'
   if (status === 403 || /PERMISSION_DENIED/i.test(message)) {
     return {
       status: 403,
-      message: `${message} Verify your Gemini API key permissions in Settings > Secrets.`,
+      message: `${message} Ask a Super Admin to check the shared Gemini project permissions.`,
     };
   }
   if (status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(message)) {
@@ -267,8 +273,10 @@ async function startServer() {
 
   const billingRoute = (handler: (req: express.Request, res: express.Response) => unknown): express.RequestHandler =>
     (req, res, next) => { Promise.resolve().then(() => handler(req, res)).catch(next); };
+  app.post('/api/billing/workspace-webhooks/stripe/:mode/:connectionId', express.raw({ type: 'application/json', limit: '256kb' }), billingRoute(stripeWebhook));
   app.post('/api/billing/webhooks/stripe/:mode', express.raw({ type: 'application/json', limit: '256kb' }), billingRoute(stripeWebhook));
   app.use(express.json({ limit: '16mb' }));
+  app.post('/api/billing/workspace-webhooks/paypal/:mode/:connectionId', billingRoute(paypalWebhook));
   app.post('/api/billing/webhooks/paypal/:mode', billingRoute(paypalWebhook));
   app.route('/api/billing/webhooks/:gateway(qpay)/:mode/:id/:token').get(billingRoute(mntWebhook)).post(billingRoute(mntWebhook));
   app.get('/api/billing/webhooks/:gateway(hipay)/:mode/:id/:token', billingRoute(mntWebhook));
@@ -335,7 +343,17 @@ async function startServer() {
     const user = (req as AuthenticatedRequest).authUser!;
     res.status(201).json(await startBillingCheckout(user, req.body?.planId, req.body?.gateway, req.body?.period));
   }));
-  app.post('/api/billing/standalone', requireAuth, requireSuperAdmin, billingRoute(async (req, res) => {
+  app.get('/api/billing/workspace-connections', requireAuth, (req, res) => {
+    res.json(workspaceBillingConnections((req as AuthenticatedRequest).authUser!.id));
+  });
+  app.put('/api/billing/workspace-connections', requireAuth, billingRoute((req, res) => {
+    if (!req.is('application/json')) { res.status(415).json({ error: 'Send credential updates as JSON.' }); return; }
+    res.json(saveWorkspaceBillingConnection((req as AuthenticatedRequest).authUser!.id, req.body ?? {}));
+  }));
+  app.post('/api/billing/workflow-orders/:id/verify', requireAuth, billingRoute(async (req, res) => {
+    res.json(await verifyBillingCheckout((req as AuthenticatedRequest).authUser!, req.params.id, true));
+  }));
+  app.post('/api/billing/standalone', requireAuth, billingRoute(async (req, res) => {
     const user = (req as AuthenticatedRequest).authUser!;
     res.status(201).json(await startStandaloneCheckout(user, req.body ?? {}));
   }));
@@ -343,12 +361,32 @@ async function startServer() {
     const user = (req as AuthenticatedRequest).authUser!;
     res.json(await verifyBillingCheckout(user, req.params.id));
   }));
+  app.get('/api/admin/gemini', requireAuth, requireSuperAdmin, (_req, res) => {
+    res.json({ configured: Boolean(process.env.GEMINI_API_KEY?.trim()) });
+  });
+  app.put('/api/admin/gemini', requireAuth, requireSuperAdmin, billingRoute((req, res) => {
+    if (!req.is('application/json')) { res.status(415).json({ error: 'Send credential updates as JSON.' }); return; }
+    const key = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
+    if (!/^[A-Za-z0-9_-]{20,256}$/.test(key) || key === 'MY_GEMINI_API_KEY') {
+      res.status(400).json({ error: 'Enter a Gemini API key from Google AI Studio.' });
+      return;
+    }
+    saveServerEnvironment(new Map([['GEMINI_API_KEY', key]]));
+    res.json({ configured: true });
+  }));
+
   app.get('/api/admin/billing', requireAuth, requireSuperAdmin, (req, res) =>
     res.json(billingConfiguration(req.get('X-AQYM-Site-Origin'))));
   app.put('/api/admin/billing/credentials/:gateway/:mode', requireAuth, requireSuperAdmin, billingRoute((req, res) => {
     if (!req.is('application/json')) { res.status(415).json({ error: 'Send credential updates as JSON.' }); return; }
-    updatePaymentCredentials(req.params.gateway, req.params.mode, req.body);
-    res.json(billingConfiguration(req.get('X-AQYM-Site-Origin')));
+    const { gateway, mode } = req.params;
+    const actor = (req as AuthenticatedRequest).authUser!;
+    const origin = req.get('X-AQYM-Site-Origin');
+    const makeActive = req.body?.makeActive === true;
+    const values = makeActive ? req.body.values : req.body;
+    const saved = updatePaymentCredentials(gateway, mode, values, makeActive);
+    const modeWarning = makeActive ? saveGatewayCredentialMode(actor, saved.gateway, saved.mode, origin) : undefined;
+    res.json({ ...billingConfiguration(origin), modeWarning });
   }));
   app.put('/api/admin/billing', requireAuth, requireSuperAdmin, billingRoute((req, res) => {
     const actor = (req as AuthenticatedRequest).authUser!;
@@ -408,11 +446,27 @@ async function startServer() {
     res.json(getAdminOverview());
   });
 
-  app.put('/api/admin/usage-plans', requireAuth, requireSuperAdmin, (req, res) => {
+  app.get('/api/admin/usage-plans/exchange-rate', requireAuth, requireSuperAdmin, billingRoute(async (_req, res) => {
+    res.json(await getPlanExchangeRate());
+  }));
+  app.put('/api/admin/usage-plans', requireAuth, requireSuperAdmin, billingRoute(async (req, res) => {
     const actor = (req as AuthenticatedRequest).authUser!;
-    const result = saveUsagePlan(actor.email, req.body ?? {});
+    const draft = req.body ?? {};
+    const currency = draft.priceCurrency;
+    if (currency === 'USD' || currency === 'MNT') {
+      const amount = currency === 'USD' ? draft.monthlyPriceUsd : draft.priceMnt;
+      const valid = typeof amount === 'number' && Number.isFinite(amount) && amount >= 0 &&
+        (currency === 'USD' ? amount <= 1000000 && Math.round(amount * 100) / 100 === amount
+          : Number.isSafeInteger(amount) && amount <= 1000000000 && (amount === 0 || amount >= 10));
+      if (!valid) { res.status(400).json({ error: 'Enter a valid USD or MNT price.' }); return; }
+      const rate = amount ? (await getPlanExchangeRate()).mntPerUsd : 1;
+      Object.assign(draft, convertPlanPrice(amount, currency, rate));
+    } else if (currency !== undefined) {
+      res.status(400).json({ error: 'Choose USD or MNT for conversion.' }); return;
+    }
+    const result = saveUsagePlan(actor.email, draft);
     res.status('error' in result ? 400 : 200).json(result);
-  });
+  }));
 
   app.put('/api/admin/languages', requireAuth, requireSuperAdmin, (req, res) => {
     const actor = (req as AuthenticatedRequest).authUser!;
@@ -462,7 +516,7 @@ async function startServer() {
     }
     const ai = getGeminiClient();
     if (!ai) {
-      res.status(503).json({ error: 'Set GEMINI_API_KEY on the AQYM server to generate translations.' });
+      res.status(503).json({ error: 'Shared Gemini is unavailable. Add the server key under Credentials → Shared Gemini.' });
       return;
     }
     const entries = Object.entries(STATIC_TRANSLATIONS.en).map(([key, text]) => ({ key, text }));
@@ -502,10 +556,11 @@ async function startServer() {
   app.patch('/api/admin/users/:userId', requireAuth, requireSuperAdmin, (req, res) => {
     const actor = (req as AuthenticatedRequest).authUser!;
     const { userId } = req.params;
-    const { role, status, name, plan, customLimits } = req.body ?? {};
+    const { role, status, banHours, name, plan, customLimits } = req.body ?? {};
     const result = adminUpdateUser(actor, userId, {
       role: role as UserRole | undefined,
       status: status as UserStatus | undefined,
+      banHours,
       name: typeof name === 'string' ? name : undefined,
       plan: plan as UsagePlanId | undefined,
       customLimits:
@@ -632,7 +687,7 @@ async function startServer() {
       const ai = getGeminiClient();
       if (!ai) {
         res.status(503).json({
-          error: 'Gemini API key is not configured in Settings > Secrets.',
+          error: 'Shared Gemini is unavailable. Ask a Super Admin to add the server key under Credentials → Shared Gemini.',
         });
         return;
       }
@@ -859,7 +914,7 @@ async function startServer() {
       const ai = getGeminiClient();
       if (!ai) {
         res.status(503).json({
-          error: 'Gemini API key is not configured in Settings > Secrets.',
+          error: 'Shared Gemini is unavailable. Ask a Super Admin to add the server key under Credentials → Shared Gemini.',
         });
         return;
       }
@@ -946,7 +1001,7 @@ async function startServer() {
       const ai = getGeminiClient();
       if (!ai) {
         res.status(503).json({
-          error: 'Gemini API key is not configured in Settings > Secrets.',
+          error: 'Shared Gemini is unavailable. Ask a Super Admin to add the server key under Credentials → Shared Gemini.',
         });
         return;
       }
@@ -1266,7 +1321,7 @@ async function startServer() {
     const { hookId } = req.params;
     const cleanHeaders: Record<string, string> = {};
     for (const [k, v] of Object.entries(req.headers)) {
-      if (typeof v === 'string') cleanHeaders[k] = v;
+      if (typeof v === 'string' && k !== 'x-aqym-webhook-secret') cleanHeaders[k] = v;
     }
     const cleanQuery: Record<string, string> = {};
     for (const [k, v] of Object.entries(req.query)) {
@@ -1289,7 +1344,7 @@ async function startServer() {
     existing.unshift(event);
     webhookStore.set(hookId, existing.slice(0, 25));
 
-    triggerPublishedWebhooksOnServer(hookId, req.body ?? {}, getGeminiClient).catch(() => {
+    triggerPublishedWebhooksOnServer(hookId, req.body ?? {}, getGeminiClient, req.get('X-AQYM-Webhook-Secret') ?? '').catch(() => {
       // Background webhook execution errors are recorded in user logs/executions
     });
 
@@ -1344,6 +1399,8 @@ async function startServer() {
 
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
+      // dotenv is owned by the API server. Credential updates apply in-process.
+      envDir: false,
       server: { middlewareMode: true },
       appType: 'spa',
     });

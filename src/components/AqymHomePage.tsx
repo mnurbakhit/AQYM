@@ -22,11 +22,13 @@ import { WORKFLOW_TEMPLATES } from '../data/starterWorkflows';
 import { useI18n } from '../i18n/I18nContext';
 import { AuthUser } from '../types/workflow';
 import { PlanCheckout } from './PlanCheckout';
+import type { LocalPlanPreview } from '../data/billing';
 
 interface AqymHomePageProps {
   currentUser: AuthUser | null;
   authToken: string | null;
   onBillingAuth: (mode: 'login' | 'register') => void;
+  onTestPlanChanged: (preview: LocalPlanPreview) => void;
   darkMode: boolean;
   onToggleDarkMode: () => void;
   onOpenAuth: (mode: 'login' | 'register') => void;
@@ -117,6 +119,7 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
   currentUser,
   authToken,
   onBillingAuth,
+  onTestPlanChanged,
   darkMode,
   onToggleDarkMode,
   onOpenAuth,
@@ -427,7 +430,7 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
         </div>
       </section>
 
-      <PlanCheckout authToken={authToken} user={currentUser} onSignInForBilling={() => onBillingAuth('login')} onRegister={() => onBillingAuth('register')} />
+      <PlanCheckout authToken={authToken} user={currentUser} onSignInForBilling={() => onBillingAuth('login')} onRegister={() => onBillingAuth('register')} onTestPlanChanged={onTestPlanChanged} />
 
       <footer className="border-t border-slate-200 dark:border-[#1E2433] bg-white dark:bg-[#0D1017]">
         <div className="max-w-7xl mx-auto px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500 dark:text-slate-400">

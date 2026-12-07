@@ -1,9 +1,15 @@
 import React, { useState } from 'react';
 import { KeyRound, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Credential } from '../types/workflow';
+import type { Gateway } from '../data/billing';
+import { PaymentConnections } from './PaymentConnections';
 
 interface CredentialsViewProps {
   credentials: Credential[];
+  authToken: string | null;
+  canManagePayments: boolean;
+  selectedPaymentGateway?: Gateway;
+  onBackToPaymentNode?: () => void;
   onSaveCredential: (cred: Credential) => void;
   onDeleteCredential: (id: string) => void;
 }
@@ -44,6 +50,10 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
 
 export const CredentialsView: React.FC<CredentialsViewProps> = ({
   credentials,
+  authToken,
+  canManagePayments,
+  selectedPaymentGateway,
+  onBackToPaymentNode,
   onSaveCredential,
   onDeleteCredential,
 }) => {
@@ -108,6 +118,9 @@ export const CredentialsView: React.FC<CredentialsViewProps> = ({
             Save provider credentials for connector and HTTP Request nodes. The added platform presets supply authentication headers for HTTP requests.
           </p>
         </div>
+
+        {authToken && <PaymentConnections token={authToken} canManage={canManagePayments}
+          initialGateway={selectedPaymentGateway} onBack={onBackToPaymentNode} />}
 
         {/* Provider Quick-Select Presets */}
         <div className="space-y-2.5">

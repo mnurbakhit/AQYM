@@ -36,6 +36,7 @@ export const NodePaletteDrawer: React.FC<NodePaletteDrawerProps> = ({
   const filteredNodes = useMemo(() => {
     const q = query.trim().toLowerCase();
     return NODE_CATALOG.filter((n) => {
+      if (n.type === 'payment_checkout') return false;
       if (enabledCategories && enabledCategories[n.category] === false) return false;
       if (category !== 'all' && n.category !== category) return false;
       if (!q) return true;

@@ -58,7 +58,7 @@ interface InsightsViewProps {
 
 type InsightsTab = 'overview' | 'creators' | 'plans';
 type TimeWindow = '24h' | '7d' | '30d' | 'all';
-type ModeFilter = 'all' | 'manual' | 'schedule' | 'webhook' | 'single_node';
+type ModeFilter = 'all' | 'manual' | 'schedule' | 'webhook' | 'payment' | 'single_node';
 
 function formatIntervalLabel(seconds: number): string {
   if (seconds < 60) return `${seconds} sec`;
@@ -241,15 +241,16 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
     const p95Ms =
       total > 0 ? durations[Math.min(total - 1, Math.floor(total * 0.95))] : 0;
     const backgroundRuns = filteredExecutions.filter(
-      (e) => e.mode === 'schedule' || e.mode === 'webhook'
+      (e) => e.mode === 'schedule' || e.mode === 'webhook' || e.mode === 'payment'
     ).length;
     const publishedCount = workflows.filter((w) => w.active).length;
 
-    const byMode: Record<'manual' | 'schedule' | 'webhook' | 'single_node', number> = {
+    const byMode: Record<'manual' | 'schedule' | 'webhook' | 'payment' | 'single_node', number> = {
       manual: 0,
       schedule: 0,
       webhook: 0,
       single_node: 0,
+      payment: 0,
     };
     for (const ex of filteredExecutions) {
       byMode[ex.mode] = (byMode[ex.mode] || 0) + 1;
@@ -602,6 +603,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                   <option value="manual">Manual runs</option>
                   <option value="schedule">Schedules</option>
                   <option value="webhook">Webhooks</option>
+                  <option value="payment">Verified payments</option>
                   <option value="single_node">Single-node tests</option>
                 </select>
               </>
@@ -838,6 +840,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                       ['manual', 'Manual Test Runs', 'bg-sky-500'],
                       ['schedule', 'Scheduled Triggers', 'bg-emerald-500'],
                       ['webhook', 'Live Webhook Events', 'bg-[#EA4B2B]'],
+                      ['payment', 'Verified Payments', 'bg-emerald-500'],
                       ['single_node', 'Single-Node Debug', 'bg-violet-500'],
                     ] as const
                   ).map(([key, label, barColor]) => {

@@ -17,6 +17,7 @@ export interface SupportTicketSummary {
   subject: string;
   status: TicketStatus;
   priority: Exclude<SupportTier, 'none'>;
+  isNew?: boolean;
   createdAt: string;
   updatedAt: string;
 }

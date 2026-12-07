@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
+    "dev:plan-test": "tsx server.ts --local-plan-test",
     "start": "node server.ts",
     "build": "vite build",
     "preview": "vite preview",

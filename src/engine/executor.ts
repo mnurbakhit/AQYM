@@ -9,6 +9,8 @@ import {
   Workflow,
   WorkflowNode,
 } from '../types/workflow';
+import { checkoutNodeGateway, paymentTriggerMode, standaloneNodeGateway } from '../data/billing';
+import type { BillingReceipt, CheckoutSession } from '../data/billing';
 import { NODE_CATALOG_MAP } from '../data/nodeCatalog';
 import { recordFreeAiUsage } from '../utils/aiUsage';
 import { fetchJsonSafe } from '../utils/apiClient';
@@ -318,6 +320,61 @@ async function executeSingleNode(
     credentials.find((c) => c.id === String(params.credentialId || ''));
 
   switch (node.type) {
+    case 'stripe_payment':
+    case 'paypal_payment':
+    case 'qpay_payment':
+    case 'hipay_payment': {
+      const gateway = standaloneNodeGateway(node.type);
+      const output: DataItem[] = [];
+      for (const [index, item] of inputItems.entries()) {
+        const read = (key: string) => String(resolveExpression(String(params[key] ?? ''), item, index, nodeOutputsByName) ?? '').trim();
+        const { data: checkout } = await fetchJsonSafe<CheckoutSession>('/api/billing/standalone', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ gateway, amount: read('amount'), description: read('description'), reference: read('reference') }), signal,
+        }, { retries: 0 });
+        output.push({ ...item, json: { ...item.json, checkout } });
+      }
+      return { main: output };
+    }
+
+    case 'payment_received':
+    case 'test_payment_received':
+      return { main: [{ json: { payment: { reference: 'sample-reference', status: 'sample', gateway: params.gateway || 'stripe',
+        mode: paymentTriggerMode(node.type), simulated: true } } }] };
+
+    case 'stripe_checkout':
+    case 'paypal_checkout':
+    case 'qpay_checkout':
+    case 'hipay_checkout':
+    case 'payment_checkout': {
+      const gateway = checkoutNodeGateway(node.type) ?? params.gateway;
+      const output: DataItem[] = [];
+      for (const [index, item] of inputItems.entries()) {
+        const planId = String(resolveExpression(String(params.planId || ''), item, index, nodeOutputsByName) ?? '').trim();
+        if (!planId || !gateway) throw new Error('Choose a paid plan and payment gateway.');
+        const { data: checkout } = await fetchJsonSafe<CheckoutSession>('/api/billing/checkout', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ planId, gateway, period: params.period ?? 'monthly' }), signal,
+        }, { retries: 0 });
+        output.push({ ...item, json: { ...item.json, checkout } });
+      }
+      return { main: output };
+    }
+
+    case 'verify_payment':
+    case 'payment_status': {
+      const output: DataItem[] = [];
+      for (const [index, item] of inputItems.entries()) {
+        const orderId = String(resolveExpression(String(params.orderId || ''), item, index, nodeOutputsByName) ?? '').trim();
+        if (!orderId) throw new Error('Enter a checkout order ID.');
+        const verifying = node.type === 'verify_payment';
+        const endpoint = `/api/billing/orders/${encodeURIComponent(orderId)}${verifying ? '/verify' : ''}`;
+        const { data: receipt } = await fetchJsonSafe<BillingReceipt>(endpoint, { method: verifying ? 'POST' : 'GET', signal }, { retries: verifying ? 0 : 2 });
+        output.push({ ...item, json: { ...item.json, payment: { ...receipt, status: receipt.paidAt ? 'paid' : 'pending' } } });
+      }
+      return { main: output };
+    }
+
     case 'manual_trigger': {
       const raw = String(params.samplePayload || '[]');
       try {
@@ -1451,7 +1508,9 @@ export async function executeWorkflow({
   const nodeMap = new Map(executableNodes.map((n) => [n.id, n]));
 
   const triggers = executableNodes.filter((n) => NODE_CATALOG_MAP[n.type]?.isTrigger);
-  const startNodes = triggers.length > 0 ? triggers : executableNodes.slice(0, 1);
+  const startNodes = triggers.length > 0
+    ? triggers.filter((node) => !paymentTriggerMode(node.type) || node.id === targetNodeId)
+    : executableNodes.slice(0, 1);
 
   let allowedIds: Set<string> | null = null;
   if (targetNodeId && nodeMap.has(targetNodeId)) {
@@ -1477,13 +1536,14 @@ export async function executeWorkflow({
     .filter((n) => !allowedIds || allowedIds.has(n.id))
     .map((n) => n.id);
 
-  let overallError: string | undefined;
+  let overallError = !queue.length && triggers.some((node) => paymentTriggerMode(node.type))
+    ? 'This workflow starts when a matching standalone payment is verified.' : undefined;
 
   while (queue.length > 0 && !signal?.aborted) {
     const currentId = queue.shift()!;
     if (visited.has(currentId)) continue;
     const node = nodeMap.get(currentId);
-    if (!node) continue;
+    if (!node || (paymentTriggerMode(node.type) && node.id !== targetNodeId)) continue;
 
     const incomingEdges = workflow.edges.filter(
       (e) => e.target === currentId && (!allowedIds || allowedIds.has(e.source))

@@ -1,17 +1,17 @@
 import crypto from 'node:crypto';
 import type { Request, Response } from 'express';
-import type { BillingOrder, BillingSettings, Gateway, GatewayStatus, PaymentMode } from './src/data/billing.ts';
+import { BILLING_ACCESS_DAYS, BILLING_PERIODS, GATEWAYS, GATEWAY_CURRENCIES, PAYMENT_MESSAGE_MAX_LENGTH, PAYMENT_MESSAGE_STEPS, planPrice } from './src/data/billing.ts';
+import { paymentCredentialStatus } from './serverBillingCredentials.ts';
+import { BillingError, providerJson } from './serverPaymentHttp.ts';
+import { createMntCheckout, mntCredentialsReady, verifyMntPayment } from './serverMntPayments.ts';
+import type { BillingOrder, BillingPeriod, BillingSettings, CheckoutSession, Gateway, GatewayStatus, PaymentMode, PaymentWorkflow } from './src/data/billing.ts';
 import {
-  billingReceipt, getBillingOrders, getBillingSettings, getUsagePlans,
+  billingReceipt, getBillingOrders, getBillingReceiptForUser, getBillingSettings, getUsagePlans,
   persistBillingOrder, settleBillingOrder, updateBillingSettings,
 } from './serverStore.ts';
 import type { PublicUser } from './serverStore.ts';
+import type { UsagePlanDefinition } from './src/types/workflow.ts';
 
-export class BillingError extends Error {
-  constructor(public status: number, message: string) { super(message); }
-}
-
-const gateways: Gateway[] = ['stripe', 'paypal'];
 const STRIPE_BASE = 'https://api.stripe.com';
 const PAYPAL_BASE = { test: 'https://api-m.sandbox.paypal.com', live: 'https://api-m.paypal.com' };
 const inflight = new Set<string>();
@@ -28,64 +28,140 @@ function paypalKeys(mode: PaymentMode) {
   return { client: process.env[`PAYPAL_${suffix}_CLIENT_ID`]?.trim(), secret: process.env[`PAYPAL_${suffix}_CLIENT_SECRET`]?.trim(), webhook: process.env[`PAYPAL_${suffix}_WEBHOOK_ID`]?.trim() };
 }
 
-function gatewayStatus(settings: BillingSettings, gateway: Gateway): GatewayStatus {
-  const config = settings[gateway];
-  const stripe = stripeKeys(config.mode);
-  const paypal = paypalKeys(config.mode);
-  const credentialsReady = gateway === 'stripe' ? Boolean(stripe.secret) : Boolean(paypal.client && paypal.secret);
-  const webhookReady = gateway === 'stripe' ? stripe.webhook.startsWith('whsec_') : Boolean(paypal.webhook);
-  const originReady = config.mode === 'test' || settings.siteOrigin.startsWith('https://');
-  return { gateway, ...config, credentialsReady, webhookReady, ready: config.enabled && credentialsReady && originReady && (config.mode === 'test' || webhookReady) };
+function parseSiteOrigin(value: unknown): URL | undefined {
+  if (typeof value !== 'string') return undefined;
+  try {
+    const url = new URL(value);
+    if (!url.username && !url.password && url.pathname === '/' && !url.search && !url.hash &&
+      (url.protocol === 'https:' || (url.protocol === 'http:' && isLoopbackOrigin(url)))) return url;
+  } catch { /* invalid origin */ }
+  return undefined;
+}
+
+function isLoopbackOrigin(url: URL): boolean {
+  return ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+}
+
+function effectiveSettings(detectedOrigin?: string): BillingSettings {
+  const settings = getBillingSettings();
+  const configured = parseSiteOrigin(process.env.AQYM_SITE_ORIGIN);
+  const detected = parseSiteOrigin(detectedOrigin);
+  const saved = parseSiteOrigin(settings.siteOrigin);
+  // A local admin session must never replace an existing public HTTPS callback origin.
+  const origin = configured ?? (detected && (!isLoopbackOrigin(detected) || !saved || isLoopbackOrigin(saved)) ? detected : saved);
+  return { ...settings, siteOrigin: origin?.origin ?? settings.siteOrigin };
+}
+
+function gatewayStatus(settings: BillingSettings, gateway: Gateway, standalone = false): GatewayStatus {
+  const { mode, enabled: planEnabled, standaloneEnabled } = settings.workflows[gateway];
+  const enabled = standalone ? standaloneEnabled === true : planEnabled;
+  let credentialsReady: boolean;
+  let webhookReady: boolean;
+  if (gateway === 'stripe') {
+    const stripe = stripeKeys(mode);
+    credentialsReady = Boolean(stripe.secret);
+    webhookReady = stripe.webhook.startsWith('whsec_');
+  } else if (gateway === 'paypal') {
+    const paypal = paypalKeys(mode);
+    credentialsReady = Boolean(paypal.client && paypal.secret);
+    webhookReady = Boolean(paypal.webhook);
+  } else {
+    credentialsReady = mntCredentialsReady(gateway, mode);
+    webhookReady = settings.siteOrigin.startsWith('https://');
+  }
+  const origin = parseSiteOrigin(settings.siteOrigin);
+  const publicHttps = origin?.protocol === 'https:' && !isLoopbackOrigin(origin);
+  const ready = enabled && credentialsReady && (mode === 'test' || (publicHttps && webhookReady));
+  return { gateway, mode, enabled, credentialsReady, webhookReady, ready };
 }
 
 export function billingOffers() {
-  const settings = getBillingSettings();
+  const settings = effectiveSettings();
   return {
     plans: getUsagePlans(),
-    gateways: gateways.map((gateway) => gatewayStatus(settings, gateway)).filter(({ ready }) => ready)
-      .map(({ gateway, mode }) => ({ gateway, mode })),
+    gateways: [...GATEWAYS].sort((a, b) => settings.workflows[a].displayOrder - settings.workflows[b].displayOrder)
+      .map((gateway) => gatewayStatus(settings, gateway)).filter(({ ready }) => ready)
+      .map(({ gateway, mode }) => {
+        const { label, instructions, autoCheck, messages } = settings.workflows[gateway];
+        return { gateway, mode, label, instructions, autoCheck, currency: GATEWAY_CURRENCIES[gateway],
+          checkoutNotice: messages?.checkout_notice };
+      }),
   };
 }
 
-export function billingConfiguration() {
-  const settings = getBillingSettings();
-  return { settings, gateways: gateways.map((gateway) => gatewayStatus(settings, gateway)) };
+export function billingConnections(user: PublicUser) {
+  const settings = effectiveSettings();
+  return GATEWAYS.map((gateway) => {
+    const status = gatewayStatus(settings, gateway);
+    return {
+      gateway, mode: status.mode, checkoutReady: status.ready,
+      ...(user.role === 'super_admin' ? {
+        credentialsReady: status.credentialsReady,
+        standaloneReady: gatewayStatus(settings, gateway, true).ready,
+      } : {}),
+    };
+  });
+}
+
+export function billingConfiguration(detectedOrigin?: string) {
+  const settings = effectiveSettings(detectedOrigin);
+  return {
+    settings,
+    gateways: GATEWAYS.map((gateway) => ({
+      ...gatewayStatus(settings, gateway),
+      standaloneReady: gatewayStatus(settings, gateway, true).ready,
+      credentials: {
+        test: paymentCredentialStatus(gateway, 'test'),
+        live: paymentCredentialStatus(gateway, 'live'),
+      },
+    })),
+  };
 }
 
 export function saveBillingConfiguration(actor: PublicUser, input: unknown) {
-  const value = input as Partial<BillingSettings> | undefined;
-  let origin: URL;
-  try { origin = new URL(value?.siteOrigin ?? ''); }
-  catch { throw new BillingError(400, 'Enter the AQYM site origin, such as https://aqym.example.com.'); }
-  const local = ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname);
-  if (origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash ||
-      !(origin.protocol === 'https:' || (origin.protocol === 'http:' && local))) {
+  const value = input as (Partial<BillingSettings> & Partial<Record<Gateway, Partial<PaymentWorkflow>>>) | undefined;
+  if (value?.siteOrigin !== undefined && !parseSiteOrigin(value.siteOrigin)) {
     throw new BillingError(400, 'Use an HTTPS site origin or an HTTP loopback origin for local testing.');
   }
-  const stripe = value?.stripe;
-  const paypal = value?.paypal;
-  if (!stripe || !paypal || [stripe, paypal].some((entry) => typeof entry.enabled !== 'boolean' || !['test', 'live'].includes(entry.mode))) {
-    throw new BillingError(400, 'Choose a valid mode for each gateway.');
+  const settings = effectiveSettings(value?.siteOrigin);
+  const origin = parseSiteOrigin(settings.siteOrigin);
+  if (!origin) throw new BillingError(400, 'AQYM could not determine a valid payment origin.');
+  const workflows = structuredClone(settings.workflows);
+  for (const gateway of GATEWAYS) {
+    const update = value?.workflows?.[gateway] ?? value?.[gateway];
+    if (update === undefined) continue;
+    if (!update || typeof update !== 'object' || Array.isArray(update)) throw new BillingError(400, 'Invalid payment workflow.');
+    const candidate = { ...workflows[gateway], ...update };
+    if (typeof candidate.enabled !== 'boolean' || !['test', 'live'].includes(candidate.mode) ||
+        (candidate.standaloneEnabled !== undefined && typeof candidate.standaloneEnabled !== 'boolean') ||
+        typeof candidate.label !== 'string' || !candidate.label.trim() || candidate.label.length > 60 ||
+        typeof candidate.instructions !== 'string' || candidate.instructions.length > 240 ||
+        !Number.isInteger(candidate.displayOrder) || candidate.displayOrder < 0 || candidate.displayOrder > 1000 ||
+        typeof candidate.autoCheck !== 'boolean') throw new BillingError(400, 'Choose valid payment workflow settings.');
+    const { enabled, standaloneEnabled, mode, label, instructions, displayOrder, autoCheck } = candidate;
+    const messages = { ...workflows[gateway].messages };
+    if (update.messages !== undefined) {
+      if (!update.messages || typeof update.messages !== 'object' || Array.isArray(update.messages)) {
+        throw new BillingError(400, 'Invalid payment workflow nodes.');
+      }
+      for (const [id, message] of Object.entries(update.messages)) {
+        const step = PAYMENT_MESSAGE_STEPS.find((entry) => entry === id);
+        if (!step || typeof message !== 'string' || message.length > PAYMENT_MESSAGE_MAX_LENGTH) {
+          throw new BillingError(400, 'Choose a supported payment node and enter a valid message.');
+        }
+        messages[step] = message.trim();
+      }
+    }
+    workflows[gateway] = { enabled, standaloneEnabled, mode, label: label.trim(), instructions: instructions.trim(), displayOrder, autoCheck,
+      ...(Object.keys(messages).length ? { messages } : {}) };
   }
-  if ((stripe.enabled && stripe.mode === 'live' || paypal.enabled && paypal.mode === 'live') && (origin.protocol !== 'https:' || local)) {
+  if (Object.values(workflows).some(({ enabled, standaloneEnabled, mode }) => (enabled || standaloneEnabled) && mode === 'live') && (origin.protocol !== 'https:' || isLoopbackOrigin(origin))) {
     throw new BillingError(400, 'Live checkout requires a public HTTPS AQYM origin.');
   }
-  if (!updateBillingSettings(actor, {
-    siteOrigin: origin.origin,
-    stripe: { enabled: stripe.enabled, mode: stripe.mode },
-    paypal: { enabled: paypal.enabled, mode: paypal.mode },
-  })) throw new BillingError(503, 'Could not save gateway settings.');
-  return billingConfiguration();
-}
-
-async function providerJson<T>(url: string, init: RequestInit, failure: string, allowedStatus?: number): Promise<T> {
-  try {
-    const response = await fetch(url, { ...init, signal: AbortSignal.timeout(12000) });
-    if (!response.ok && response.status !== allowedStatus) throw new Error('Gateway request failed');
-    return await response.json() as T;
-  } catch {
-    throw new BillingError(502, failure);
+  if (!updateBillingSettings(actor, { siteOrigin: origin.origin, workflows })) {
+    throw new BillingError(503, 'Could not save payment workflow settings.');
   }
+  return billingConfiguration();
 }
 
 function stripeCall<T>(mode: PaymentMode, path: string, init: RequestInit = {}) {
@@ -131,16 +207,28 @@ function providerUrl(raw: string | undefined, gateway: Gateway) {
   return url.href;
 }
 
-async function createHostedCheckout(order: BillingOrder) {
-  const success = `${order.origin}/?checkout=${order.id}#plans`;
-  const cancel = `${order.origin}/?checkout=${order.id}&cancelled=1#plans`;
+function checkoutReturnUrl(order: BillingOrder, cancelled = false) {
+  const url = new URL('/', order.origin);
+  if (order.plan) {
+    url.searchParams.set('checkout', order.id);
+    if (cancelled) url.searchParams.set('cancelled', '1');
+  } else url.searchParams.set('payment', cancelled ? 'cancelled' : 'returned');
+  url.hash = 'plans';
+  return url.href;
+}
+
+async function createCheckout(order: BillingOrder) {
+  if (order.gateway === 'qpay' || order.gateway === 'hipay') return createMntCheckout(order);
+  const success = checkoutReturnUrl(order);
+  const cancel = checkoutReturnUrl(order, true);
+  const description = order.plan ? `${order.plan.name} · ${BILLING_ACCESS_DAYS[order.period ?? 'monthly']} days of AQYM access` : order.description!;
   if (order.gateway === 'stripe') {
     const data = new URLSearchParams({ mode: 'payment', success_url: success, cancel_url: cancel,
       client_reference_id: order.id, 'metadata[checkout_id]': order.id,
       'payment_method_types[0]': 'card', 'adaptive_pricing[enabled]': 'false',
       'line_items[0][quantity]': '1', 'line_items[0][price_data][currency]': 'usd',
       'line_items[0][price_data][unit_amount]': String(order.amountCents),
-      'line_items[0][price_data][product_data][name]': `${order.plan.name} · 30 days of AQYM access`,
+      'line_items[0][price_data][product_data][name]': description,
     });
     const session = await stripeCall<StripeSession>(order.mode, '/v1/checkout/sessions', {
       method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Idempotency-Key': order.id }, body: data,
@@ -151,7 +239,7 @@ async function createHostedCheckout(order: BillingOrder) {
   const access = await paypalToken(order.mode);
   const result = await paypalCall<PayPalOrder>(order.mode, access, '/v2/checkout/orders', {
     method: 'POST', headers: { 'PayPal-Request-Id': order.id },
-    body: JSON.stringify({ intent: 'CAPTURE', purchase_units: [{ custom_id: order.id, description: `${order.plan.name} · 30 days of AQYM access`,
+    body: JSON.stringify({ intent: 'CAPTURE', purchase_units: [{ custom_id: order.id, description,
       amount: { currency_code: 'USD', value: (order.amountCents / 100).toFixed(2) } }],
       payment_source: { paypal: { experience_context: { user_action: 'PAY_NOW', shipping_preference: 'NO_SHIPPING', return_url: success, cancel_url: cancel } } },
     }),
@@ -160,36 +248,83 @@ async function createHostedCheckout(order: BillingOrder) {
   return { providerId: result.id, checkoutUrl: providerUrl(result.links?.find(({ rel }) => rel === 'payer-action' || rel === 'approve')?.href, order.gateway) };
 }
 
-export async function startBillingCheckout(user: PublicUser, planId: unknown, gateway: unknown) {
+function checkoutSession(order: BillingOrder): CheckoutSession {
+  return { id: order.id, url: order.checkoutUrl, qrImage: order.qrImage, mode: order.mode, period: order.period, reference: order.reference,
+    amountCents: order.amountCents, currency: order.currency ?? 'USD' };
+}
+
+export async function startBillingCheckout(user: PublicUser, planId: unknown, selectedGateway: unknown, selectedPeriod: unknown = 'monthly') {
   if (user.role === 'super_admin') throw new BillingError(403, 'Super Admin already has unlimited access.');
-  if (gateway !== 'stripe' && gateway !== 'paypal') throw new BillingError(400, 'Choose a payment gateway.');
+  const gateway = GATEWAYS.find((entry) => entry === selectedGateway);
+  if (!gateway) throw new BillingError(400, 'Choose a payment gateway.');
   const plan = getUsagePlans().find(({ id }) => id === planId);
-  const amountCents = Math.round((plan?.monthlyPriceUsd ?? 0) * 100);
-  if (!plan || !Number.isSafeInteger(amountCents) || amountCents <= 0) throw new BillingError(400, 'Select a paid plan.');
-  const settings = getBillingSettings();
-  const status = gatewayStatus(settings, gateway);
-  if (!status.ready) throw new BillingError(503, 'This payment gateway is unavailable.');
+  if (!plan || plan.monthlyPriceUsd <= 0) throw new BillingError(400, 'Select a paid plan.');
+  const currency = GATEWAY_CURRENCIES[gateway];
+  const period = BILLING_PERIODS.find((entry) => entry === selectedPeriod);
+  if (!period) throw new BillingError(400, 'Choose Monthly or Yearly billing.');
+  const amountCents = planPrice(plan, period, currency);
+  if (!Number.isSafeInteger(amountCents) || amountCents <= 0) throw new BillingError(400, 'This billing period is unavailable in the gateway currency.');
+  return prepareCheckout(user, gateway, amountCents, { plan, period });
+}
+
+export function startStandaloneCheckout(user: PublicUser, input: { gateway?: unknown; amount?: unknown; description?: unknown; reference?: unknown }) {
+  if (user.role !== 'super_admin') throw new BillingError(403, 'Standalone payments require Super Admin access.');
+  const gateway = GATEWAYS.find((entry) => entry === input.gateway);
+  if (!gateway) throw new BillingError(400, 'Choose a payment gateway.');
+  const amount = typeof input.amount === 'number' || typeof input.amount === 'string' ? String(input.amount) : '';
+  const decimals = GATEWAY_CURRENCIES[gateway] === 'MNT' ? /^\d+$/ : /^\d+(?:\.\d{1,2})?$/;
+  const amountCents = Math.round(Number(amount) * 100);
+  if (!decimals.test(amount) || !Number.isSafeInteger(amountCents) || amountCents < 1 || amountCents > 100_000_000) {
+    throw new BillingError(400, 'Enter a valid positive amount in the gateway currency (up to 1,000,000).');
+  }
+  const description = typeof input.description === 'string' ? input.description.trim() : '';
+  const reference = typeof input.reference === 'string' ? input.reference.trim() : '';
+  if (!description || description.length > 64 || !/^[a-zA-Z\d_.:-]{1,80}$/.test(reference)) {
+    throw new BillingError(400, 'Enter a description up to 64 characters and a reference using letters, numbers, periods, underscores, colons or hyphens.');
+  }
+  return prepareCheckout(user, gateway, amountCents, { description, reference });
+}
+
+type CheckoutDetails = { plan: UsagePlanDefinition; period: BillingPeriod } | { description: string; reference: string };
+
+async function prepareCheckout(user: PublicUser, gateway: Gateway, amountCents: number, details: CheckoutDetails) {
+  const settings = effectiveSettings();
+  const config = settings.workflows[gateway];
+  const planCheckout = 'plan' in details;
+  const status = gatewayStatus(settings, gateway, !planCheckout);
+  if (!status.ready) throw new BillingError(503, planCheckout ? 'This payment gateway is unavailable.' : 'Enable standalone payments and configure this gateway in Super Admin.');
+  const currency = GATEWAY_CURRENCIES[gateway];
   const key = `account:${user.id}`;
   if (inflight.has(key)) throw new BillingError(409, 'Checkout is being prepared. Try again shortly.');
   inflight.add(key);
   try {
     const orders = getBillingOrders(user.id);
-    const existing = orders.find((order) => !order.paidAt && order.mode === status.mode &&
-      order.plan.id === plan.id && order.gateway === gateway && order.amountCents === amountCents && Date.now() - Date.parse(order.createdAt) < 30 * 60000);
-    if (existing?.checkoutUrl) return { id: existing.id, url: existing.checkoutUrl };
+    const existing = orders.find((order) => order.mode === status.mode && order.gateway === gateway && (planCheckout
+      ? !order.paidAt && order.plan?.id === details.plan.id && (order.period ?? 'monthly') === details.period &&
+        order.amountCents === amountCents && Date.now() - Date.parse(order.createdAt) < 30 * 60000
+      : !order.plan && order.reference === details.reference));
+    if (existing && !planCheckout && (existing.amountCents !== amountCents || existing.description !== details.description)) {
+      throw new BillingError(409, 'This payment reference already belongs to a checkout with different details.');
+    }
+    if (existing?.checkoutUrl || existing?.qrImage) return checkoutSession(existing);
     if (!existing && orders.filter((order) => Date.now() - Date.parse(order.createdAt) < 3600000).length >= 8) {
       throw new BillingError(429, 'Too many checkouts started recently. Review your checkout history before trying again.');
     }
     const order: BillingOrder = existing ?? { id: crypto.randomUUID(), userId: user.id, gateway, mode: status.mode,
-      plan, amountCents, origin: settings.siteOrigin, createdAt: new Date().toISOString() };
+      ...details, amountCents, currency, callbackToken: currency === 'MNT' ? crypto.randomBytes(24).toString('hex') : undefined,
+      origin: settings.siteOrigin, createdAt: new Date().toISOString(),
+      receiptMessage: planCheckout ? config.messages?.receipt_message : undefined };
     if (!existing && !persistBillingOrder(order)) throw new BillingError(503, 'Could not save checkout. Try again.');
-    const hosted = await createHostedCheckout(order);
-    if (!persistBillingOrder({ ...order, ...hosted })) throw new BillingError(503, 'Could not save the checkout link. Try again.');
-    return { id: order.id, url: hosted.checkoutUrl };
+    const providerCheckout = await createCheckout(order);
+    const current = getBillingOrders(user.id).find(({ id }) => id === order.id) ?? order;
+    const completed = { ...current, ...providerCheckout };
+    if (!persistBillingOrder(completed)) throw new BillingError(503, 'Could not save the checkout. Try again.');
+    return checkoutSession(completed);
   } finally { inflight.delete(key); }
 }
 
 async function verifyPayment(order: BillingOrder, providerId: string, capture: boolean): Promise<string | undefined> {
+  if (order.gateway === 'qpay' || order.gateway === 'hipay') return verifyMntPayment(order, providerId);
   if (order.gateway === 'stripe') {
     const session = await stripeCall<StripeSession>(order.mode, `/v1/checkout/sessions/${encodeURIComponent(providerId)}`);
     if (session.id !== providerId || session.mode !== 'payment' || session.livemode !== (order.mode === 'live') ||
@@ -235,8 +370,14 @@ export function verifyBillingCheckout(user: PublicUser, orderId: string) {
   return finishBillingOrder(order);
 }
 
+export function billingOrderStatus(user: PublicUser, orderId: string) {
+  const receipt = getBillingReceiptForUser(user.id, orderId);
+  if (!receipt) throw new BillingError(404, 'Checkout not found on this account.');
+  return receipt;
+}
+
 export function billingHistory(user: PublicUser) {
-  return getBillingOrders(user.id).slice().reverse().slice(0, 25).map(billingReceipt);
+  return getBillingOrders(user.id).filter((order) => order.plan).reverse().slice(0, 25).map(billingReceipt);
 }
 
 function stripeSignature(raw: Buffer, header: string, secret: string) {
@@ -288,4 +429,32 @@ export async function paypalWebhook(req: Request, res: Response) {
   const order = providerId && getBillingOrders().find((entry) => entry.gateway === 'paypal' && entry.mode === mode && entry.providerId === providerId);
   if (order) await finishBillingOrder(order, providerId, type === 'CHECKOUT.ORDER.APPROVED');
   res.json({ received: true });
+}
+
+function mntCallbackOrder(req: Request, gateway: 'qpay' | 'hipay') {
+  const mode = parseMode(req.params.mode);
+  const order = getBillingOrders().find((entry) => entry.id === req.params.id && entry.gateway === gateway && entry.mode === mode);
+  if (!order?.callbackToken || !/^[a-f0-9]{48}$/.test(req.params.token) ||
+      !crypto.timingSafeEqual(Buffer.from(order.callbackToken, 'hex'), Buffer.from(req.params.token, 'hex'))) {
+    throw new BillingError(404, 'Payment callback not found.');
+  }
+  return order;
+}
+
+export async function mntWebhook(req: Request, res: Response) {
+  const gateway = req.params.gateway;
+  if (gateway !== 'qpay' && gateway !== 'hipay') throw new BillingError(404, 'Payment callback not found.');
+  const order = mntCallbackOrder(req, gateway);
+  if (!order.providerId) throw new BillingError(503, 'The invoice is still being saved.');
+  if (gateway === 'hipay' && req.query.checkoutId !== undefined && req.query.checkoutId !== order.providerId) {
+    throw new BillingError(404, 'Payment callback not found.');
+  }
+  const receipt = await finishBillingOrder(order);
+  if (!receipt.paidAt) throw new BillingError(503, 'The provider has not confirmed payment yet.');
+  res.json({ received: true });
+}
+
+export function hipayReturn(req: Request, res: Response) {
+  const order = mntCallbackOrder(req, 'hipay');
+  res.redirect(303, checkoutReturnUrl(order));
 }

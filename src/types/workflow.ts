@@ -1,3 +1,5 @@
+import type { GatewayCheckoutNode, StandalonePaymentNode } from '../data/billing';
+
 export type NodeCategory =
   | 'trigger'
   | 'ai'
@@ -20,6 +22,13 @@ export type NodeTypeId =
   | 'notion'
   | 'airtable'
   | 'stripe'
+  | 'payment_checkout'
+  | GatewayCheckoutNode
+  | 'payment_status'
+  | StandalonePaymentNode
+  | 'verify_payment'
+  | 'payment_received'
+  | 'test_payment_received'
   | 'hubspot'
   | 'linear'
   | 'telegram'
@@ -178,7 +187,7 @@ export interface ExecutionRecord {
   id: string;
   workflowId: string;
   workflowName: string;
-  mode: 'manual' | 'webhook' | 'schedule' | 'single_node';
+  mode: 'manual' | 'webhook' | 'schedule' | 'payment' | 'single_node';
   status: 'success' | 'error';
   startedAt: string;
   durationMs: number;
@@ -255,6 +264,9 @@ export interface UsagePlanDefinition {
   name: string;
   audience: string;
   monthlyPriceUsd: number;
+  yearlyEnabled?: boolean;
+  yearlyDiscountPercent?: number;
+  priceMnt?: number;
   description: string;
   supportTier?: SupportTier;
   limits: PlanLimits;

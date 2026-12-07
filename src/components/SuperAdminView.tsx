@@ -413,7 +413,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
         )}
 
         {/* Segmented Sub-Navigation */}
-        <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-[#11151E] border border-slate-200 dark:border-[#262D3D] rounded-xl overflow-x-auto">
+        <nav aria-label="Super Admin sections" className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-[#11151E] border border-slate-200 dark:border-[#262D3D] rounded-xl overflow-x-auto">
           {tabs.map((item) => (
             <button
               key={item.id}
@@ -428,7 +428,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
               <span>{item.label}</span>
             </button>
           ))}
-        </div>
+        </nav>
 
         {/* Tab 1: Overview */}
         {tab === 'overview' && data && (
@@ -557,7 +557,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
 
         {tab === 'payments' && <BillingAdminView token={authToken} />}
 
-        {tab === 'plans' && settings && <UsagePlanEditor plans={plans} busy={busyAction === 'usage-plans'} onSave={(plan) => saveCatalogEntry('usage-plans', plan)} onRemove={(id, replacement) => removeCatalogEntry('usage-plans', id, replacement)} />}
+        {tab === 'plans' && settings && <UsagePlanEditor plans={plans} error={error} busy={busyAction === 'usage-plans'} onSave={(plan) => saveCatalogEntry('usage-plans', plan)} onRemove={(id, replacement) => removeCatalogEntry('usage-plans', id, replacement)} />}
 
         {/* Tab 2: Users & Roles */}
         {tab === 'users' && data && (

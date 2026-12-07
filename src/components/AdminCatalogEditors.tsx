@@ -1,4 +1,7 @@
 import React, { useState } from 'react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { AdminDialog } from './AdminDialog';
+import { BILLING_ACCESS_DAYS, MAX_YEARLY_DISCOUNT, planPrice } from '../data/billing';
 import { formatQuota, USAGE_PLAN_CATALOG } from '../data/usagePlans';
 import { SUPPORT_TIER_LABELS } from '../data/support';
 import type { PlanLimits, SupportTier, UsagePlanDefinition, WorkspaceLanguage } from '../types/workflow';
@@ -18,75 +21,142 @@ const limitFields: { key: keyof PlanLimits; label: string; minimum?: number }[] 
 const newPlan: UsagePlanDefinition = { ...USAGE_PLAN_CATALOG[0], id: '', name: '', audience: '', description: '' };
 const newLanguage = { code: '', englishName: '', nativeName: '', dictionary: '' };
 
-export function UsagePlanEditor({ plans, busy, onSave, onRemove }: {
+const usdPrice = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+const mntPrice = new Intl.NumberFormat('mn-MN', { style: 'currency', currency: 'MNT', maximumFractionDigits: 0 });
+
+export function UsagePlanEditor({ plans, busy, error, onSave, onRemove }: {
   plans: UsagePlanDefinition[];
   busy: boolean;
+  error?: string | null;
   onSave: (plan: UsagePlanDefinition) => Promise<boolean>;
   onRemove: (id: string, replacementId: string) => Promise<boolean>;
 }) {
   const [draft, setDraft] = useState(newPlan);
-  const [editing, setEditing] = useState(false);
-  const [removal, setRemoval] = useState<{ id: string; replacementId: string }>();
-  const reset = () => { setDraft(newPlan); setEditing(false); };
+  const [dialog, setDialog] = useState<'create' | 'edit' | 'remove'>();
+  const [replacementId, setReplacementId] = useState('');
+  const [submitted, setSubmitted] = useState(false);
+  const editing = dialog === 'edit';
+  const open = (kind: 'create' | 'edit' | 'remove', plan = newPlan) => {
+    setDraft(plan);
+    setReplacementId('');
+    setSubmitted(false);
+    setDialog(kind);
+  };
+  const close = () => setDialog(undefined);
   return (
-    <div className="grid gap-5 lg:grid-cols-2">
-      <form className={panelClass} onSubmit={async (event) => {
-        event.preventDefault();
-        if (await onSave(draft)) reset();
-      }}>
-        <h2 className="font-semibold">{editing ? 'Edit usage plan' : 'Create usage plan'}</h2>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label>Plan ID<input className={fieldClass} required readOnly={editing} pattern="[a-z][a-z0-9\-]{1,31}" value={draft.id} placeholder="team-plus" onChange={(event) => setDraft({ ...draft, id: event.target.value.toLowerCase() })} /></label>
-          <label>Plan name<input className={fieldClass} required maxLength={80} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
-          <label>Audience<input className={fieldClass} maxLength={120} value={draft.audience} onChange={(event) => setDraft({ ...draft, audience: event.target.value })} /></label>
-          <label>Monthly price (USD)<input className={fieldClass} type="number" required min={0} max={1000000} step="0.01" value={draft.monthlyPriceUsd} onChange={(event) => setDraft({ ...draft, monthlyPriceUsd: event.target.valueAsNumber })} /></label>
-          <label>Ticket support
-            <select className={fieldClass} value={draft.supportTier ?? 'standard'} onChange={(event) => setDraft({ ...draft, supportTier: event.target.value as SupportTier })}>
-              {Object.entries(SUPPORT_TIER_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-            </select>
-          </label>
-          <label className="sm:col-span-2">Description<textarea className={fieldClass} maxLength={500} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></label>
-          {limitFields.map(({ key, label, minimum }) => <label key={key}>{label}<input className={fieldClass} type="number" required min={minimum ?? 1} value={Number.isNaN(draft.limits[key]) ? '' : draft.limits[key]} onChange={(event) => setDraft({ ...draft, limits: { ...draft.limits, [key]: event.target.valueAsNumber } })} /></label>)}
-        </div>
-        <div className="flex gap-3">
-          <button disabled={busy} className={buttonClass}>Save plan</button>
-          {editing && <button type="button" onClick={reset} className="text-xs text-slate-500">Cancel</button>}
-        </div>
-      </form>
-      <section className={panelClass}>
-        <h2 className="font-semibold">Plan catalog</h2>
+    <section aria-label="Plan catalog" className={panelClass}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-base font-semibold">Plan catalog</h2>
+        <button type="button" className={`${buttonClass} inline-flex items-center gap-2`} onClick={() => open('create')}>
+          <Plus className="h-4 w-4" /> Create usage plan
+        </button>
+      </div>
+      <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 dark:divide-[#262D3D] dark:border-[#262D3D]">
         {plans.map((plan) => (
-          <div key={plan.id} className="flex items-start justify-between gap-3 border-b border-slate-100 pb-2 dark:border-[#262D3D]">
-            <div><p className="font-medium">{plan.name}</p><p className="text-xs text-slate-500">{formatQuota(plan.limits.dailyExecutionsLimit)} runs/day · {formatQuota(plan.limits.dailyAiRequestsLimit)} AI requests/day</p><p className="text-xs text-slate-500">{SUPPORT_TIER_LABELS[plan.supportTier ?? 'standard']}</p></div>
-            <div className="flex flex-wrap justify-end gap-3 text-xs font-semibold">
-              <button type="button" className="text-[#EA4B2B]" onClick={() => { setDraft(plan); setEditing(true); }}>Edit {plan.name}</button>
-              <button type="button" className="text-red-600 disabled:opacity-50" disabled={busy || plans.length < 2}
-                onClick={() => setRemoval({ id: plan.id, replacementId: '' })}>Remove {plan.name}</button>
+          <li key={plan.id} className="grid items-center gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto]">
+            <div className="min-w-0">
+              <p className="break-words font-semibold">{plan.name}</p>
+              <p className="break-words text-xs text-slate-500 dark:text-slate-400">{plan.audience || plan.id}</p>
             </div>
-          </div>
+            <div className="space-y-1 text-xs">
+              <p className="font-medium">{plan.monthlyPriceUsd ? `${usdPrice.format(plan.monthlyPriceUsd)} / 30 days` : 'Free'}
+                {plan.priceMnt ? ` · ${mntPrice.format(plan.priceMnt)}` : ''}</p>
+              {plan.monthlyPriceUsd > 0 && plan.yearlyEnabled !== false && (
+                <p className="text-slate-500 dark:text-slate-400">{usdPrice.format(planPrice(plan, 'yearly', 'USD') / 100)} / {BILLING_ACCESS_DAYS.yearly} days
+                  {plan.yearlyDiscountPercent ? ` · ${plan.yearlyDiscountPercent}% yearly discount` : ''}</p>
+              )}
+              <p className="text-slate-500 dark:text-slate-400">{formatQuota(plan.limits.dailyExecutionsLimit)} runs/day · {formatQuota(plan.limits.dailyAiRequestsLimit)} AI requests/day</p>
+              <p className="text-slate-500 dark:text-slate-400">{SUPPORT_TIER_LABELS[plan.supportTier ?? 'standard']}</p>
+            </div>
+            <div className="flex flex-wrap gap-2 sm:justify-end">
+              <button type="button" aria-label={`Edit ${plan.name}`} onClick={() => open('edit', plan)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-50 dark:border-[#262D3D] dark:hover:bg-[#202636]"><Pencil className="h-3.5 w-3.5" /> Edit</button>
+              <button type="button" aria-label={`Remove ${plan.name}`} disabled={plans.length < 2} onClick={() => open('remove', plan)}
+                className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-950/30"><Trash2 className="h-3.5 w-3.5" /> Remove</button>
+            </div>
+          </li>
         ))}
-        {removal && (
-          <div className="space-y-3 rounded-lg border border-red-200 p-3 text-xs dark:border-red-900">
-            <p>Remove {plans.find(({ id }) => id === removal.id)?.name}? Any assigned users move to the replacement plan.</p>
-            <label className="block">Replacement plan
-              <select className={fieldClass} value={removal.replacementId} onChange={(event) => setRemoval({ ...removal, replacementId: event.target.value })}>
+      </ul>
+      {(dialog === 'create' || dialog === 'edit') && (
+        <AdminDialog title={editing ? 'Edit usage plan' : 'Create usage plan'} subtitle={editing ? draft.name : undefined} busy={busy} onClose={close}>
+          <form className="space-y-4" onSubmit={async (event) => {
+            event.preventDefault();
+            if (!editing && plans.some((plan) => plan.id === draft.id)) { setSubmitted(true); return; }
+            setSubmitted(true);
+            if (await onSave(draft)) close();
+          }}>
+            <fieldset disabled={busy} className="min-w-0">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label>Plan ID<input className={fieldClass} required readOnly={editing} pattern="[a-z][a-z0-9\-]{1,31}" value={draft.id} placeholder="team-plus" onChange={(event) => setDraft({ ...draft, id: event.target.value.toLowerCase() })} /></label>
+                <label>Plan name<input className={fieldClass} required maxLength={80} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
+                <label>Audience<input className={fieldClass} maxLength={120} value={draft.audience} onChange={(event) => setDraft({ ...draft, audience: event.target.value })} /></label>
+                <label>Monthly price (USD)<input className={fieldClass} type="number" required min={0} max={1000000} step="0.01" value={Number.isNaN(draft.monthlyPriceUsd) ? '' : draft.monthlyPriceUsd} onChange={(event) => setDraft({ ...draft, monthlyPriceUsd: event.target.valueAsNumber })} /></label>
+                <label>30-day price (MNT)
+                  <input className={fieldClass} type="number" min={10} max={1000000000} step={1} value={draft.priceMnt ?? ''}
+                    placeholder="Optional for QPay / Hipay" onChange={(event) => setDraft({ ...draft, priceMnt: event.target.value ? event.target.valueAsNumber : undefined })} />
+                </label>
+                <label>Ticket support
+                  <select className={fieldClass} value={draft.supportTier ?? 'standard'} onChange={(event) => setDraft({ ...draft, supportTier: event.target.value as SupportTier })}>
+                    {Object.entries(SUPPORT_TIER_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+                  </select>
+                </label>
+                {draft.monthlyPriceUsd > 0 && (
+                  <div className="space-y-3 rounded-lg border border-slate-200 p-3 sm:col-span-2 dark:border-[#262D3D]">
+                    <label className="flex items-center gap-2"><input type="checkbox" checked={draft.yearlyEnabled !== false}
+                      onChange={(event) => setDraft({ ...draft, yearlyEnabled: event.target.checked })} /> Offer yearly billing</label>
+                    {draft.yearlyEnabled !== false && (
+                      <div className="grid items-end gap-3 sm:grid-cols-2">
+                        <label>Yearly discount (%)
+                          <input className={fieldClass} type="number" step={1} min={0} max={MAX_YEARLY_DISCOUNT} required
+                            value={Number.isNaN(draft.yearlyDiscountPercent) ? '' : draft.yearlyDiscountPercent ?? 0}
+                            onChange={(event) => setDraft({ ...draft, yearlyDiscountPercent: event.target.valueAsNumber })} />
+                        </label>
+                        <output className="pb-2 text-xs text-slate-500" aria-live="polite">
+                          {Number.isInteger(draft.yearlyDiscountPercent ?? 0) && (draft.yearlyDiscountPercent ?? 0) >= 0 && (draft.yearlyDiscountPercent ?? 0) <= MAX_YEARLY_DISCOUNT &&
+                            <>{usdPrice.format(planPrice(draft, 'yearly', 'USD') / 100)}{draft.priceMnt ? ` · ${mntPrice.format(planPrice(draft, 'yearly', 'MNT') / 100)}` : ''} for {BILLING_ACCESS_DAYS.yearly} days</>}
+                        </output>
+                      </div>
+                    )}
+                  </div>
+                )}
+                <label className="sm:col-span-2">Description<textarea className={fieldClass} maxLength={500} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></label>
+                {limitFields.map(({ key, label, minimum }) => <label key={key}>{label}<input className={fieldClass} type="number" required min={minimum ?? 1} value={Number.isNaN(draft.limits[key]) ? '' : draft.limits[key]} onChange={(event) => setDraft({ ...draft, limits: { ...draft.limits, [key]: event.target.valueAsNumber } })} /></label>)}
+              </div>
+            </fieldset>
+            {submitted && !editing && plans.some((plan) => plan.id === draft.id) ? (
+              <p role="alert" className="text-xs text-red-600 dark:text-red-400">A plan already uses this ID. Enter a different ID.</p>
+            ) : submitted && error && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{error}</p>}
+            <div className="flex justify-end gap-3 border-t border-slate-200 pt-3 dark:border-[#262D3D]">
+              <button type="button" disabled={busy} onClick={close} className="px-2 text-xs text-slate-500">Cancel</button>
+              <button type="submit" disabled={busy} className={buttonClass}>{busy ? 'Saving…' : 'Save plan'}</button>
+            </div>
+          </form>
+        </AdminDialog>
+      )}
+      {dialog === 'remove' && (
+        <AdminDialog title={`Remove ${draft.name}`} busy={busy} onClose={close}>
+          <form className="space-y-4" onSubmit={async (event) => {
+            event.preventDefault();
+            setSubmitted(true);
+            if (await onRemove(draft.id, replacementId)) close();
+          }}>
+            <p className="text-sm text-slate-500 dark:text-slate-400">Users assigned to this plan will move to the replacement plan.</p>
+            <label className="block space-y-1">Replacement plan
+              <select required disabled={busy} className={fieldClass} value={replacementId} onChange={(event) => setReplacementId(event.target.value)}>
                 <option value="">Choose a replacement</option>
-                {plans.filter(({ id }) => id !== removal.id).map((plan) => <option key={plan.id} value={plan.id}>{plan.name}</option>)}
+                {plans.filter(({ id }) => id !== draft.id).map((plan) => <option key={plan.id} value={plan.id}>{plan.name}</option>)}
               </select>
             </label>
-            <div className="flex gap-3">
-              <button type="button" className="rounded-md bg-red-600 px-3 py-1.5 font-semibold text-white disabled:opacity-50" disabled={busy || !removal.replacementId} onClick={async () => {
-                if (await onRemove(removal.id, removal.replacementId)) {
-                  if (draft.id === removal.id) reset();
-                  setRemoval(undefined);
-                }
-              }}>Confirm plan removal</button>
-              <button type="button" onClick={() => setRemoval(undefined)}>Cancel</button>
+            {submitted && error && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{error}</p>}
+            <div className="flex justify-end gap-3">
+              <button type="button" disabled={busy} onClick={close} className="px-2 text-xs text-slate-500">Cancel</button>
+              <button type="submit" className="rounded-lg bg-red-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50"
+                disabled={busy || !replacementId}>{busy ? 'Removing…' : 'Confirm plan removal'}</button>
             </div>
-          </div>
-        )}
-      </section>
-    </div>
+          </form>
+        </AdminDialog>
+      )}
+    </section>
   );
 }
 

@@ -4,8 +4,8 @@ import path from 'path';
 import vm from 'vm';
 import { fileURLToPath } from 'url';
 import { LANGUAGE_OPTIONS, STATIC_TRANSLATIONS } from './src/i18n/translations.ts';
-import { ACCESS_DAYS } from './src/data/billing.ts';
-import type { BillingOrder, BillingReceipt, BillingSettings } from './src/data/billing.ts';
+import { BILLING_ACCESS_DAYS, GATEWAYS, GATEWAY_NAMES, MAX_YEARLY_DISCOUNT, paymentTriggerMode, standaloneNodeGateway } from './src/data/billing.ts';
+import type { BillingOrder, BillingReceipt, BillingSettings, Gateway, PaymentWorkflow } from './src/data/billing.ts';
 import type { SupportTicket, TicketMessage } from './src/data/support.ts';
 import type { SupportTier, UsagePlanDefinition, WorkspaceLanguage } from './src/types/workflow.ts';
 import { GoogleGenAI } from '@google/genai';
@@ -184,7 +184,7 @@ export interface ServerExecutionRecord {
   id: string;
   workflowId: string;
   workflowName: string;
-  mode: 'manual' | 'webhook' | 'schedule' | 'single_node';
+  mode: 'manual' | 'webhook' | 'schedule' | 'payment' | 'single_node';
   status: 'success' | 'error';
   startedAt: string;
   durationMs: number;
@@ -216,9 +216,20 @@ interface PersistedStore {
 
 const defaultBillingSettings: BillingSettings = {
   siteOrigin: 'http://localhost:3000',
-  stripe: { enabled: false, mode: 'test' },
-  paypal: { enabled: false, mode: 'test' },
+  workflows: Object.fromEntries(GATEWAYS.map((gateway, index) => [gateway, {
+    enabled: false, mode: 'test', label: GATEWAY_NAMES[gateway], instructions: '',
+    displayOrder: (index + 1) * 10, autoCheck: gateway === 'qpay',
+  }])) as BillingSettings['workflows'],
 };
+
+function hydrateBillingSettings(saved?: Partial<BillingSettings> & Partial<Record<Gateway, Pick<PaymentWorkflow, 'enabled' | 'mode'>>>) {
+  const result = structuredClone(defaultBillingSettings);
+  if (saved?.siteOrigin) result.siteOrigin = saved.siteOrigin;
+  for (const gateway of GATEWAYS) {
+    result.workflows[gateway] = { ...result.workflows[gateway], ...saved?.[gateway], ...saved?.workflows?.[gateway] };
+  }
+  return result;
+}
 
 function todayDateKey(): string {
   return new Date().toISOString().slice(0, 10);
@@ -266,6 +277,17 @@ function defaultPlatformSettings(): PlatformModuleSettings {
 }
 
 let storeCache: PersistedStore | null = null;
+const localTestPlans = new Map<string, UsagePlanId>();
+
+export function isLocalPlanTesting(): boolean {
+  return process.env.NODE_ENV !== 'production' && process.argv.includes('--local-plan-test');
+}
+
+function getLocalTestPlan(userId?: string): UsagePlanDefinition | undefined {
+  if (!userId || !isLocalPlanTesting()) return undefined;
+  const id = localTestPlans.get(userId);
+  return id ? getUsagePlans().find((plan) => plan.id === id) : undefined;
+}
 
 function ensureStoreLoaded(): PersistedStore {
   if (storeCache) return storeCache;
@@ -299,7 +321,7 @@ function ensureStoreLoaded(): PersistedStore {
         adminAuditLogs: Array.isArray(parsed.adminAuditLogs) ? parsed.adminAuditLogs : [],
         supportTickets: Array.isArray(parsed.supportTickets) ? parsed.supportTickets : [],
         billingOrders: Array.isArray(parsed.billingOrders) ? parsed.billingOrders : [],
-        billingSettings: parsed.billingSettings ?? structuredClone(defaultBillingSettings),
+        billingSettings: hydrateBillingSettings(parsed.billingSettings),
         translationCache:
           parsed.translationCache && typeof parsed.translationCache === 'object'
             ? parsed.translationCache
@@ -370,7 +392,7 @@ function saveStore(): boolean {
 function getPaidAccess(user?: StoredUser) {
   if (!user) return undefined;
   const now = Date.now();
-  return getBillingOrders(user.id).find((order) => order.mode === 'live' && order.paidAt &&
+  return getBillingOrders(user.id).find((order) => order.plan && order.mode === 'live' && order.paidAt &&
     Date.parse(order.accessStartsAt ?? '') <= now && Date.parse(order.accessExpiresAt ?? '') > now);
 }
 
@@ -395,8 +417,16 @@ export function getBillingOrders(userId?: string): BillingOrder[] {
 }
 
 export function billingReceipt(order: BillingOrder): BillingReceipt {
-  return { id: order.id, gateway: order.gateway, planName: order.plan.name, amountCents: order.amountCents,
-    createdAt: order.createdAt, paidAt: order.paidAt, accessStartsAt: order.accessStartsAt, accessExpiresAt: order.accessExpiresAt };
+  return { id: order.id, gateway: order.gateway, mode: order.mode,
+    purpose: order.plan ? 'plan' : 'standalone', planName: order.plan?.name, description: order.description,
+    period: order.plan ? order.period ?? 'monthly' : undefined, reference: order.reference, amountCents: order.amountCents, currency: order.currency ?? 'USD',
+    createdAt: order.createdAt, paidAt: order.paidAt, accessStartsAt: order.accessStartsAt, accessExpiresAt: order.accessExpiresAt,
+    receiptMessage: order.paidAt ? order.receiptMessage : undefined };
+}
+
+export function getBillingReceiptForUser(userId: string, orderId: string): BillingReceipt | undefined {
+  const order = ensureStoreLoaded().billingOrders.find((entry) => entry.userId === userId && entry.id === orderId);
+  return order && billingReceipt(order);
 }
 
 export function persistBillingOrder(order: BillingOrder): boolean {
@@ -420,16 +450,20 @@ export function settleBillingOrder(id: string, paymentId: string): BillingOrder 
     throw new Error('This payment already belongs to another checkout.');
   }
   const user = store.users.find(({ id }) => id === order.userId);
-  if (!user || user.role === 'super_admin') throw new Error('The purchasing account is unavailable.');
-  if (order.mode === 'test') {
-    const completed = { ...order, paymentId, paidAt: new Date().toISOString() };
-    if (!persistBillingOrder(completed)) throw new Error('Could not save the test payment.');
+  if (order.plan && (!user || user.role === 'super_admin')) throw new Error('The purchasing account is unavailable.');
+  if (!order.plan || order.mode === 'test') {
+    const pendingPaymentWorkflowIds = order.plan || user?.role !== 'super_admin' ? undefined
+      : getOrCreateWorkspace(user.id).workflows
+        .filter((workflow) => workflow.active && workflow.nodes.some((node) => matchesPaymentTrigger(node, order)))
+        .map((workflow) => workflow.id);
+    const completed = { ...order, paymentId, paidAt: new Date().toISOString(), pendingPaymentWorkflowIds };
+    if (!persistBillingOrder(completed)) throw new Error('Could not save the verified payment. Try verifying the checkout again.');
     return completed;
   }
-  const start = getBillingOrders(user.id).reduce((latest, entry) =>
+  const start = getBillingOrders(order.userId).reduce((latest, entry) =>
     entry.mode === 'live' && entry.accessExpiresAt ? Math.max(latest, Date.parse(entry.accessExpiresAt)) : latest, Date.now());
   const completed = { ...order, paymentId, paidAt: new Date().toISOString(),
-    accessStartsAt: new Date(start).toISOString(), accessExpiresAt: new Date(start + ACCESS_DAYS * 86400000).toISOString() };
+    accessStartsAt: new Date(start).toISOString(), accessExpiresAt: new Date(start + BILLING_ACCESS_DAYS[order.period ?? 'monthly'] * 86400000).toISOString() };
   if (!persistBillingOrder(completed)) throw new Error('Could not save the verified payment. Try verifying the checkout again.');
   return completed;
 }
@@ -440,11 +474,22 @@ function getSupportTier(user: PublicUser): SupportTier {
   return getAccountPlan(stored).supportTier ?? 'standard';
 }
 
+function isNewSupportTicket(ticket: SupportTicket): boolean {
+  return ticket.status === 'open' && !ticket.messages.some((message) => message.fromSupport);
+}
+
+export function getNewSupportTicketCount(): number {
+  return ensureStoreLoaded().supportTickets.filter(isNewSupportTicket).length;
+}
+
 export function listSupportTickets(user: PublicUser) {
   const tickets = ensureStoreLoaded().supportTickets.filter((ticket) => user.role === 'super_admin' || ticket.ownerId === user.id);
   return {
     supportTier: getSupportTier(user),
-    tickets: tickets.map(({ messages, ...summary }) => summary).sort((a, b) =>
+    tickets: tickets.map((ticket) => {
+      const { messages, ...summary } = ticket;
+      return { ...summary, ...(user.role === 'super_admin' ? { isNew: isNewSupportTicket(ticket) } : {}) };
+    }).sort((a, b) =>
       Number(a.status !== 'open') - Number(b.status !== 'open') ||
       Number(b.priority === 'priority') - Number(a.priority === 'priority') ||
       b.updatedAt.localeCompare(a.updatedAt)),
@@ -533,7 +578,7 @@ export function getUserEffectiveLimits(user: StoredUser): {
 } {
   if (user.role === 'super_admin') return { plan: null, limits: resolvePlanLimits(null, undefined, undefined, true) };
   const definition = getAccountPlan(user);
-  return { plan: definition.id, limits: resolvePlanLimits(definition.id, getPaidAccess(user) ? undefined : user.customLimits, [definition]) };
+  return { plan: definition.id, limits: resolvePlanLimits(definition.id, getPaidAccess(user) || getLocalTestPlan(user.id) ? undefined : user.customLimits, [definition]) };
 }
 
 export function getOrCreateWorkspace(userId: string): UserWorkspaceData {
@@ -844,7 +889,20 @@ function getDefaultPlan(): UsagePlanDefinition {
 }
 
 function getAccountPlan(user?: StoredUser): UsagePlanDefinition {
-  return getPaidAccess(user)?.plan ?? getUsagePlans().find(({ id }) => id === user?.plan) ?? getDefaultPlan();
+  return getLocalTestPlan(user?.id) ?? getPaidAccess(user)?.plan ?? getUsagePlans().find(({ id }) => id === user?.plan) ?? getDefaultPlan();
+}
+
+export function setLocalTestPlan(userId: string, planId: unknown) {
+  if (!isLocalPlanTesting()) return { error: 'Local plan testing is unavailable.', status: 404 };
+  const user = ensureStoreLoaded().users.find(({ id }) => id === userId);
+  if (!user || user.role === 'super_admin') return { error: 'Sign in with a Member account to test plan limits.', status: 403 };
+  if (planId === null) localTestPlans.delete(userId);
+  else {
+    const plan = getUsagePlans().find(({ id }) => id === planId);
+    if (!plan) return { error: 'Choose an available usage plan.', status: 400 };
+    localTestPlans.set(userId, plan.id);
+  }
+  return { plan: getAccountPlan(user), limits: getUserEffectiveLimits(user).limits, testing: planId !== null };
 }
 
 export function chooseFreePlan(userId: string, planId: unknown) {
@@ -878,7 +936,7 @@ export function getWorkspaceLanguages(): WorkspaceLanguage[] {
 }
 
 export function saveUsagePlan(actorEmail: string, input: Partial<UsagePlanDefinition>) {
-  const { id, name, audience, description, monthlyPriceUsd, limits, supportTier = 'standard' } = input;
+  const { id, name, audience, description, monthlyPriceUsd, priceMnt, yearlyEnabled, yearlyDiscountPercent, limits, supportTier = 'standard' } = input;
   if (!['none', 'standard', 'priority'].includes(supportTier)) return { error: 'Choose a valid support tier.' };
   if (typeof id !== 'string' || !/^[a-z][a-z0-9-]{1,31}$/.test(id)) {
     return { error: 'Choose a plan ID using 2–32 lowercase letters, digits or hyphens.' };
@@ -890,13 +948,20 @@ export function saveUsagePlan(actorEmail: string, input: Partial<UsagePlanDefini
       monthlyPriceUsd < 0 || monthlyPriceUsd > 1000000 || Math.round(monthlyPriceUsd * 100) / 100 !== monthlyPriceUsd) {
     return { error: 'Enter a valid name, audience, description and monthly price.' };
   }
+  if ((yearlyEnabled !== undefined && typeof yearlyEnabled !== 'boolean') ||
+      (yearlyDiscountPercent !== undefined && (!Number.isInteger(yearlyDiscountPercent) || yearlyDiscountPercent < 0 || yearlyDiscountPercent > MAX_YEARLY_DISCOUNT))) {
+    return { error: `Enter a yearly discount between 0 and ${MAX_YEARLY_DISCOUNT}%.` };
+  }
+  if (priceMnt !== undefined && (!Number.isSafeInteger(priceMnt) || priceMnt < 10 || priceMnt > 1000000000 || monthlyPriceUsd === 0)) {
+    return { error: 'Set a whole MNT price of at least ₮10 on a paid plan, or leave it blank.' };
+  }
   if (!limits || !(['maxWorkflows', 'maxPublishedWorkflows', 'dailyExecutionsLimit',
       'dailyAiRequestsLimit', 'monthlyAiTokensLimit', 'minScheduleIntervalSeconds'] as const)
       .every((key) => Number.isSafeInteger(limits[key]) && limits[key] >= (key === 'minScheduleIntervalSeconds' ? 10 : 1)) ||
       limits.maxPublishedWorkflows > limits.maxWorkflows) {
     return { error: 'Enter positive whole limits, at least 10 seconds between runs, and no more published than total workflows.' };
   }
-  const plan = { id, name: name.trim(), audience: audience.trim(), description: description.trim(), monthlyPriceUsd, supportTier, limits: resolvePlanLimits('free', limits) };
+  const plan = { id, name: name.trim(), audience: audience.trim(), description: description.trim(), monthlyPriceUsd, priceMnt, yearlyEnabled, yearlyDiscountPercent, supportTier, limits: resolvePlanLimits('free', limits) };
   const settings = getPlatformSettings();
   settings.customPlans = [...(settings.customPlans ?? []).filter((entry) => entry.id !== id), plan];
   settings.removedPlanIds = settings.removedPlanIds?.filter((removed) => removed !== id);
@@ -1523,7 +1588,12 @@ function evalCondition(left: unknown, op: string, right: unknown): boolean {
   }
 }
 
-const TRIGGER_TYPES = new Set(['manual_trigger', 'webhook', 'schedule']);
+const TRIGGER_TYPES = new Set(['manual_trigger', 'webhook', 'schedule', 'payment_received', 'test_payment_received']);
+
+function matchesPaymentTrigger(node: ServerWorkflowNode, order: BillingOrder): boolean {
+  const gateway = node.parameters?.gateway;
+  return !node.disabled && paymentTriggerMode(node.type) === order.mode && (!gateway || gateway === order.gateway);
+}
 
 async function executeServerNode(
   userId: string,
@@ -1537,9 +1607,33 @@ async function executeServerNode(
   const params = node.parameters || {};
   if (node.disabled) return { main: inputItems };
 
+  if (standaloneNodeGateway(node.type) || node.type === 'verify_payment') {
+    throw new Error('Run this payment action manually in the signed-in workflow editor.');
+  }
   const findCred = () => credentials.find((c) => c.id === String(params.credentialId || ''));
 
   switch (node.type) {
+    case 'stripe_checkout':
+    case 'paypal_checkout':
+    case 'qpay_checkout':
+    case 'hipay_checkout':
+    case 'payment_checkout':
+      throw new Error('Run Payment Checkout manually in the signed-in workflow editor.');
+
+    case 'payment_received':
+    case 'test_payment_received':
+      return { main: [{ json: { payment: webhookPayload } }] };
+
+    case 'payment_status':
+      return {
+        main: inputItems.map((item, index) => {
+          const orderId = String(resolveExpr(String(params.orderId || ''), item, index, byName) ?? '').trim();
+          if (!orderId) throw new Error('Enter a checkout order ID.');
+          const receipt = getBillingReceiptForUser(userId, orderId);
+          if (!receipt) throw new Error('Checkout not found on this account.');
+          return { ...item, json: { ...item.json, payment: { ...receipt, status: receipt.paidAt ? 'paid' : 'pending' } } };
+        }),
+      };
     case 'schedule':
       return {
         main: [
@@ -1804,11 +1898,12 @@ async function executeServerNode(
 export async function runPublishedWorkflowOnServer(args: {
   userId: string;
   workflow: ServerWorkflow;
-  mode: 'schedule' | 'webhook';
+  mode: 'schedule' | 'webhook' | 'payment';
   getAiClient: () => GoogleGenAI | null;
   webhookPayload?: unknown;
+  paymentTriggerId?: string;
 }): Promise<ServerExecutionRecord> {
-  const { userId, workflow, mode, getAiClient, webhookPayload } = args;
+  const { userId, workflow, mode, getAiClient, webhookPayload, paymentTriggerId } = args;
   recordExecutionUsage(userId);
   const ws = getOrCreateWorkspace(userId);
   const startedMs = Date.now();
@@ -1818,7 +1913,8 @@ export async function runPublishedWorkflowOnServer(args: {
   const executable = workflow.nodes.filter((n) => n.type !== 'sticky_note');
   const nodeMap = new Map(executable.map((n) => [n.id, n]));
   const triggers = executable.filter((n) => TRIGGER_TYPES.has(n.type));
-  const startNodes = triggers.length > 0 ? triggers : executable.slice(0, 1);
+  const startNodes = paymentTriggerId ? triggers.filter((node) => node.id === paymentTriggerId)
+    : triggers.length > 0 ? triggers.filter((node) => !paymentTriggerMode(node.type)) : executable.slice(0, 1);
 
   const nodeResults: Record<string, ServerNodeExecutionResult> = {};
   const byName: Record<string, ServerDataItem[]> = {};
@@ -1848,7 +1944,8 @@ export async function runPublishedWorkflowOnServer(args: {
     const currentId = queue.shift()!;
     if (visited.has(currentId)) continue;
     const node = nodeMap.get(currentId);
-    if (!node) continue;
+    if (!node || (paymentTriggerMode(node.type) && node.id !== paymentTriggerId) ||
+        (paymentTriggerId && node.id !== paymentTriggerId && TRIGGER_TYPES.has(node.type))) continue;
 
     const incomingEdges = workflow.edges.filter((e) => e.target === currentId);
     const pendingUpstream = incomingEdges.some(
@@ -2037,8 +2134,35 @@ export async function runSchedulerTickNow(
   return started;
 }
 
+export function dispatchVerifiedPayments(getAiClient: () => GoogleGenAI | null): number {
+  const store = ensureStoreLoaded();
+  if (store.platformSettings.maintenanceMode) return 0;
+  let dispatched = 0;
+  for (const order of store.billingOrders) {
+    if (!order.paidAt || !order.pendingPaymentWorkflowIds?.length) continue;
+    const owner = store.users.find((user) => user.id === order.userId && user.role === 'super_admin' && user.status === 'active');
+    const workspace = owner && store.workspaces[owner.id];
+    const jobs = (workspace?.workflows ?? []).flatMap((workflow) => {
+      if (!workflow.active || !order.pendingPaymentWorkflowIds?.includes(workflow.id)) return [];
+      const trigger = workflow.nodes.find((node) => matchesPaymentTrigger(node, order));
+      return trigger ? [{ workflow, trigger }] : [];
+    });
+    // Claim before running external actions so webhook retries and server restarts cannot replay them.
+    if (!persistBillingOrder({ ...order, pendingPaymentWorkflowIds: [] })) continue;
+    for (const { workflow, trigger } of jobs) {
+      dispatched++;
+      void runPublishedWorkflowOnServer({
+        userId: order.userId, workflow, mode: 'payment', getAiClient, paymentTriggerId: trigger.id,
+        webhookPayload: { ...billingReceipt(order), status: 'paid' },
+      }).catch(() => { /* workflow errors are recorded in executions */ });
+    }
+  }
+  return dispatched;
+}
+
 export function startRealtimeBackgroundScheduler(getAiClient: () => GoogleGenAI | null): void {
   setInterval(() => {
+    dispatchVerifiedPayments(getAiClient);
     runSchedulerTickNow(getAiClient).catch(() => {
       // Ignore tick failures
     });

@@ -115,8 +115,23 @@ export const NodeIcon: React.FC<{
       return <FileText className={className} />;
     case 'airtable':
       return <Table2 className={className} />;
+    case 'stripe_payment':
+    case 'paypal_payment':
+    case 'qpay_payment':
+    case 'hipay_payment':
+    case 'stripe_checkout':
+    case 'paypal_checkout':
+    case 'qpay_checkout':
+    case 'hipay_checkout':
+    case 'payment_checkout':
     case 'stripe':
       return <CreditCard className={className} />;
+    case 'payment_received':
+    case 'test_payment_received':
+      return <Bell className={className} />;
+    case 'verify_payment':
+    case 'payment_status':
+      return <CheckSquare className={className} />;
     case 'hubspot':
       return <Users className={className} />;
     case 'linear':

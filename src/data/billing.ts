@@ -1,14 +1,93 @@
-import type { UsagePlanDefinition } from '../types/workflow';
+import type { PlanLimits, UsagePlanDefinition } from '../types/workflow';
 
-export type Gateway = 'stripe' | 'paypal';
+export const GATEWAYS = ['stripe', 'paypal', 'qpay', 'hipay'] as const;
+export type Gateway = typeof GATEWAYS[number];
 export type PaymentMode = 'test' | 'live';
-export const GATEWAY_NAMES: Record<Gateway, string> = { stripe: 'Stripe', paypal: 'PayPal' };
+export type BillingCurrency = 'USD' | 'MNT';
+export const GATEWAY_NAMES: Record<Gateway, string> = { stripe: 'Stripe', paypal: 'PayPal', qpay: 'QPay Merchant', hipay: 'Hipay' };
+export const GATEWAY_CURRENCIES: Record<Gateway, BillingCurrency> = { stripe: 'USD', paypal: 'USD', qpay: 'MNT', hipay: 'MNT' };
 export const ACCESS_DAYS = 30;
+export const BILLING_PERIODS = ['monthly', 'yearly'] as const;
+export type BillingPeriod = typeof BILLING_PERIODS[number];
+export const BILLING_PERIOD_LABELS = { monthly: 'Monthly', yearly: 'Yearly' } as const;
+export const BILLING_ACCESS_DAYS: Record<BillingPeriod, number> = { monthly: ACCESS_DAYS, yearly: 365 };
+export const MAX_YEARLY_DISCOUNT = 99;
+
+export function planPrice(plan: UsagePlanDefinition, period: BillingPeriod, currency: BillingCurrency): number {
+  const scale = currency === 'MNT' ? 100 : 1;
+  const monthly = currency === 'MNT' ? plan.priceMnt ?? 0 : Math.round(plan.monthlyPriceUsd * 100);
+  if (!monthly || period === 'monthly') return monthly * scale;
+  if (plan.yearlyEnabled === false) return 0;
+  return Math.max(1, Math.round(monthly * 12 * (100 - (plan.yearlyDiscountPercent ?? 0)) / 100)) * scale;
+}
+
+export const CHECKOUT_NODE_TYPES = {
+  stripe: 'stripe_checkout',
+  paypal: 'paypal_checkout',
+  qpay: 'qpay_checkout',
+  hipay: 'hipay_checkout',
+} as const satisfies Record<Gateway, string>;
+export type GatewayCheckoutNode = (typeof CHECKOUT_NODE_TYPES)[Gateway];
+
+export const PAYMENT_NODE_TYPES = {
+  stripe: 'stripe_payment',
+  paypal: 'paypal_payment',
+  qpay: 'qpay_payment',
+  hipay: 'hipay_payment',
+} as const satisfies Record<Gateway, string>;
+export type StandalonePaymentNode = (typeof PAYMENT_NODE_TYPES)[Gateway];
+
+export function standaloneNodeGateway(nodeType: string): Gateway | undefined {
+  return GATEWAYS.find((gateway) => PAYMENT_NODE_TYPES[gateway] === nodeType);
+}
+
+export function paymentTriggerMode(nodeType: string): PaymentMode | undefined {
+  if (nodeType === 'payment_received') return 'live';
+  if (nodeType === 'test_payment_received') return 'test';
+  return undefined;
+}
+
+export function checkoutNodeGateway(nodeType: string): Gateway | undefined {
+  return GATEWAYS.find((gateway) => CHECKOUT_NODE_TYPES[gateway] === nodeType);
+}
+
+export function paymentCredentialFields(gateway: Gateway, mode: PaymentMode) {
+  const fields = {
+    stripe: { SECRET_KEY: 'Secret key', WEBHOOK_SECRET: 'Webhook signing secret' },
+    paypal: { CLIENT_ID: 'Client ID', CLIENT_SECRET: 'Client secret', WEBHOOK_ID: 'Webhook ID' },
+    qpay: { CLIENT_ID: 'Client ID', CLIENT_SECRET: 'Client secret', INVOICE_CODE: 'Invoice code' },
+    hipay: { CLIENT_ID: 'Client ID', CLIENT_SECRET: 'Client secret', ...(mode === 'live' ? { ORIGIN: 'Merchant API origin' } : {}) },
+  };
+  const prefix = `${gateway.toUpperCase()}_${mode.toUpperCase()}`;
+  return Object.entries(fields[gateway]).map(([suffix, label]) => ({ key: `${prefix}_${suffix}`, label }));
+}
 
 export interface BillingSettings {
   siteOrigin: string;
-  stripe: { enabled: boolean; mode: PaymentMode };
-  paypal: { enabled: boolean; mode: PaymentMode };
+  workflows: Record<Gateway, PaymentWorkflow>;
+}
+
+export const PAYMENT_MESSAGE_STEPS = ['checkout_notice', 'receipt_message'] as const;
+export type PaymentMessageStep = typeof PAYMENT_MESSAGE_STEPS[number];
+export const PAYMENT_MESSAGE_MAX_LENGTH = 240;
+
+export interface PaymentWorkflow {
+  enabled: boolean;
+  standaloneEnabled?: boolean;
+  mode: PaymentMode;
+  label: string;
+  instructions: string;
+  displayOrder: number;
+  autoCheck: boolean;
+  messages?: Partial<Record<PaymentMessageStep, string>>;
+}
+
+export interface PaymentConnection {
+  gateway: Gateway;
+  mode: PaymentMode;
+  checkoutReady: boolean;
+  standaloneReady?: boolean;
+  credentialsReady?: boolean;
 }
 
 export interface GatewayStatus {
@@ -25,13 +104,21 @@ export interface BillingOrder {
   userId: string;
   gateway: Gateway;
   mode: PaymentMode;
-  plan: UsagePlanDefinition;
+  plan?: UsagePlanDefinition;
+  period?: BillingPeriod;
+  description?: string;
+  reference?: string;
+  pendingPaymentWorkflowIds?: string[];
   amountCents: number;
+  currency?: BillingCurrency;
+  callbackToken?: string;
+  qrImage?: string;
   origin: string;
   createdAt: string;
   providerId?: string;
   checkoutUrl?: string;
   paymentId?: string;
+  receiptMessage?: string;
   accessStartsAt?: string;
   accessExpiresAt?: string;
   paidAt?: string;
@@ -40,15 +127,48 @@ export interface BillingOrder {
 export interface BillingReceipt {
   id: string;
   gateway: Gateway;
-  planName: string;
+  mode: PaymentMode;
+  purpose: 'plan' | 'standalone';
+  planName?: string;
+  description?: string;
+  period?: BillingPeriod;
+  reference?: string;
+  receiptMessage?: string;
   amountCents: number;
+  currency: BillingCurrency;
   createdAt: string;
   paidAt?: string;
   accessStartsAt?: string;
   accessExpiresAt?: string;
 }
 
+export interface LocalPlanPreview {
+  plan: UsagePlanDefinition;
+  limits: PlanLimits;
+  testing: boolean;
+}
+
+export interface CheckoutSession {
+  id: string;
+  url?: string;
+  qrImage?: string;
+  period?: BillingPeriod;
+  reference?: string;
+  amountCents: number;
+  currency: BillingCurrency;
+  mode: PaymentMode;
+}
+
 export interface BillingOffers {
+  localPlanTesting: boolean;
   plans: UsagePlanDefinition[];
-  gateways: Pick<GatewayStatus, 'gateway' | 'mode'>[];
+  gateways: {
+    gateway: Gateway;
+    mode: PaymentMode;
+    label: string;
+    instructions: string;
+    checkoutNotice?: string;
+    autoCheck: boolean;
+    currency: BillingCurrency;
+  }[];
 }

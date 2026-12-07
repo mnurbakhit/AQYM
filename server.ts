@@ -3,9 +3,10 @@ import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
+import { updatePaymentCredentials } from './serverBillingCredentials.ts';
 import {
-  billingConfiguration, billingHistory, billingOffers, paypalWebhook, saveBillingConfiguration,
-  startBillingCheckout, stripeWebhook, verifyBillingCheckout,
+  billingConfiguration, billingConnections, billingHistory, billingOffers, billingOrderStatus, paypalWebhook, saveBillingConfiguration,
+  startBillingCheckout, startStandaloneCheckout, stripeWebhook, verifyBillingCheckout, mntWebhook, hipayReturn,
 } from './serverBilling.ts';
 import { STATIC_TRANSLATIONS } from './src/i18n/translations.ts';
 import { GoogleGenAI, Type } from '@google/genai';
@@ -21,6 +22,8 @@ import {
   clearTranslationCache,
   clearUserLogs,
   chooseFreePlan,
+  isLocalPlanTesting,
+  setLocalTestPlan,
   getAdminOverview,
   getCachedTranslations,
   getInsightsSummary,
@@ -35,6 +38,7 @@ import {
   WORKSPACE_LANGUAGE_CODE,
   getWebhookOwners,
   listSupportTickets,
+  getNewSupportTicketCount,
   findSupportTicket,
   createSupportTicket,
   updateSupportTicket,
@@ -266,6 +270,9 @@ async function startServer() {
   app.post('/api/billing/webhooks/stripe/:mode', express.raw({ type: 'application/json', limit: '256kb' }), billingRoute(stripeWebhook));
   app.use(express.json({ limit: '16mb' }));
   app.post('/api/billing/webhooks/paypal/:mode', billingRoute(paypalWebhook));
+  app.route('/api/billing/webhooks/:gateway(qpay)/:mode/:id/:token').get(billingRoute(mntWebhook)).post(billingRoute(mntWebhook));
+  app.get('/api/billing/webhooks/:gateway(hipay)/:mode/:id/:token', billingRoute(mntWebhook));
+  app.post('/api/billing/return/hipay/:mode/:id/:token', billingRoute(hipayReturn));
   app.use(express.urlencoded({ extended: true, limit: '16mb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -300,9 +307,25 @@ async function startServer() {
     next();
   };
 
-  app.get('/api/billing/offers', (_req, res) => res.json(billingOffers()));
+  const localPlanRequest = (req: express.Request) => isLocalPlanTesting() &&
+    ['127.0.0.1', 'localhost'].includes(req.hostname) && req.socket.remoteAddress === '127.0.0.1';
+
+  app.get('/api/billing/offers', (req, res) => res.json({ ...billingOffers(), localPlanTesting: localPlanRequest(req) }));
+  app.post('/api/billing/test-plan', requireAuth, (req, res) => {
+    if (!localPlanRequest(req)) {
+      res.status(404).json({ error: 'Local plan testing is unavailable.' });
+      return;
+    }
+    const user = (req as AuthenticatedRequest).authUser!;
+    const result = setLocalTestPlan(user.id, req.body?.planId);
+    res.status('error' in result ? result.status! : 200).json(result);
+  });
+  app.get('/api/billing/connections', requireAuth, (req, res) =>
+    res.json(billingConnections((req as AuthenticatedRequest).authUser!)));
   app.get('/api/billing/orders', requireAuth, billingRoute((req, res) =>
     res.json(billingHistory((req as AuthenticatedRequest).authUser!))));
+  app.get('/api/billing/orders/:id', requireAuth, billingRoute((req, res) =>
+    res.json(billingOrderStatus((req as AuthenticatedRequest).authUser!, req.params.id))));
   app.post('/api/billing/free-plan', requireAuth, (req, res) => {
     const user = (req as AuthenticatedRequest).authUser!;
     const result = chooseFreePlan(user.id, req.body?.planId);
@@ -310,13 +333,23 @@ async function startServer() {
   });
   app.post('/api/billing/checkout', requireAuth, billingRoute(async (req, res) => {
     const user = (req as AuthenticatedRequest).authUser!;
-    res.status(201).json(await startBillingCheckout(user, req.body?.planId, req.body?.gateway));
+    res.status(201).json(await startBillingCheckout(user, req.body?.planId, req.body?.gateway, req.body?.period));
+  }));
+  app.post('/api/billing/standalone', requireAuth, requireSuperAdmin, billingRoute(async (req, res) => {
+    const user = (req as AuthenticatedRequest).authUser!;
+    res.status(201).json(await startStandaloneCheckout(user, req.body ?? {}));
   }));
   app.post('/api/billing/orders/:id/verify', requireAuth, billingRoute(async (req, res) => {
     const user = (req as AuthenticatedRequest).authUser!;
     res.json(await verifyBillingCheckout(user, req.params.id));
   }));
-  app.get('/api/admin/billing', requireAuth, requireSuperAdmin, (_req, res) => res.json(billingConfiguration()));
+  app.get('/api/admin/billing', requireAuth, requireSuperAdmin, (req, res) =>
+    res.json(billingConfiguration(req.get('X-AQYM-Site-Origin'))));
+  app.put('/api/admin/billing/credentials/:gateway/:mode', requireAuth, requireSuperAdmin, billingRoute((req, res) => {
+    if (!req.is('application/json')) { res.status(415).json({ error: 'Send credential updates as JSON.' }); return; }
+    updatePaymentCredentials(req.params.gateway, req.params.mode, req.body);
+    res.json(billingConfiguration(req.get('X-AQYM-Site-Origin')));
+  }));
   app.put('/api/admin/billing', requireAuth, requireSuperAdmin, billingRoute((req, res) => {
     const actor = (req as AuthenticatedRequest).authUser!;
     res.json(saveBillingConfiguration(actor, req.body));
@@ -670,6 +703,10 @@ async function startServer() {
       supportStreams.delete(send);
       clearInterval(heartbeat);
     });
+  });
+
+  app.get('/api/support/inbox-count', requireAuth, requireSuperAdmin, (_req, res) => {
+    res.json({ count: getNewSupportTicketCount() });
   });
 
   app.get('/api/support/tickets', requireAuth, (req, res) => {
@@ -1319,8 +1356,9 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Flowcraft server listening on http://0.0.0.0:${PORT}`);
+  const host = isLocalPlanTesting() ? '127.0.0.1' : '0.0.0.0';
+  app.listen(PORT, host, () => {
+    console.log(`AQYM listening on http://${host}:${PORT}${isLocalPlanTesting() ? ' (local plan testing)' : ''}`);
     startRealtimeBackgroundScheduler(getGeminiClient);
   });
 }

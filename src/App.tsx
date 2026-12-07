@@ -27,10 +27,12 @@ import {
   Workflow as WorkflowIcon,
 } from 'lucide-react';
 import { AiErrorFixModal } from './components/AiErrorFixModal';
+import { useSupportEvents } from './utils/useSupportEvents';
 import { SupportView } from './components/SupportView';
 import { AiUsageSidebarCard } from './components/AiUsageSidebarCard';
 import { AqymHomePage } from './components/AqymHomePage';
 import { AuthModal } from './components/AuthModal';
+import type { Gateway } from './data/billing';
 import { CredentialsView } from './components/CredentialsView';
 import { ExecutionsView } from './components/ExecutionsView';
 import { InsightsView } from './components/InsightsView';
@@ -104,6 +106,23 @@ export default function App() {
   const [workspaceLimits, setWorkspaceLimits] = useState<PlanLimits>();
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
+  const supportAdminToken = currentUser?.role === 'super_admin' ? authToken : null;
+  const supportEvents = useSupportEvents(supportAdminToken || (section === 'support' ? authToken : null));
+  const [supportBadge, setSupportBadge] = useState<{ token: string; count: number }>();
+  const newSupportTickets = supportBadge?.token === supportAdminToken ? supportBadge.count : 0;
+  useEffect(() => {
+    if (!supportAdminToken) { setSupportBadge(undefined); return; }
+    const controller = new AbortController();
+    fetch('/api/support/inbox-count', {
+      headers: { Authorization: `Bearer ${supportAdminToken}` }, signal: controller.signal,
+    }).then(async (res) => {
+      if (!res.ok) return;
+      const data = await res.json() as { count: number };
+      if (!controller.signal.aborted) setSupportBadge({ token: supportAdminToken, count: data.count });
+    }).catch(() => { /* refresh with the next support event or polling interval */ });
+    return () => controller.abort();
+  }, [supportAdminToken, supportEvents.revision]);
+
   const [platformSettings, setPlatformSettings] = useState<PlatformModuleSettings | null>(null);
   const [authModalState, setAuthModalState] = useState<{
     open: boolean;
@@ -120,6 +139,7 @@ export default function App() {
   // Canvas & Execution states
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [inspectorNodeId, setInspectorNodeId] = useState<string | null>(null);
+  const [paymentConnectionOrigin, setPaymentConnectionOrigin] = useState<{ gateway: Gateway; nodeId: string; workflowId: string }>();
   const [isExecuting, setIsExecuting] = useState(false);
   const [activeRunningNodeId, setActiveRunningNodeId] = useState<string | null>(null);
   const [nodeResults, setNodeResults] = useState<Record<string, NodeExecutionResult>>({});
@@ -354,6 +374,7 @@ export default function App() {
     setIsExecuting(false);
     setActiveRunningNodeId(null);
     setInspectorNodeId(null);
+    setPaymentConnectionOrigin(undefined);
     setSelectedNodeId(null);
     setLogsOpen(false);
     setAuthToken(null);
@@ -1140,7 +1161,7 @@ export default function App() {
     },
     { id: 'insights', label: t('nav.insights'), icon: <BarChart3 className="w-4 h-4" /> },
     { id: 'credentials', label: t('nav.credentials'), icon: <KeyRound className="w-4 h-4" /> },
-    { id: 'support', label: currentUser?.role === 'super_admin' ? 'Support Inbox' : 'Support', icon: <Headphones className="w-4 h-4" /> },
+    { id: 'support', label: currentUser?.role === 'super_admin' ? 'Support Inbox' : 'Support', icon: <Headphones className="w-4 h-4" />, badge: newSupportTickets || undefined },
     ...(currentUser?.role === 'super_admin'
       ? [
           {
@@ -1160,6 +1181,10 @@ export default function App() {
           currentUser={currentUser}
           authToken={authToken}
           onBillingAuth={(mode) => { setBillingAuth(true); setAuthModalState({ open: true, mode }); }}
+          onTestPlanChanged={({ plan, limits }) => {
+            setCurrentUser((user) => user ? { ...user, plan: plan.id } : user);
+            setWorkspaceLimits(limits);
+          }}
           darkMode={darkMode}
           onToggleDarkMode={() => setDarkMode((d) => !d)}
           onOpenAuth={(mode) => { setBillingAuth(false); setAuthModalState({ open: true, mode }); }}
@@ -1238,8 +1263,9 @@ export default function App() {
               return (
                 <button
                   key={item.id}
-                  onClick={() => setSection(item.id)}
+                  onClick={() => { setPaymentConnectionOrigin(undefined); setSection(item.id); }}
                   title={sidebarCollapsed ? item.label : undefined}
+                  aria-label={item.id === 'support' && item.badge ? `${item.label}, ${item.badge} new tickets` : undefined}
                   className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                     active
                       ? 'bg-[#EA4B2B]/12 text-[#EA4B2B]'
@@ -1250,8 +1276,8 @@ export default function App() {
                     <span className="shrink-0">{item.icon}</span>
                     {!sidebarCollapsed && <span>{item.label}</span>}
                   </span>
-                  {!sidebarCollapsed && item.badge !== undefined && (
-                    <span className="text-[10px] font-mono tabular-nums text-slate-400 dark:text-slate-500">
+                  {item.badge !== undefined && (!sidebarCollapsed || item.id === 'support') && (
+                    <span className={`text-[10px] font-mono tabular-nums ${item.id === 'support' ? 'rounded-full bg-orange-100 px-1.5 font-semibold text-orange-800 dark:bg-orange-950/70 dark:text-orange-300' : 'text-slate-400 dark:text-slate-500'}`}>
                       {item.badge}
                     </span>
                   )}
@@ -1778,6 +1804,15 @@ export default function App() {
         {section === 'credentials' && (
           <CredentialsView
             credentials={credentials}
+            authToken={authToken}
+            canManagePayments={currentUser.role === 'super_admin'}
+            selectedPaymentGateway={paymentConnectionOrigin?.gateway}
+            onBackToPaymentNode={paymentConnectionOrigin && (() => {
+              setActiveWorkflowId(paymentConnectionOrigin.workflowId);
+              setInspectorNodeId(paymentConnectionOrigin.nodeId);
+              setPaymentConnectionOrigin(undefined);
+              setSection('editor');
+            })}
             onSaveCredential={(credential) => setCredentials((previous) => {
               const exists = previous.some(({ id }) => id === credential.id);
               return exists ? previous.map((entry) => entry.id === credential.id ? credential : entry) : [credential, ...previous];
@@ -1788,7 +1823,7 @@ export default function App() {
           />
         )}
 
-        {section === 'support' && authToken && <SupportView key={authToken} authToken={authToken} isSuperAdmin={currentUser.role === 'super_admin'} />}
+        {section === 'support' && authToken && <SupportView key={authToken} authToken={authToken} isSuperAdmin={currentUser.role === 'super_admin'} {...supportEvents} />}
 
         {section === 'super_admin' && authToken && currentUser.role === 'super_admin' && (
           <SuperAdminView
@@ -1806,6 +1841,12 @@ export default function App() {
           workflow={activeWorkflow}
           allWorkflows={workflows}
           credentials={credentials}
+          paymentConnectionToken={authToken}
+          onOpenPaymentConnections={(gateway) => {
+            setPaymentConnectionOrigin({ gateway, nodeId: inspectedNode.id, workflowId: activeWorkflow.id });
+            setInspectorNodeId(null);
+            setSection('credentials');
+          }}
           nodeResults={nodeResults}
           isExecuting={isExecuting}
           manualRunsEnabled={platformSettings?.manualRunsEnabled !== false}

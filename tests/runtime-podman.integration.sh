@@ -86,6 +86,10 @@ mkdir -m 700 /opt/a2u/backups
 export RESTIC_REPOSITORY=/opt/a2u/backups/restic
 export RESTIC_PASSWORD="$(env_value A2U_BACKUP_PASSPHRASE "$ENV_FILE")"
 restic init >/dev/null
+# Set explicit fixture ownership/modes without relaxing the release guard.
+chown 0:0 "$ENV_FILE" /opt/a2u/.a2u-db-admin.env
+chmod 600 "$ENV_FILE" /opt/a2u/.a2u-db-admin.env
+stat -c 'fixture: %n mode=%a owner=%u' "$ENV_FILE" /opt/a2u/.a2u-db-admin.env
 echo "Old schema 5 ready; starting reviewed image migration rehearsal."
 bash deploy/runtime/upgrade.sh --candidate "$candidate" --apply --approve-additive-v6
 [[ "$(schema_version)" == 6 ]]

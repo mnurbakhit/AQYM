@@ -36,6 +36,12 @@ require_layout(){
   for n in a2u-postgres-data a2u-app-data a2u-app-logs; do podman volume exists "$n" || die "Missing volume $n"; done
   podman container exists a2u-postgres || die "Missing PostgreSQL container"
 }
+require_trusted_background(){
+  [[ "$(env_value A2U_BACKGROUND_TRUSTED_ONLY "$ENV_FILE")" == true ]] || die "Background runtime requires explicit trusted-only staging approval"
+  local result
+  result="$(podman exec a2u-postgres psql -X -U a2u_db_admin -d a2u -Atqc "SELECT COALESCE((SELECT data->>'registrationEnabled' FROM a2u_platform_settings WHERE id='default'),'true') || ':' || (SELECT count(*) FROM a2u_users WHERE role<>'super_admin' AND status='active')")"
+  [[ "$result" == false:0 ]] || die "Disable public registration and exclude untrusted active users before starting background roles"
+}
 require_no_manager(){
   for unit in a2u.service podman-compose@a2u.service a2u-autostart.service a2u-runtime.service; do
     if systemctl is-active --quiet "$unit"; then die "Stop conflicting manager $unit in an approved maintenance window first"; fi
@@ -50,7 +56,7 @@ write_app_env(){
   printf '\nA2U_IMAGE_TAG=%s\nA2U_SOURCE_COMMIT=%s\nDATABASE_URL=postgresql://a2u_app:%s@a2u-postgres:5432/a2u\nA2U_ALLOW_TRUSTED_MEMBER_JS=false\nA2U_TRUSTED_JS_ISOLATION_ATTESTED=false\nA2U_TRUSTED_JS_USER_IDS=\n' "$tag" "$sha" "$password" >> "$output"
   chmod 600 "$output"
 }
-activate_env(){ install -m 600 "$1" "$ROOT/.env.runtime-new"; /bin/mv -f "$ROOT/.env.runtime-new" "$ENV_FILE"; cmp -s "$1" "$ENV_FILE"; }
+activate_env(){ install -m 600 "$1" "$ROOT/.env.runtime-new" && /bin/mv -f "$ROOT/.env.runtime-new" "$ENV_FILE" && cmp -s "$1" "$ENV_FILE"; }
 create_app(){
   local image="$1"
   podman run -d --pull=never --name a2u-app --requires=a2u-postgres --network a2u-net --network-alias a2u-app --restart=unless-stopped \

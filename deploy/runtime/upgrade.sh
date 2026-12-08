@@ -22,6 +22,8 @@ podman container exists a2u-app || die "Existing app missing"
 # This script deliberately supports only the known rootful compatibility layout.
 [[ "$(env_value A2U_ALLOW_TRUSTED_MEMBER_JS "$ENV_FILE")" != true ]] || die "Disable legacy member execution before upgrade"
 command -v restic >/dev/null || die "Restic required"
+adminpass="$(env_value POSTGRES_PASSWORD "$ROOT/.a2u-db-admin.env")"
+[[ "$adminpass" =~ ^[a-f0-9]{48}$ ]] || die "Unsupported DB admin password format"
 start_named a2u-postgres
 wait_for 30 db_ready || die "Database unavailable"
 [[ "$(schema_version)" == 5 ]] || die "This migration entrypoint requires schema v5; use explicit rollback/review for other schemas"
@@ -37,26 +39,35 @@ echo "Building reviewed candidate (private log: $backup/build.log)"
 podman build -f "$build/deploy/Containerfile" -t "$newimage" "$build" > "$backup/build.log" 2>&1
 write_app_env "$backup/previous.env" "$backup/candidate.env" "$newtag" "$candidate"
 write_app_env "$backup/previous.env" "$backup/rollback.env" "$oldtag" "$oldsha"
-# Capture known rollback before mutations. Rollback changes image only, never deletes schema/data.
-rollback(){
-  local rc=$?
-  trap - ERR
-  echo "Upgrade failed (exit $rc); attempting old image recovery; schema is not downgraded." >&2
-  stop_named a2u-app || true
-  if podman container exists a2u-app; then podman rm a2u-app >/dev/null || { echo "Cannot remove failed app; manual review required"; exit 1; }; fi
-  activate_env "$backup/rollback.env" && create_app "$oldimage" && verify_app &&
-    echo "Previous image API recovered. Review schema version and browser login." ||
-    echo "Rollback failed; keep A2U offline and inspect protected release logs."
+# EXIT handles explicit validation failures as well as command errors.
+changed=false
+success=false
+finish(){
+  trap - EXIT
+  rm -rf -- "$build"
+  rm -f "$backup/migration.env"
+  if [[ "$success" == true ]]; then return 0; fi
+  echo "Upgrade failed; attempting old image recovery. Schema is never downgraded." >&2
+  if [[ "$changed" == false ]] && podman container exists a2u-app; then
+    start_named a2u-app
+    verify_app || echo "Previous app readiness failed; inspect private logs."
+  else
+    stop_named a2u-app || true
+    if podman container exists a2u-app; then podman rm a2u-app >/dev/null || { echo "Cannot remove failed app; manual review required"; exit 1; }; fi
+    if activate_env "$backup/rollback.env" && create_app "$oldimage" && verify_app; then
+      echo "Previous image API recovered."
+    else
+      stop_named a2u-app || true
+      echo "Rollback failed; keep A2U offline and inspect private logs." >&2
+    fi
+  fi
   echo "Protected release directory: $backup"
-  exit "$rc"
+  exit 1
 }
-set -E
-trap rollback ERR
+trap finish EXIT
 stop_named a2u-app
 A2U_PARENT_LOCK=1 bash "$RUNTIME_DIR/backup-verified.sh" --offline > "$backup/backup.log" 2>&1
-cat "$backup/backup.log"
-adminpass="$(env_value POSTGRES_PASSWORD "$ROOT/.a2u-db-admin.env")"
-[[ "$adminpass" =~ ^[a-f0-9]{48}$ ]] || die "Unsupported DB admin password format"
+grep -E "^Verified encrypted snapshot:|^Database restore" "$backup/backup.log"
 {
   printf 'DATABASE_URL=postgresql://a2u_db_admin:%s@a2u-postgres:5432/a2u\nA2U_DB_USER=a2u_app\nNODE_ENV=production\n' "$adminpass"
   grep -E '^(A2U_ENCRYPTION_KEY|A2U_ENCRYPTION_KEY_VERSION|A2U_ENCRYPTION_PREVIOUS_KEYS|SESSION_SECRET)=' "$backup/candidate.env"
@@ -65,14 +76,15 @@ unset adminpass
 podman run --rm --pull=never --network a2u-net --cap-drop ALL --security-opt no-new-privileges --env-file "$backup/migration.env" "$newimage" node --experimental-transform-types serverMigrate.ts > "$backup/migration.log" 2>&1
 rm -f "$backup/migration.env"
 [[ "$(schema_version)" == 6 ]]
+changed=true
 activate_env "$backup/candidate.env"
 podman rm a2u-app >/dev/null
 create_app "$newimage"
 verify_app
-trap - ERR
 printf '%s\n' "$backup" > "$ROOT/backups/.v23-last-release.new"
 chmod 600 "$ROOT/backups/.v23-last-release.new"
 /bin/mv -f "$ROOT/backups/.v23-last-release.new" "$ROOT/backups/v23-last-release"
+success=true
 echo "Candidate API ready. Verify browser login and workflows before enabling boot service."
 echo "Release directory: $backup"
 echo "Worker/scheduler remain stopped. No other service, database container, or volume was replaced."

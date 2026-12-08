@@ -17,4 +17,7 @@ systemd-analyze verify /etc/systemd/system/a2u-runtime.service
 systemctl daemon-reload
 systemctl enable --now a2u-runtime.service
 systemctl is-active --quiet a2u-runtime.service
+install -m 644 "$RUNTIME_DIR/a2u-runtime-check.service" "$RUNTIME_DIR/a2u-runtime-check.timer" /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now a2u-runtime-check.timer
 echo "Boot service active; real reboot test still required."

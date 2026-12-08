@@ -1,7 +1,7 @@
-name: A2U v2.2 isolated validation
+name: A2U v2.3 isolated validation
 on:
   push:
-    branches: [feature/a2u-v22-workspace-js]
+    branches: [feature/a2u-v23-production-runtime]
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,6 +14,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
       - run: node --experimental-transform-types --test tests/runner-bridge.test.mjs tests/workspace-identity.test.mjs tests/code-policy.test.mjs
       - run: for f in deploy/scripts/*.sh; do bash -n "$f"; done
       - run: node --check execution-runner/server.mjs && node --check execution-runner/execute.mjs
@@ -71,6 +73,7 @@ jobs:
       - run: node --experimental-transform-types --test tests/postgres.integration.test.ts
       - run: node --experimental-transform-types --test tests/workspace-postgres.integration.test.ts
       - run: node --experimental-transform-types --test tests/legacy-migration.test.ts
+      - run: node --experimental-transform-types --test tests/code-runtime.integration.test.ts
       - run: |
           PORT=3100 node --experimental-transform-types server.ts > /tmp/a2u-test.log 2>&1 &
           pid=$!
@@ -80,7 +83,7 @@ jobs:
             sleep 1
           done
           cat /tmp/a2u-ready.json
-          node -e "const a=require('/tmp/a2u-ready.json');if(!a.ready||!a.postgresConnected||a.schemaVersion!==5)process.exit(1)"
+          node -e "const a=require('/tmp/a2u-ready.json');if(!a.ready||!a.postgresConnected||a.schemaVersion!==6)process.exit(1)"
           curl -fsS http://127.0.0.1:3100/api/auth/providers
   image:
     runs-on: ubuntu-latest
@@ -106,12 +109,12 @@ jobs:
           trusted_id=$(docker run --rm --network a2u-ci-net -e A2U_ENCRYPTION_KEY -e SESSION_SECRET -e DATABASE_URL=postgresql://a2u_app:test_app_password@a2u-ci-pg:5432/a2u a2u-ci node --experimental-transform-types --input-type=module -e "import {registerUser} from './serverStore.ts'; import {closePool} from './src/db/index.ts'; const r=await registerUser('Trusted Runner','trusted-runner@example.invalid','TestPassword-1234!'); if(!r.user)throw Error('Test seed failed'); console.log('TRUSTED_ID='+r.user.id); await closePool();" | sed -n 's/^TRUSTED_ID=//p')
           test -n "$trusted_id"
           docker run -d --name a2u-runner --network a2u-ci-runner-net --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 64 --memory 256m --memory-swap 256m --cpus 1 --tmpfs /tmp:rw,noexec,nosuid,size=16m -e A2U_RUNNER_MODE=trusted-staging -e A2U_ISOLATED_JS_RUNNER_TOKEN=disposable-runner-token-ci-only-0123456789 a2u-runner-ci
-          docker run -d --name a2u-ci-app --network a2u-ci-net -p 127.0.0.1:3100:3100 -e A2U_ENCRYPTION_KEY -e SESSION_SECRET -e A2U_DISABLE_INLINE_SCHEDULER=true -e A2U_DISABLE_INLINE_WORKER=true -e DATABASE_URL=postgresql://a2u_app:test_app_password@a2u-ci-pg:5432/a2u -e ADMIN_BOOTSTRAP_TOKEN=disposable-bootstrap-token-ci-only -e A2U_JS_RUNNER_ENABLED=true -e A2U_RUNNER_MODE=trusted-staging -e A2U_ISOLATED_JS_RUNNER_URL=http://a2u-runner:3200/execute -e A2U_ISOLATED_JS_RUNNER_TOKEN=disposable-runner-token-ci-only-0123456789 -e A2U_ALLOW_TRUSTED_MEMBER_JS=true -e A2U_TRUSTED_JS_USER_IDS="$trusted_id" a2u-ci
+          docker run -d --name a2u-ci-app --network a2u-ci-net -p 127.0.0.1:3100:3100 -e A2U_ENCRYPTION_KEY -e SESSION_SECRET -e A2U_DISABLE_INLINE_SCHEDULER=true -e A2U_DISABLE_INLINE_WORKER=true -e DATABASE_URL=postgresql://a2u_app:test_app_password@a2u-ci-pg:5432/a2u -e ADMIN_BOOTSTRAP_TOKEN=disposable-bootstrap-token-ci-only -e A2U_JS_RUNNER_ENABLED=true -e A2U_RUNNER_MODE=trusted-staging -e A2U_ISOLATED_JS_RUNNER_URL=http://a2u-runner:3200/execute -e A2U_ISOLATED_JS_RUNNER_TOKEN=disposable-runner-token-ci-only-0123456789 -e A2U_ALLOW_TRUSTED_MEMBER_JS=true -e A2U_TRUSTED_JS_ISOLATION_ATTESTED=true a2u-ci
           docker network connect a2u-ci-runner-net a2u-ci-app
           ready() {
             for i in $(seq 1 60); do
               if curl -fsS http://127.0.0.1:3100/api/ready > /tmp/a2u-image-ready.json; then
-                node -e "const r=require('/tmp/a2u-image-ready.json');if(!r.ready||r.schemaVersion!==5||!r.postgresConnected)process.exit(1)"
+                node -e "const r=require('/tmp/a2u-image-ready.json');if(!r.ready||r.schemaVersion!==6||!r.postgresConnected)process.exit(1)"
                 return 0
               fi
               sleep 1

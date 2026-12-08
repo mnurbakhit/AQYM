@@ -38,7 +38,7 @@ CREATE TABLE a2u_kv_state(key TEXT PRIMARY KEY,value JSONB NOT NULL,updated_at T
  } finally { c.release();await basePool.end(); }
  try{
    await ensureMigrationsApplied();delete process.env.A2U_MIGRATE_LEGACY_PG;
-   assert.equal((await getMigrationStatus()).latestVersion,5);
+   assert.equal((await getMigrationStatus()).latestVersion,6);
    const db=getPool();
    const user=(await db.query("SELECT name,password_hash,salt,preferred_locale FROM a2u_users WHERE id='legacy-user'")).rows[0];
    assert.deepEqual(user,{name:'Legacy',password_hash:'fixture-hash',salt:'fixture-salt',preferred_locale:'en'});

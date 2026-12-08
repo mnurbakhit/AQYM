@@ -6,12 +6,14 @@ const member={id:'trusted-id',role:'member',status:'active'};
 const stranger={id:'other',role:'member',status:'active'};
 const settings={codeNodeEnabled:true,manualRunsEnabled:true};
 function configure(){
- Object.assign(process.env,{A2U_JS_RUNNER_ENABLED:'true',A2U_RUNNER_MODE:'trusted-staging',A2U_ISOLATED_JS_RUNNER_URL:'http://a2u-runner:3200/execute',A2U_ISOLATED_JS_RUNNER_TOKEN:'test'.repeat(10),A2U_ALLOW_TRUSTED_MEMBER_JS:'false',A2U_TRUSTED_JS_USER_IDS:'trusted-id'});
+ Object.assign(process.env,{A2U_JS_RUNNER_ENABLED:'true',A2U_RUNNER_MODE:'trusted-staging',A2U_ISOLATED_JS_RUNNER_URL:'http://a2u-runner:3200/execute',A2U_ISOLATED_JS_RUNNER_TOKEN:'test'.repeat(10),A2U_ALLOW_TRUSTED_MEMBER_JS:'false',A2U_TRUSTED_JS_ISOLATION_ATTESTED:'false',A2U_TRUSTED_JS_USER_IDS:'trusted-id'});
 }
 test('default deny and exact server-side trusted member grant',()=>{
  configure();assert.equal(codePermission(admin,settings).allowed,true);assert.equal(codePermission(member,settings).allowed,false);
  process.env.A2U_ALLOW_TRUSTED_MEMBER_JS='true';
- assert.equal(codePermission(member,settings,true).allowed,true);assert.equal(codePermission(stranger,settings).allowed,false);
+ assert.equal(codePermission(member,settings,true,true).allowed,false);
+ process.env.A2U_TRUSTED_JS_ISOLATION_ATTESTED='true';
+ assert.equal(codePermission(member,settings,true,true).allowed,true);assert.equal(codePermission(stranger,settings).allowed,false);
  assert.equal(codePermission({...member,id:'trusted'},settings).allowed,false);
  assert.equal(codePermission({...member,status:'suspended'},settings).allowed,false);
  assert.equal(codePermission(null,settings).allowed,false);
@@ -40,6 +42,6 @@ test('denied or aborted calls cannot reach runner; permitted call returns bounde
   await assert.rejects(executeWorkspaceCode(admin,settings,'return items',[],controller.signal));
   assert.equal(calls,0);
   process.env.A2U_ALLOW_TRUSTED_MEMBER_JS='true';
-  assert.deepEqual(await executeWorkspaceCode(member,settings,'return items',[]),[{json:{result:42}}]);assert.equal(calls,1);
+  assert.deepEqual(await executeWorkspaceCode(admin,settings,'return items',[]),[{json:{result:42}}]);assert.equal(calls,1);
  }finally{globalThis.fetch=original}
 });

@@ -8,14 +8,10 @@ const settings={codeNodeEnabled:true,manualRunsEnabled:true};
 function configure(){
  Object.assign(process.env,{A2U_JS_RUNNER_ENABLED:'true',A2U_RUNNER_MODE:'trusted-staging',A2U_ISOLATED_JS_RUNNER_URL:'http://a2u-runner:3200/execute',A2U_ISOLATED_JS_RUNNER_TOKEN:'test'.repeat(10),A2U_ALLOW_TRUSTED_MEMBER_JS:'false',A2U_TRUSTED_JS_ISOLATION_ATTESTED:'false',A2U_TRUSTED_JS_USER_IDS:'trusted-id'});
 }
-test('default deny and exact server-side trusted member grant',()=>{
- configure();assert.equal(codePermission(admin,settings).allowed,true);assert.equal(codePermission(member,settings).allowed,false);
- process.env.A2U_ALLOW_TRUSTED_MEMBER_JS='true';
+test('old grants and flags cannot enable paid execution on shared host',()=>{
+ configure();assert.equal(codePermission(admin,settings).allowed,true);
+ process.env.A2U_ALLOW_TRUSTED_MEMBER_JS='true';process.env.A2U_TRUSTED_JS_ISOLATION_ATTESTED='true';
  assert.equal(codePermission(member,settings,true,true).allowed,false);
- process.env.A2U_TRUSTED_JS_ISOLATION_ATTESTED='true';
- assert.equal(codePermission(member,settings,true,true).allowed,true);assert.equal(codePermission(stranger,settings).allowed,false);
- assert.equal(codePermission({...member,id:'trusted'},settings).allowed,false);
- assert.equal(codePermission({...member,status:'suspended'},settings).allowed,false);
  assert.equal(codePermission(null,settings).allowed,false);
 });
 test('global, maintenance, connector and manual restrictions override grants',()=>{
@@ -37,7 +33,7 @@ test('denied or aborted calls cannot reach runner; permitted call returns bounde
  configure();let calls=0;const original=globalThis.fetch;
  globalThis.fetch=async()=>{calls++;return new Response(JSON.stringify({items:[{json:{result:42}}]}))};
  try{
-  await assert.rejects(executeWorkspaceCode(stranger,settings,'return items',[]),/not granted/);
+  await assert.rejects(executeWorkspaceCode(stranger,settings,'return items',[]),/disabled|paid Usage Plan/);
   const controller=new AbortController();controller.abort();
   await assert.rejects(executeWorkspaceCode(admin,settings,'return items',[],controller.signal));
   assert.equal(calls,0);

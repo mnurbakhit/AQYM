@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 source "$(dirname "$0")/common.sh"
-[[ $# == 4 && "$1" == --candidate && "$2" =~ ^[0-9a-f]{40}$ && "$3" == --apply && "$4" == --approve-additive-v6 ]] || die "Usage: upgrade.sh --candidate FULL_SHA --apply --approve-additive-v6"
+[[ $# == 4 && "$1" == --candidate && "$2" =~ ^[0-9a-f]{40}$ && "$3" == --apply && "$4" == --approve-additive-v7 ]] || die "Usage: upgrade.sh --candidate FULL_SHA --apply --approve-additive-v7"
 candidate="$2"
 require_layout
 require_no_manager
@@ -26,13 +26,13 @@ adminpass="$(env_value POSTGRES_PASSWORD "$ROOT/.a2u-db-admin.env")"
 [[ "$adminpass" =~ ^[a-f0-9]{48}$ ]] || die "Unsupported DB admin password format"
 start_named a2u-postgres
 wait_for 30 db_ready || die "Database unavailable"
-[[ "$(schema_version)" == 5 ]] || die "This migration entrypoint requires schema v5; use explicit rollback/review for other schemas"
+[[ "$(schema_version)" == 6 ]] || die "This migration entrypoint requires schema v6; use explicit rollback/review for other schemas"
 require_no_background
 if runner_enabled; then start_named a2u-runner; wait_for 20 runner_ready || die "Runner not ready"; fi
-backup="$(mktemp -d "$ROOT/backups/release-v23.XXXXXXXX")"
+backup="$(mktemp -d "$ROOT/backups/release-v24.XXXXXXXX")"
 install -m 600 "$ENV_FILE" "$backup/previous.env"
 podman inspect a2u-app > "$backup/previous-container.json"
-build="$(mktemp -d "$ROOT/backups/build-v23.XXXXXXXX")"
+build="$(mktemp -d "$ROOT/backups/build-v24.XXXXXXXX")"
 trap 'rm -rf -- "$build"' EXIT
 git -C "$repo" archive "$candidate" | tar -xf - -C "$build"
 echo "Building reviewed candidate (private log: $backup/build.log)"
@@ -75,15 +75,15 @@ grep -E "^Verified encrypted snapshot:|^Database restore" "$backup/backup.log"
 unset adminpass
 podman run --rm --pull=never --network a2u-net --cap-drop ALL --security-opt no-new-privileges --env-file "$backup/migration.env" "$newimage" node --experimental-transform-types serverMigrate.ts > "$backup/migration.log" 2>&1
 rm -f "$backup/migration.env"
-[[ "$(schema_version)" == 6 ]]
+[[ "$(schema_version)" == 7 ]]
 changed=true
 activate_env "$backup/candidate.env"
 podman rm a2u-app >/dev/null
 create_app "$newimage"
 verify_app
-printf '%s\n' "$backup" > "$ROOT/backups/.v23-last-release.new"
-chmod 600 "$ROOT/backups/.v23-last-release.new"
-/bin/mv -f "$ROOT/backups/.v23-last-release.new" "$ROOT/backups/v23-last-release"
+printf '%s\n' "$backup" > "$ROOT/backups/.v24-last-release.new"
+chmod 600 "$ROOT/backups/.v24-last-release.new"
+/bin/mv -f "$ROOT/backups/.v24-last-release.new" "$ROOT/backups/v24-last-release"
 success=true
 echo "Candidate API ready. Verify browser login and workflows before enabling boot service."
 echo "Release directory: $backup"

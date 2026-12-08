@@ -3,7 +3,7 @@ source "$(dirname "$0")/common.sh"
 [[ $# == 1 && "$1" == --provision-trusted ]] || die "Usage: background.sh --provision-trusted (creates stopped containers only)"
 require_layout;require_no_manager;lock_runtime
 require_trusted_background
-[[ "$(schema_version)" == 6 ]] || die "Schema v6 required"
+[[ "$(schema_version)" == 7 ]] || die "Schema v7 required"
 for n in a2u-worker a2u-scheduler; do
   if podman container exists "$n"; then die "$n already exists; review existing role";fi
 done

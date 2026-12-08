@@ -963,7 +963,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                   {
                     key: 'codeNodeEnabled' as const,
                     title: 'JavaScript Code Sandbox Module',
-                    desc: 'Enable the trusted-staging JavaScript sandbox. Super Admin or server-allowlisted trusted users only; public execution is not supported.',
+                    desc: 'Enable JavaScript globally. Super Admin uses trusted staging; verified paid customers require a separately approved dedicated runner.',
                   },
                   {
                     key: 'manualRunsEnabled' as const,

@@ -6,7 +6,7 @@ umask 077
 [[ "${GITHUB_ACTIONS:-}" == true && "${A2U_PODMAN_TEST:-}" == disposable && "$(id -u)" == 0 ]] || { echo "Disposable rootful CI required"; exit 2; }
 repo="$(git rev-parse --show-toplevel)"
 candidate="$(git rev-parse HEAD)"
-base=b2b2687da52cebbe3abd11cd4e3354e0f4c4c627
+base=e49fe5bf3ef09b23233c6d41381bea1ea18f08ea
 [[ ! -e /opt/a2u ]] || { echo "Refusing existing /opt/a2u"; exit 1; }
 for n in a2u-postgres a2u-app a2u-runner a2u-worker a2u-scheduler ci-unrelated-sentinel; do
   if podman container exists "$n"; then echo "Refusing existing container";exit 1;fi
@@ -62,7 +62,7 @@ unset app_password admin_password runner_token
 podman run -d --name a2u-postgres --network a2u-net --network-alias a2u-postgres --env-file "$work/pg.env" -v a2u-postgres-data:/var/lib/postgresql/data -v "$repo/deploy/postgres/10-init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro" docker.io/library/postgres:17-alpine >/dev/null
 wait_for 45 db_ready
 podman run --rm --network a2u-net --env-file "$work/migrate.env" "$oldimage" node --experimental-transform-types serverMigrate.ts >/dev/null
-[[ "$(schema_version)" == 5 ]]
+[[ "$(schema_version)" == 6 ]]
 podman run -d --name a2u-runner --network a2u-net --network-alias a2u-runner --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m --cap-drop ALL --security-opt no-new-privileges --pids-limit 64 --env-file "$work/runner.env" localhost/a2u-wasm-runner:staging >/dev/null
 wait_for 30 runner_ready
 podman run -d --name ci-unrelated-sentinel --network none --entrypoint /bin/sleep docker.io/library/postgres:17-alpine 3600 >/dev/null
@@ -90,9 +90,9 @@ restic init >/dev/null
 chown 0:0 "$ENV_FILE" /opt/a2u/.a2u-db-admin.env
 chmod 600 "$ENV_FILE" /opt/a2u/.a2u-db-admin.env
 stat -c 'fixture: %n mode=%a owner=%u' "$ENV_FILE" /opt/a2u/.a2u-db-admin.env
-echo "Old schema 5 ready; starting reviewed image migration rehearsal."
-bash deploy/runtime/upgrade.sh --candidate "$candidate" --apply --approve-additive-v6
-[[ "$(schema_version)" == 6 ]]
+echo "Old schema 6 ready; starting reviewed image migration rehearsal."
+bash deploy/runtime/upgrade.sh --candidate "$candidate" --apply --approve-additive-v7
+[[ "$(schema_version)" == 7 ]]
 verify_app
 verify_fixture(){
   python3 - "$work/account" <<'PY'
@@ -113,10 +113,10 @@ bash deploy/runtime/lifecycle.sh start
 verify_fixture
 echo "Named Podman stop/start and runner readiness: PASS"
 bash deploy/runtime/rollback.sh --last-image
-[[ "$(schema_version)" == 6 ]]
+[[ "$(schema_version)" == 7 ]]
 verify_fixture
 verify_app
 [[ "$(env_value A2U_SOURCE_COMMIT "$ENV_FILE")" == "$base" ]]
-echo "Old image rollback on retained schema 6: PASS"
+echo "Old image rollback on retained schema 7: PASS"
 restic snapshots --json | python3 -c 'import json,sys;assert len(json.load(sys.stdin))>=2'
 echo "Verified encrypted backup, disposable restore, upgrade and image rollback: PASS"

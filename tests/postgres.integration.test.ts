@@ -12,7 +12,7 @@ const q=await import('../serverQueue.ts');
 test('PostgreSQL v5 native auth, vault, atomic schedule and worker fencing',async()=>{
   await ensureMigrationsApplied();
   try{
-    const status=await getMigrationStatus();assert.equal(status.ready,true);assert.equal(status.latestVersion,6);
+    const status=await getMigrationStatus();assert.equal(status.ready,true);assert.equal(status.latestVersion,7);
     const email='test-'+crypto.randomUUID()+'@example.invalid';
     const pass='TestPassword-1234!';
     const account=await registerUser('Test Account',email,pass);

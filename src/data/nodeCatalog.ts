@@ -10,8 +10,19 @@ export const FLOW_TYPE_OPTIONS: { id: WorkflowFlowType; label: string; descripti
   { id: 'sub_workflow', label: 'Sub-Workflow', description: 'Reusable modular flow invoked by other workflows' },
 ];
 
+export type AiProviderId =
+  | 'gemini'
+  | 'openai'
+  | 'anthropic'
+  | 'groq'
+  | 'mistral'
+  | 'deepseek'
+  | 'xai'
+  | 'openrouter'
+  | 'perplexity';
+
 export const AI_MODEL_OPTIONS: {
-  provider: 'gemini' | 'openai' | 'anthropic' | 'groq' | 'mistral';
+  provider: AiProviderId;
   label: string;
   models: { id: string; label: string }[];
   requiresCredential: boolean;
@@ -30,6 +41,8 @@ export const AI_MODEL_OPTIONS: {
     label: 'OpenAI',
     requiresCredential: true,
     models: [
+      { id: 'gpt-4.1-mini', label: 'GPT-4.1 mini' },
+      { id: 'gpt-4.1', label: 'GPT-4.1' },
       { id: 'gpt-4o-mini', label: 'GPT-4o mini' },
       { id: 'gpt-4o', label: 'GPT-4o' },
       { id: 'o3-mini', label: 'o3-mini' },
@@ -45,11 +58,41 @@ export const AI_MODEL_OPTIONS: {
     ],
   },
   {
+    provider: 'deepseek',
+    label: 'DeepSeek',
+    requiresCredential: true,
+    models: [
+      { id: 'deepseek-chat', label: 'DeepSeek V3 (Chat)' },
+      { id: 'deepseek-reasoner', label: 'DeepSeek R1 (Reasoner)' },
+    ],
+  },
+  {
+    provider: 'xai',
+    label: 'xAI Grok',
+    requiresCredential: true,
+    models: [
+      { id: 'grok-3-mini', label: 'Grok 3 Mini' },
+      { id: 'grok-3', label: 'Grok 3' },
+    ],
+  },
+  {
+    provider: 'openrouter',
+    label: 'OpenRouter (Multi-Model)',
+    requiresCredential: true,
+    models: [
+      { id: 'openai/gpt-4o-mini', label: 'OpenRouter · GPT-4o mini' },
+      { id: 'anthropic/claude-3.5-sonnet', label: 'OpenRouter · Claude 3.5 Sonnet' },
+      { id: 'google/gemini-2.5-pro', label: 'OpenRouter · Gemini 2.5 Pro' },
+      { id: 'deepseek/deepseek-chat-v3-0324', label: 'OpenRouter · DeepSeek V3' },
+    ],
+  },
+  {
     provider: 'groq',
     label: 'Groq',
     requiresCredential: true,
     models: [
       { id: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B Versatile' },
+      { id: 'llama-3.1-8b-instant', label: 'Llama 3.1 8B Instant' },
       { id: 'mixtral-8x7b-32768', label: 'Mixtral 8x7B' },
     ],
   },
@@ -60,6 +103,15 @@ export const AI_MODEL_OPTIONS: {
     models: [
       { id: 'mistral-small-latest', label: 'Mistral Small' },
       { id: 'mistral-large-latest', label: 'Mistral Large' },
+    ],
+  },
+  {
+    provider: 'perplexity',
+    label: 'Perplexity Sonar',
+    requiresCredential: true,
+    models: [
+      { id: 'sonar', label: 'Sonar (Web Search)' },
+      { id: 'sonar-pro', label: 'Sonar Pro (Deep Search)' },
     ],
   },
 ];
@@ -129,8 +181,8 @@ export const NODE_CATALOG: NodeCatalogItem[] = [
   {
     type: 'ai_text',
     name: 'AI Text / LLM Chain',
-    subtitle: 'Gemini, OpenAI, Claude, Groq',
-    description: 'Generate summaries, replies, or structured JSON using Gemini 4 Hydrogen, OpenAI, Anthropic, Groq, or Mistral.',
+    subtitle: 'Gemini, OpenAI, Claude, DeepSeek, Grok',
+    description: 'Generate summaries, replies, or structured JSON using Gemini, OpenAI, Claude, DeepSeek, xAI Grok, OpenRouter, Groq, Mistral, or Perplexity.',
     category: 'ai',
     isTrigger: false,
     inputs: [{ id: 'main' }],
@@ -283,6 +335,17 @@ export const NODE_CATALOG: NodeCatalogItem[] = [
     outputs: [{ id: 'main' }],
     defaultParams: { connectionId: '', amount: '', description: '', reference: '{{ $json.reference }}' },
   })),
+  {
+    type: 'custom_payment',
+    name: 'Custom Payment',
+    subtitle: 'Create a custom gateway checkout',
+    description: 'Send a standalone payment checkout request to any custom HTTPS merchant payment connection configured in your workspace.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: { connectionId: '', amount: '', description: '', reference: '{{ $json.reference }}' },
+  },
   {
     type: 'verify_payment',
     name: 'Verify Payment',
@@ -465,6 +528,165 @@ export const NODE_CATALOG: NodeCatalogItem[] = [
       action: 'list_orders',
       storeDomain: 'your-store.myshopify.com',
       limit: 10,
+      credentialId: '',
+    },
+  },
+  {
+    type: 'whatsapp',
+    name: 'WhatsApp Business',
+    subtitle: 'Cloud API text & templates',
+    description: 'Send direct WhatsApp text or template messages to customers via Meta WhatsApp Cloud API.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      action: 'send_text',
+      phoneNumberId: '',
+      toPhone: '{{ $json.phone }}',
+      bodyText: 'Update from AQYM: {{ $json.message }}',
+      templateName: 'hello_world',
+      languageCode: 'en_US',
+      credentialId: '',
+    },
+  },
+  {
+    type: 'microsoft_teams',
+    name: 'Microsoft Teams',
+    subtitle: 'Channel bot & webhook alerts',
+    description: 'Post formatted cards and incident updates to Microsoft Teams channels via Incoming Webhook.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      webhookUrl: '',
+      title: 'AQYM Workflow Notification',
+      message: '{{ $json.summary }}',
+      themeColor: 'EA4B2B',
+    },
+  },
+  {
+    type: 'resend',
+    name: 'Resend Email',
+    subtitle: 'Developer email API',
+    description: 'Send transactional HTML or plain-text emails through Resend REST API.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      fromEmail: 'AQYM Alerts <onboarding@resend.dev>',
+      toEmail: '{{ $json.email }}',
+      subject: 'Update: {{ $json.title }}',
+      htmlBody: '<p>{{ $json.aiResponse }}</p>',
+      credentialId: '',
+    },
+  },
+  {
+    type: 'twilio',
+    name: 'Twilio SMS',
+    subtitle: 'Programmable SMS alerts',
+    description: 'Dispatch SMS notifications to any phone number using your Twilio Account SID and Auth Token.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      accountSid: '',
+      fromPhone: '',
+      toPhone: '{{ $json.phone }}',
+      body: 'Alert: {{ $json.message }}',
+      credentialId: '',
+    },
+  },
+  {
+    type: 'gitlab',
+    name: 'GitLab',
+    subtitle: 'Projects, issues & MRs',
+    description: 'Inspect GitLab projects, list merge requests, list issues, or open new issues via API v4.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      action: 'get_project',
+      baseUrl: 'https://gitlab.com',
+      projectPath: 'gitlab-org/gitlab',
+      title: 'Automated issue from AQYM',
+      description: '{{ $json.summary }}',
+      credentialId: '',
+    },
+  },
+  {
+    type: 'jira',
+    name: 'Jira Cloud',
+    subtitle: 'JQL search & create issues',
+    description: 'Query Jira issues with JQL or create project tickets via Atlassian Jira Cloud REST API v3.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      action: 'search_issues',
+      domain: 'your-team.atlassian.net',
+      jql: 'ORDER BY updated DESC',
+      projectKey: 'OPS',
+      issueType: 'Task',
+      summary: '{{ $json.title }}',
+      description: '{{ $json.description }}',
+      credentialId: '',
+    },
+  },
+  {
+    type: 'asana',
+    name: 'Asana',
+    subtitle: 'Tasks & project boards',
+    description: 'List project tasks or create assigned Asana tasks using your Personal Access Token.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      action: 'list_tasks',
+      projectId: '',
+      name: '{{ $json.title }}',
+      notes: '{{ $json.description }}',
+      credentialId: '',
+    },
+  },
+  {
+    type: 'trello',
+    name: 'Trello',
+    subtitle: 'Lists & Kanban cards',
+    description: 'Read cards on a Trello list or create new Kanban cards via Trello REST API.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      action: 'list_cards',
+      listId: '',
+      name: '{{ $json.title }}',
+      desc: '{{ $json.description }}',
+      credentialId: '',
+    },
+  },
+  {
+    type: 'zendesk',
+    name: 'Zendesk Support',
+    subtitle: 'Tickets & customer ops',
+    description: 'List recent Zendesk support tickets or file new customer escalations via Zendesk v2 API.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      action: 'list_tickets',
+      subdomain: 'your-company',
+      subject: '{{ $json.subject }}',
+      comment: '{{ $json.message }}',
+      priority: 'normal',
       credentialId: '',
     },
   },
@@ -772,6 +994,24 @@ export function getNodeSubtitleSummary(type: NodeTypeId, params: Record<string, 
       return `Sheets · ${String(params.range || 'Sheet1')}`;
     case 'shopify':
       return `Shopify · ${String(params.action || 'list_orders').replace('_', ' ')}`;
+    case 'whatsapp':
+      return `WhatsApp · ${String(params.toPhone || 'Cloud API')}`;
+    case 'microsoft_teams':
+      return `Teams · ${String(params.title || 'Webhook Bot')}`;
+    case 'resend':
+      return `Resend · ${String(params.toEmail || 'Email')}`;
+    case 'twilio':
+      return `Twilio SMS · ${String(params.toPhone || 'SMS')}`;
+    case 'gitlab':
+      return `GitLab · ${String(params.projectPath || 'Project')}`;
+    case 'jira':
+      return `Jira · ${String(params.action || 'search_issues').replace('_', ' ')}`;
+    case 'asana':
+      return `Asana · ${String(params.action || 'list_tasks').replace('_', ' ')}`;
+    case 'trello':
+      return `Trello · ${String(params.action || 'list_cards').replace('_', ' ')}`;
+    case 'zendesk':
+      return `Zendesk · ${String(params.subdomain || 'Tickets')}`;
     case 'http_request': {
       const method = String(params.method || 'GET');
       const rawUrl = String(params.url || '');

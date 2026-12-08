@@ -12,10 +12,12 @@ import {
   PauseCircle,
   Play,
   RefreshCw,
+  Save,
   ScrollText,
   Server,
   ShieldCheck,
   Sliders,
+  Smartphone,
   Sparkles,
   Trash2,
   Users,
@@ -25,6 +27,9 @@ import { useI18n } from '../i18n/I18nContext';
 import { AdminDialog } from './AdminDialog';
 import { BillingAdminView } from './BillingAdminView';
 import { UsagePlanEditor, WorkspaceLanguageEditor } from './AdminCatalogEditors';
+import { WebsiteSettingsPanel } from './WebsiteSettingsPanel';
+import { NODE_CATALOG } from '../data/nodeCatalog';
+import { checkoutNodeGateway } from '../data/billing';
 import { formatQuota } from '../data/usagePlans';
 import {
   AdminAuditEntry,
@@ -33,8 +38,11 @@ import {
   ExecutionRecord,
   PlanLimits,
   PlatformModuleSettings,
+  SmsVerificationConfig,
+  SmsVerificationProvider,
   UsagePlanDefinition,
   UsagePlanId,
+  WebsitePlatformSettings,
   WorkspaceLanguage,
   UserRole,
   UserStatus,
@@ -83,7 +91,7 @@ interface SuperAdminViewProps {
   onSettingsUpdated?: (settings: PlatformModuleSettings) => void;
 }
 
-type AdminTab = 'overview' | 'users' | 'modules' | 'workflows' | 'localization' | 'plans' | 'payments';
+type AdminTab = 'overview' | 'users' | 'website' | 'modules' | 'workflows' | 'localization' | 'plans' | 'payments';
 
 export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
   authToken,
@@ -98,10 +106,29 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [userSearch, setUserSearch] = useState('');
+  const [connectorSearch, setConnectorSearch] = useState('');
   const [banTarget, setBanTarget] = useState<{ id: string; name: string }>();
   const [banType, setBanType] = useState<'timed' | 'permanent'>('timed');
   const [banHours, setBanHours] = useState(24);
   const [auditSearch, setAuditSearch] = useState('');
+  const [smsDraft, setSmsDraft] = useState<SmsVerificationConfig & {
+    verifyMnApiKey?: string;
+    twilioAccountSid?: string;
+    twilioAuthToken?: string;
+    twilioFromPhone?: string;
+  }>({
+    enabled: false,
+    provider: 'verify_mn',
+    requireOnRegister: true,
+    requireOnLogin: false,
+    senderName: 'AQYM',
+    verifyMnBaseUrl: 'https://api.verify.mn/v1/otp/send',
+    twilioVerifyServiceSid: '',
+    verifyMnApiKey: '',
+    twilioAccountSid: '',
+    twilioAuthToken: '',
+    twilioFromPhone: '',
+  });
 
   const loadOverview = useCallback(async () => {
     setError(null);
@@ -115,6 +142,21 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
         return;
       }
       setData(json);
+      if (json.platformSettings?.smsVerification) {
+        const sv = json.platformSettings.smsVerification;
+        setSmsDraft((prev) => ({
+          ...prev,
+          enabled: Boolean(sv.enabled),
+          provider: sv.provider || 'verify_mn',
+          requireOnRegister: sv.requireOnRegister !== false,
+          requireOnLogin: Boolean(sv.requireOnLogin),
+          senderName: sv.senderName || 'AQYM',
+          verifyMnBaseUrl: sv.verifyMnBaseUrl || 'https://api.verify.mn/v1/otp/send',
+          twilioVerifyServiceSid: sv.twilioVerifyServiceSid || '',
+          hasVerifyMnKey: sv.hasVerifyMnKey,
+          hasTwilioCredentials: sv.hasTwilioCredentials,
+        }));
+      }
       if (json.platformSettings && onSettingsUpdated) {
         onSettingsUpdated({ ...json.platformSettings, supportedLanguages: json.languages });
       }
@@ -132,6 +174,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
   const handleUpdateSetting = async (patch: Partial<PlatformModuleSettings>) => {
     setBusyAction('settings');
     setNotice(null);
+    setError(null);
     try {
       const res = await fetch('/api/admin/settings', {
         method: 'PUT',
@@ -150,8 +193,51 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
       } else {
         setData((prev) => (prev ? { ...prev, platformSettings: json.settings! } : prev));
         if (onSettingsUpdated) onSettingsUpdated({ ...json.settings, supportedLanguages: data?.languages });
-        setNotice('Platform module configuration saved.');
+        setNotice('Platform configuration saved.');
       }
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSaveSmsSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusyAction('sms');
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch('/api/admin/sms-verification', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(smsDraft),
+      });
+      const json = (await res.json()) as {
+        settings?: PlatformModuleSettings;
+        smsVerification?: SmsVerificationConfig;
+        error?: string;
+      };
+      if (!res.ok) {
+        setError(json.error || 'Failed to save SMS verification settings.');
+        return;
+      }
+      setSmsDraft((prev) => ({
+        ...prev,
+        ...(json.smsVerification || {}),
+        verifyMnApiKey: '',
+        twilioAccountSid: '',
+        twilioAuthToken: '',
+        twilioFromPhone: '',
+      }));
+      if (json.settings) {
+        setData((prev) => (prev ? { ...prev, platformSettings: json.settings! } : prev));
+        if (onSettingsUpdated) onSettingsUpdated({ ...json.settings, supportedLanguages: data?.languages });
+      }
+      setNotice('SMS verification provider settings updated.');
+    } catch {
+      setError('Failed to save SMS verification settings.');
     } finally {
       setBusyAction(null);
     }
@@ -345,6 +431,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
   const tabs: { id: AdminTab; label: string; icon: React.ReactNode }[] = [
     { id: 'overview', label: t('admin.tabs.overview'), icon: <LayoutDashboard className="w-3.5 h-3.5" /> },
     { id: 'users', label: t('admin.tabs.users'), icon: <Users className="w-3.5 h-3.5" /> },
+    { id: 'website', label: 'Website & SEO', icon: <Globe className="w-3.5 h-3.5" /> },
     { id: 'modules', label: t('admin.tabs.modules'), icon: <Sliders className="w-3.5 h-3.5" /> },
     { id: 'workflows', label: t('admin.tabs.workflows'), icon: <WorkflowIcon className="w-3.5 h-3.5" /> },
     { id: 'plans', label: 'Usage Plans', icon: <Sliders className="w-3.5 h-3.5" /> },
@@ -705,134 +792,404 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
           </div>
         )}
 
-        {/* Tab 3: Platform Modules & Node Categories */}
+        {tab === 'website' && settings && (
+          <WebsiteSettingsPanel
+            settings={settings.websiteSettings as WebsitePlatformSettings}
+            busy={busyAction === 'settings'}
+            onSave={async (websiteSettings) => {
+              await handleUpdateSetting({ websiteSettings });
+            }}
+          />
+        )}
+
+        {/* Tab 3: Core Runtime, Security Modules, SMS Verification & Workflow Connectors */}
         {tab === 'modules' && settings && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <div className="p-5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] space-y-4">
-              <div className="flex items-center gap-2 text-sm font-semibold">
-                <Server className="w-4 h-4 text-[#EA4B2B]" />
-                <span>Core Runtime & Security Modules</span>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+            <div className="space-y-6">
+              <div className="p-5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] space-y-4">
+                <div className="flex items-center gap-2 text-sm font-semibold">
+                  <Server className="w-4 h-4 text-[#EA4B2B]" />
+                  <span>Core Runtime & Security Modules</span>
+                </div>
+
+                {[
+                  {
+                    key: 'registrationEnabled' as const,
+                    title: 'Public User Registration',
+                    desc: 'Allow new members to create accounts on the public homepage.',
+                  },
+                  {
+                    key: 'aiWorkflowBuilderEnabled' as const,
+                    title: 'Create Workflow with AI Studio',
+                    desc: 'Enable natural-language AI workflow generation from user or shared LLM providers.',
+                  },
+                  {
+                    key: 'twoFactorAuthEnabled' as const,
+                    title: 'Two-Factor Authenticator (TOTP)',
+                    desc: 'Allow workspace members to enable 6-digit authenticator app 2FA & backup codes.',
+                  },
+                  {
+                    key: 'ssrfProtectionEnabled' as const,
+                    title: 'SSRF Network Firewall',
+                    desc: 'Block outbound HTTP requests targeting localhost, loopback, or private LAN IP ranges.',
+                  },
+                  {
+                    key: 'strictWebhookSecretEnabled' as const,
+                    title: 'Strict Webhook Signature Enforcement',
+                    desc: 'Require a valid X-AQYM-Webhook-Secret header on every incoming webhook execution.',
+                  },
+                  {
+                    key: 'codeNodeEnabled' as const,
+                    title: 'JavaScript Code Sandbox Module',
+                    desc: 'Allow custom JavaScript Code node evaluation inside workflows and background runners.',
+                  },
+                  {
+                    key: 'manualRunsEnabled' as const,
+                    title: 'Manual Workflow Runs',
+                    desc: 'Allow interactive workflow and individual node runs from signed-in workspaces.',
+                  },
+                  {
+                    key: 'httpProxyEnabled' as const,
+                    title: 'Workspace HTTP Proxy',
+                    desc: 'Allow browser-based connector and HTTP Request calls through the AQYM API.',
+                  },
+                  {
+                    key: 'insightsCsvEnabled' as const,
+                    title: 'Insights CSV Export',
+                    desc: 'Show the CSV export action for users who can view Insights.',
+                  },
+                  {
+                    key: 'realtimeSchedulerEnabled' as const,
+                    title: 'Background Scheduler',
+                    desc: 'Execute published Schedule triggers automatically on the server.',
+                  },
+                  {
+                    key: 'webhookIngestionEnabled' as const,
+                    title: 'Webhook Trigger Ingestion',
+                    desc: 'Allow live HTTP webhooks to execute published workflows on the server.',
+                  },
+                  {
+                    key: 'aiErrorFixerEnabled' as const,
+                    title: 'AI Workflow Error Fixer',
+                    desc: 'Enable free Gemini AI root-cause diagnosis, Q&A, and auto-patching.',
+                  },
+                  {
+                    key: 'autoTranslationEnabled' as const,
+                    title: 'AI Automatic Translation Engine',
+                    desc: 'Enable Gemini translation for workspace content and language catalog drafts.',
+                  },
+                  {
+                    key: 'maintenanceMode' as const,
+                    title: 'Global Maintenance Mode',
+                    desc: 'Temporarily pause background schedulers and webhook runners across all users.',
+                  },
+                ].map((item) => {
+                  const enabled =
+                    item.key === 'maintenanceMode' || item.key === 'strictWebhookSecretEnabled'
+                      ? Boolean(settings[item.key])
+                      : settings[item.key] !== false;
+                  return (
+                    <label
+                      key={item.key}
+                      className="flex items-start justify-between gap-4 py-2.5 border-b last:border-b-0 border-slate-100 dark:border-[#202636] cursor-pointer"
+                    >
+                      <div>
+                        <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          {item.title}
+                        </div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                          {item.desc}
+                        </div>
+                      </div>
+                      <input
+                        type="checkbox"
+                        checked={enabled}
+                        disabled={busyAction === 'settings'}
+                        onChange={(e) => handleUpdateSetting({ [item.key]: e.target.checked })}
+                        className="mt-1 w-4 h-4 accent-[#EA4B2B] cursor-pointer"
+                      />
+                    </label>
+                  );
+                })}
               </div>
 
-              {[
-                {
-                  key: 'registrationEnabled' as const,
-                  title: 'Public User Registration',
-                  desc: 'Allow new members to create accounts on the AQYM homepage.',
-                },
-                {
-                  key: 'manualRunsEnabled' as const,
-                  title: 'Manual Workflow Runs',
-                  desc: 'Allow interactive workflow and individual node runs from signed-in workspaces.',
-                },
-                {
-                  key: 'httpProxyEnabled' as const,
-                  title: 'Workspace HTTP Proxy',
-                  desc: 'Allow browser-based connector and HTTP Request calls through the AQYM API.',
-                },
-                {
-                  key: 'insightsCsvEnabled' as const,
-                  title: 'Insights CSV Export',
-                  desc: 'Show the CSV export action for users who can view Insights.',
-                },
-                {
-                  key: 'realtimeSchedulerEnabled' as const,
-                  title: 'Background Scheduler',
-                  desc: 'Execute published Schedule triggers automatically on the server.',
-                },
-                {
-                  key: 'webhookIngestionEnabled' as const,
-                  title: 'Webhook Trigger Ingestion',
-                  desc: 'Allow live HTTP webhooks to execute published workflows on the server.',
-                },
-                {
-                  key: 'aiErrorFixerEnabled' as const,
-                  title: 'AI Workflow Error Fixer',
-                  desc: 'Enable free Gemini AI root-cause diagnosis, Q&A, and auto-patching.',
-                },
-                {
-                  key: 'autoTranslationEnabled' as const,
-                  title: 'AI Automatic Translation Engine',
-                  desc: 'Enable Gemini translation for workspace content and language catalog drafts.',
-                },
-                {
-                  key: 'maintenanceMode' as const,
-                  title: 'Global Maintenance Mode',
-                  desc: 'Temporarily pause background schedulers and webhook runners across all users.',
-                },
-              ].map((item) => {
-                const enabled =
-                  item.key === 'maintenanceMode'
-                    ? Boolean(settings[item.key])
-                    : settings[item.key] !== false;
-                return (
-                  <label
-                    key={item.key}
-                    className="flex items-start justify-between gap-4 py-2.5 border-b last:border-b-0 border-slate-100 dark:border-[#202636] cursor-pointer"
+              {/* SMS Verification Module (Verify.mn & Twilio) */}
+              <form
+                onSubmit={handleSaveSmsSettings}
+                className="p-5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] space-y-4"
+              >
+                <div className="flex items-center justify-between gap-2 border-b border-slate-100 dark:border-[#202636] pb-3">
+                  <div className="flex items-center gap-2 text-sm font-semibold">
+                    <Smartphone className="w-4 h-4 text-sky-500" />
+                    <span>SMS Auth Verification (Verify.mn / Twilio)</span>
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={busyAction === 'sms'}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-[#EA4B2B] hover:bg-[#D43F21] disabled:opacity-50 cursor-pointer"
                   >
-                    <div>
-                      <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                        {item.title}
-                      </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                        {item.desc}
-                      </div>
-                    </div>
+                    {busyAction === 'sms' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                    <span>Save SMS Config</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <label className="flex items-center gap-2 p-2.5 rounded-lg border border-slate-200 dark:border-[#242B3A] bg-slate-50 dark:bg-[#0D1017] text-xs cursor-pointer">
                     <input
                       type="checkbox"
-                      checked={enabled}
-                      disabled={busyAction === 'settings'}
-                      onChange={(e) => handleUpdateSetting({ [item.key]: e.target.checked })}
-                      className="mt-1 w-4 h-4 accent-[#EA4B2B] cursor-pointer"
+                      checked={smsDraft.enabled}
+                      onChange={(e) => setSmsDraft((p) => ({ ...p, enabled: e.target.checked }))}
+                      className="w-4 h-4 accent-[#EA4B2B]"
                     />
+                    <span className="font-medium">Enable SMS Auth</span>
                   </label>
-                );
-              })}
+                  <label className="flex items-center gap-2 p-2.5 rounded-lg border border-slate-200 dark:border-[#242B3A] bg-slate-50 dark:bg-[#0D1017] text-xs cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={smsDraft.requireOnRegister}
+                      onChange={(e) => setSmsDraft((p) => ({ ...p, requireOnRegister: e.target.checked }))}
+                      className="w-4 h-4 accent-[#EA4B2B]"
+                    />
+                    <span className="font-medium">Verify on Register</span>
+                  </label>
+                  <label className="flex items-center gap-2 p-2.5 rounded-lg border border-slate-200 dark:border-[#242B3A] bg-slate-50 dark:bg-[#0D1017] text-xs cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={smsDraft.requireOnLogin}
+                      onChange={(e) => setSmsDraft((p) => ({ ...p, requireOnLogin: e.target.checked }))}
+                      className="w-4 h-4 accent-[#EA4B2B]"
+                    />
+                    <span className="font-medium">Verify on Login</span>
+                  </label>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                      Active SMS Provider
+                    </label>
+                    <select
+                      value={smsDraft.provider}
+                      onChange={(e) =>
+                        setSmsDraft((p) => ({ ...p, provider: e.target.value as SmsVerificationProvider }))
+                      }
+                      className="w-full px-3 py-2 text-xs rounded-lg bg-slate-50 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D]"
+                    >
+                      <option value="verify_mn">Verify.mn OTP API (Mongolia)</option>
+                      <option value="twilio">Twilio SMS / Verify API (Global)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                      SMS Brand / Sender Name
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={32}
+                      value={smsDraft.senderName || ''}
+                      onChange={(e) => setSmsDraft((p) => ({ ...p, senderName: e.target.value }))}
+                      placeholder="AQYM"
+                      className="w-full px-3 py-2 text-xs rounded-lg bg-slate-50 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D]"
+                    />
+                  </div>
+                </div>
+
+                {smsDraft.provider === 'verify_mn' ? (
+                  <div className="p-3.5 rounded-lg border border-slate-200 dark:border-[#242B3A] bg-slate-50/70 dark:bg-[#0D1017] space-y-3">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold">Verify.mn Gateway Credentials</span>
+                      <span className={smsDraft.hasVerifyMnKey ? 'text-emerald-600 dark:text-emerald-400 font-medium' : 'text-amber-600 dark:text-amber-400'}>
+                        {smsDraft.hasVerifyMnKey ? 'API Key configured' : 'API Key required'}
+                      </span>
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-500 mb-1">Verify.mn Endpoint URL (HTTPS)</label>
+                      <input
+                        type="url"
+                        value={smsDraft.verifyMnBaseUrl || ''}
+                        onChange={(e) => setSmsDraft((p) => ({ ...p, verifyMnBaseUrl: e.target.value }))}
+                        placeholder="https://api.verify.mn/v1/otp/send"
+                        className="w-full px-3 py-1.5 text-xs rounded-lg bg-white dark:bg-[#141821] border border-slate-200 dark:border-[#262D3D]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-500 mb-1">
+                        Verify.mn API Key (leave blank to keep existing key)
+                      </label>
+                      <input
+                        type="password"
+                        autoComplete="new-password"
+                        value={smsDraft.verifyMnApiKey || ''}
+                        onChange={(e) => setSmsDraft((p) => ({ ...p, verifyMnApiKey: e.target.value }))}
+                        placeholder={smsDraft.hasVerifyMnKey ? '•••••••••••• (saved in .env)' : 'Enter Verify.mn API key'}
+                        className="w-full px-3 py-1.5 text-xs rounded-lg bg-white dark:bg-[#141821] border border-slate-200 dark:border-[#262D3D]"
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-3.5 rounded-lg border border-slate-200 dark:border-[#242B3A] bg-slate-50/70 dark:bg-[#0D1017] space-y-3">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-semibold">Twilio SMS / Verify Credentials</span>
+                      <span className={smsDraft.hasTwilioCredentials ? 'text-emerald-600 dark:text-emerald-400 font-medium' : 'text-amber-600 dark:text-amber-400'}>
+                        {smsDraft.hasTwilioCredentials ? 'Configured' : 'SID & Token required'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] text-slate-500 mb-1">Account SID</label>
+                        <input
+                          type="password"
+                          autoComplete="new-password"
+                          value={smsDraft.twilioAccountSid || ''}
+                          onChange={(e) => setSmsDraft((p) => ({ ...p, twilioAccountSid: e.target.value }))}
+                          placeholder={smsDraft.hasTwilioCredentials ? 'AC•••••••• (saved)' : 'ACxxxxxxxxxxxxxxxx'}
+                          className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-white dark:bg-[#141821] border border-slate-200 dark:border-[#262D3D]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-slate-500 mb-1">Auth Token</label>
+                        <input
+                          type="password"
+                          autoComplete="new-password"
+                          value={smsDraft.twilioAuthToken || ''}
+                          onChange={(e) => setSmsDraft((p) => ({ ...p, twilioAuthToken: e.target.value }))}
+                          placeholder={smsDraft.hasTwilioCredentials ? '•••••••• (saved)' : 'Auth token'}
+                          className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-white dark:bg-[#141821] border border-slate-200 dark:border-[#262D3D]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-slate-500 mb-1">Verify Service SID (recommended)</label>
+                        <input
+                          type="text"
+                          value={smsDraft.twilioVerifyServiceSid || ''}
+                          onChange={(e) => setSmsDraft((p) => ({ ...p, twilioVerifyServiceSid: e.target.value }))}
+                          placeholder="VAxxxxxxxxxxxxxxxx"
+                          className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-white dark:bg-[#141821] border border-slate-200 dark:border-[#262D3D]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] text-slate-500 mb-1">From Phone (if no Verify SID)</label>
+                        <input
+                          type="text"
+                          value={smsDraft.twilioFromPhone || ''}
+                          onChange={(e) => setSmsDraft((p) => ({ ...p, twilioFromPhone: e.target.value }))}
+                          placeholder="+15005550006"
+                          className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-white dark:bg-[#141821] border border-slate-200 dark:border-[#262D3D]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </form>
             </div>
 
-            <div className="p-5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] space-y-4">
-              <div className="flex items-center gap-2 text-sm font-semibold">
-                <Database className="w-4 h-4 text-emerald-500" />
-                <span>Workflow Connector Categories</span>
-              </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                Toggle which node categories appear in the AQYM Node Palette for workspace builders.
-              </p>
+            <div className="space-y-6">
+              <div className="p-5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] space-y-4">
+                <div className="flex items-center gap-2 text-sm font-semibold">
+                  <Database className="w-4 h-4 text-emerald-500" />
+                  <span>Workflow Connector Categories</span>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Toggle which node categories appear in the Node Palette and AI Workflow Builder.
+                </p>
 
-              {(
-                [
-                  ['trigger', 'Triggers (Manual, Webhook, Schedule)'],
-                  ['ai', 'AI Models (Gemini, OpenAI, Claude, Groq)'],
-                  ['integration', 'Third-Party Connectors (Telegram, Slack, HubSpot, Shopify...)'],
-                  ['network', 'HTTP Request & Webhooks'],
-                  ['transform', 'Data Transforms (Code JS, Edit Fields, Aggregate)'],
-                  ['flow', 'Flow Control (IF, Switch, Loop, Parallel Fork, Error Guard)'],
-                  ['utility', 'Canvas Documentation (Sticky Notes)'],
-                ] as const
-              ).map(([catKey, label]) => (
-                <label
-                  key={catKey}
-                  className="flex items-center justify-between gap-3 py-2 border-b last:border-b-0 border-slate-100 dark:border-[#202636] cursor-pointer"
-                >
-                  <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
-                    {label}
+                {(
+                  [
+                    ['trigger', 'Triggers (Manual, Webhook, Schedule, Payment)'],
+                    ['ai', 'AI Models (Gemini, OpenAI, Claude, DeepSeek, Grok, Groq)'],
+                    ['integration', 'Workflow Connectors (Telegram, WhatsApp, Teams, Jira, QPay...)'],
+                    ['network', 'HTTP Request & Webhooks'],
+                    ['transform', 'Data Transforms (Code JS, Edit Fields, Aggregate)'],
+                    ['flow', 'Flow Control (IF, Switch, Loop, Parallel Fork, Error Guard)'],
+                    ['utility', 'Canvas Documentation (Sticky Notes)'],
+                  ] as const
+                ).map(([catKey, label]) => (
+                  <label
+                    key={catKey}
+                    className="flex items-center justify-between gap-3 py-2 border-b last:border-b-0 border-slate-100 dark:border-[#202636] cursor-pointer"
+                  >
+                    <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                      {label}
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={settings.enabledCategories[catKey]}
+                      disabled={busyAction === 'settings'}
+                      onChange={(e) =>
+                        handleUpdateSetting({
+                          enabledCategories: {
+                            ...settings.enabledCategories,
+                            [catKey]: e.target.checked,
+                          },
+                        })
+                      }
+                      className="w-4 h-4 accent-[#EA4B2B] cursor-pointer"
+                    />
+                  </label>
+                ))}
+              </div>
+
+              {/* Granular Individual Workflow Connectors */}
+              <div className="p-5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] space-y-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-sm font-semibold">
+                    <WorkflowIcon className="w-4 h-4 text-[#EA4B2B]" />
+                    <span>Workflow Connectors Access Control</span>
+                  </div>
+                  <span className="text-[11px] text-slate-500 tabular-nums">
+                    {(settings.disabledConnectorTypes ?? []).length} disabled
                   </span>
-                  <input
-                    type="checkbox"
-                    checked={settings.enabledCategories[catKey]}
-                    disabled={busyAction === 'settings'}
-                    onChange={(e) =>
-                      handleUpdateSetting({
-                        enabledCategories: {
-                          ...settings.enabledCategories,
-                          [catKey]: e.target.checked,
-                        },
-                      })
-                    }
-                    className="w-4 h-4 accent-[#EA4B2B] cursor-pointer"
-                  />
-                </label>
-              ))}
+                </div>
+
+                <input
+                  type="search"
+                  placeholder="Search connectors (Telegram, QPay, OpenAI, Jira...)"
+                  value={connectorSearch}
+                  onChange={(e) => setConnectorSearch(e.target.value)}
+                  className="w-full px-3 py-1.5 text-xs rounded-lg bg-slate-50 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D]"
+                />
+
+                <div className="max-h-96 overflow-y-auto divide-y divide-slate-100 dark:divide-[#202636] border border-slate-100 dark:border-[#202636] rounded-lg">
+                  {NODE_CATALOG.filter(
+                    (n) =>
+                      n.type !== 'payment_checkout' &&
+                      !checkoutNodeGateway(n.type) &&
+                      (`${n.name} ${n.subtitle} ${n.category}`
+                        .toLowerCase()
+                        .includes(connectorSearch.trim().toLowerCase()))
+                  ).map((node) => {
+                    const disabledSet = new Set(settings.disabledConnectorTypes ?? []);
+                    const isEnabled = !disabledSet.has(node.type);
+                    return (
+                      <label
+                        key={node.type}
+                        className="flex items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-slate-50 dark:hover:bg-[#191F2C] cursor-pointer"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            {node.name}
+                          </div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                            {node.category.toUpperCase()} · {node.subtitle}
+                          </div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={isEnabled}
+                          disabled={busyAction === 'settings'}
+                          onChange={(e) => {
+                            const nextSet = new Set(settings.disabledConnectorTypes ?? []);
+                            if (e.target.checked) nextSet.delete(node.type);
+                            else nextSet.add(node.type);
+                            handleUpdateSetting({ disabledConnectorTypes: [...nextSet] });
+                          }}
+                          className="w-4 h-4 accent-[#EA4B2B] cursor-pointer shrink-0"
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
           </div>
         )}

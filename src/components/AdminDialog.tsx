@@ -2,10 +2,11 @@ import { useEffect, useId, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { X } from 'lucide-react';
 
-export function AdminDialog({ title, subtitle, busy, onClose, children }: {
+export function AdminDialog({ title, subtitle, busy, wide, onClose, children }: {
   title: string;
   subtitle?: string;
   busy?: boolean;
+  wide?: boolean;
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -21,7 +22,7 @@ export function AdminDialog({ title, subtitle, busy, onClose, children }: {
   return (
     <dialog ref={ref} aria-labelledby={titleId}
       onCancel={(event) => { event.preventDefault(); if (!busy) onClose(); }}
-      className="fixed inset-0 m-auto max-h-[90dvh] w-[calc(100%-1.5rem)] max-w-2xl overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-2xl backdrop:bg-black/55 backdrop:backdrop-blur-[2px] dark:border-[#283042] dark:bg-[#141821] dark:text-slate-100">
+      className={`fixed inset-0 m-auto max-h-[90dvh] w-[calc(100%-1.5rem)] ${wide ? 'max-w-4xl' : 'max-w-2xl'} overflow-hidden rounded-2xl border border-slate-200 bg-white text-slate-900 shadow-2xl backdrop:bg-black/55 backdrop:backdrop-blur-[2px] dark:border-[#283042] dark:bg-[#141821] dark:text-slate-100`}>
       <div className="flex max-h-[90dvh] flex-col">
         <header className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-200 px-5 py-4 dark:border-[#262D3D]">
           <div>

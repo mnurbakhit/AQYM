@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   BarChart3,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   FolderKanban,
@@ -24,21 +25,24 @@ import {
   Sparkles,
   Sun,
   Terminal,
+  UserCheck,
   Workflow as WorkflowIcon,
 } from 'lucide-react';
 import { AiErrorFixModal } from './components/AiErrorFixModal';
 import { useSupportEvents } from './utils/useSupportEvents';
 import { SupportView } from './components/SupportView';
 import { AiUsageSidebarCard } from './components/AiUsageSidebarCard';
+import { AiWorkflowBuilderView } from './components/AiWorkflowBuilderView';
 import { AqymHomePage } from './components/AqymHomePage';
 import { AuthModal } from './components/AuthModal';
-import type { Gateway } from './data/billing';
+import type { WorkspaceGateway } from './data/billing';
 import { CredentialsView } from './components/CredentialsView';
 import { ExecutionsView } from './components/ExecutionsView';
 import { InsightsView } from './components/InsightsView';
 import { LanguageSelector } from './components/LanguageSelector';
 import { NodeInspectorModal } from './components/NodeInspectorModal';
 import { NodePaletteDialog } from './components/NodePaletteDialog';
+import { ProfileView } from './components/ProfileView';
 import { SuperAdminView } from './components/SuperAdminView';
 import { TemplatesView } from './components/TemplatesView';
 import { WorkflowCanvas } from './components/WorkflowCanvas';
@@ -50,6 +54,7 @@ import { resolvePlanLimits } from './data/usagePlans';
 import { executeWorkflow } from './engine/executor';
 import { useI18n } from './i18n/I18nContext';
 import { setApiSessionToken } from './utils/apiClient';
+import { applySiteBrandingToDocument, isSafeBrowserAssetUrl } from './utils/siteBranding';
 import {
   AiFixResult,
   AppLocale,
@@ -72,11 +77,13 @@ import { applyAiFixToWorkflow, validateWorkflowIssues } from './utils/workflowVa
 type MainSection =
   | 'editor'
   | 'workflows'
+  | 'ai_builder'
   | 'templates'
   | 'executions'
   | 'insights'
   | 'credentials'
   | 'support'
+  | 'profile'
   | 'super_admin';
 type EditorSubTab = 'canvas' | 'executions';
 
@@ -139,7 +146,7 @@ export default function App() {
   // Canvas & Execution states
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [inspectorNodeId, setInspectorNodeId] = useState<string | null>(null);
-  const [paymentConnectionOrigin, setPaymentConnectionOrigin] = useState<{ gateway: Gateway; nodeId: string; workflowId: string }>();
+  const [paymentConnectionOrigin, setPaymentConnectionOrigin] = useState<{ gateway: WorkspaceGateway; nodeId: string; workflowId: string }>();
   const [isExecuting, setIsExecuting] = useState(false);
   const [activeRunningNodeId, setActiveRunningNodeId] = useState<string | null>(null);
   const [nodeResults, setNodeResults] = useState<Record<string, NodeExecutionResult>>({});
@@ -187,6 +194,7 @@ export default function App() {
     if (platformSettings.supportedLanguages) {
       configureLanguages(platformSettings.supportedLanguages, platformSettings.defaultLanguage);
     }
+    applySiteBrandingToDocument(platformSettings.websiteSettings);
   }, [platformSettings, configureLanguages]);
 
   useEffect(() => {
@@ -791,6 +799,8 @@ export default function App() {
       mode: targetNodeId ? 'single_node' : 'manual',
       targetNodeId,
       webhookPayload: webhookOverride,
+      disabledConnectorTypes: platformSettings?.disabledConnectorTypes,
+      codeNodeEnabled: platformSettings?.codeNodeEnabled,
       signal,
       onNodeStart: (nodeId) => {
         setActiveRunningNodeId(nodeId);
@@ -1152,6 +1162,7 @@ export default function App() {
       icon: <FolderKanban className="w-4 h-4" />,
       badge: workflows.length,
     },
+    { id: 'ai_builder', label: t('nav.ai_builder'), icon: <Sparkles className="w-4 h-4" /> },
     { id: 'templates', label: t('nav.templates'), icon: <LayoutTemplate className="w-4 h-4" /> },
     {
       id: 'executions',
@@ -1162,6 +1173,7 @@ export default function App() {
     { id: 'insights', label: t('nav.insights'), icon: <BarChart3 className="w-4 h-4" /> },
     { id: 'credentials', label: t('nav.credentials'), icon: <KeyRound className="w-4 h-4" /> },
     { id: 'support', label: currentUser?.role === 'super_admin' ? 'Support Inbox' : 'Support', icon: <Headphones className="w-4 h-4" />, badge: newSupportTickets || undefined },
+    { id: 'profile', label: t('nav.profile'), icon: <UserCheck className="w-4 h-4" /> },
     ...(currentUser?.role === 'super_admin'
       ? [
           {
@@ -1180,6 +1192,8 @@ export default function App() {
         <AqymHomePage
           currentUser={currentUser}
           authToken={authToken}
+          websiteSettings={platformSettings?.websiteSettings}
+          disabledConnectorTypes={platformSettings?.disabledConnectorTypes}
           onBillingAuth={(mode) => { setBillingAuth(true); setAuthModalState({ open: true, mode }); }}
           onTestPlanChanged={({ plan, limits }) => {
             setCurrentUser((user) => user ? { ...user, plan: plan.id } : user);
@@ -1218,26 +1232,36 @@ export default function App() {
           {/* Brand */}
           <div className="h-14 px-3.5 border-b border-slate-200 dark:border-[#242B3A] flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
-              <svg
-                viewBox="0 0 28 28"
-                className="w-7 h-7 shrink-0"
-                fill="none"
-                aria-hidden="true"
-              >
-                <rect width="28" height="28" rx="7" fill="#EA4B2B" />
-                <circle cx="8.5" cy="14" r="2.75" fill="#FFFFFF" />
-                <circle cx="19.5" cy="9" r="2.5" fill="#FFFFFF" />
-                <circle cx="19.5" cy="19" r="2.5" fill="#FFFFFF" />
-                <path
-                  d="M11 14H14.5C15.5 14 15.5 9 17 9M11 14H14.5C15.5 14 15.5 19 17 19"
-                  stroke="#FFFFFF"
-                  strokeWidth="1.8"
-                  strokeLinecap="round"
+              {platformSettings?.websiteSettings?.showLogo !== false &&
+              isSafeBrowserAssetUrl(platformSettings?.websiteSettings?.logoUrl) ? (
+                <img
+                  src={isSafeBrowserAssetUrl(platformSettings?.websiteSettings?.logoUrl)}
+                  alt={platformSettings?.websiteSettings?.platformName || t('brand.name')}
+                  referrerPolicy="no-referrer"
+                  className="w-7 h-7 rounded-md object-contain shrink-0"
                 />
-              </svg>
+              ) : (
+                <svg
+                  viewBox="0 0 28 28"
+                  className="w-7 h-7 shrink-0"
+                  fill="none"
+                  aria-hidden="true"
+                >
+                  <rect width="28" height="28" rx="7" fill="#EA4B2B" />
+                  <circle cx="8.5" cy="14" r="2.75" fill="#FFFFFF" />
+                  <circle cx="19.5" cy="9" r="2.5" fill="#FFFFFF" />
+                  <circle cx="19.5" cy="19" r="2.5" fill="#FFFFFF" />
+                  <path
+                    d="M11 14H14.5C15.5 14 15.5 9 17 9M11 14H14.5C15.5 14 15.5 19 17 19"
+                    stroke="#FFFFFF"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              )}
               {!sidebarCollapsed && (
                 <span className="text-base font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap truncate">
-                  {t('brand.name')}
+                  {platformSettings?.websiteSettings?.platformName?.trim() || t('brand.name')}
                 </span>
               )}
             </div>
@@ -1290,17 +1314,37 @@ export default function App() {
         <div className="pt-2 border-t border-slate-200 dark:border-[#242B3A]">
           <div className="px-2.5 pb-2">
             <div className={`flex items-center gap-2 rounded-lg border border-slate-200 px-2 py-1.5 dark:border-[#242B3A] ${sidebarCollapsed ? 'justify-center' : 'justify-between'}`}>
-              {!sidebarCollapsed && <span className="truncate text-xs font-semibold" title={currentUser.name}>{currentUser.name}</span>}
               <button
                 type="button"
-                onClick={handleSignOut}
-                aria-label={t('auth.signout')}
-                title={sidebarCollapsed ? `${currentUser.name} · ${t('auth.signout')}` : t('auth.signout')}
-                className="inline-flex shrink-0 items-center gap-1 rounded-md p-1.5 text-[11px] text-slate-500 hover:bg-slate-100 hover:text-red-600 dark:hover:bg-slate-800"
+                onClick={() => setSection('profile')}
+                title="Open Profile & 2FA Settings"
+                className="flex items-center gap-2 min-w-0 text-left hover:text-[#EA4B2B] transition-colors cursor-pointer"
               >
-                <LogOut className="h-3.5 w-3.5" />
-                {!sidebarCollapsed && <span>{t('auth.signout')}</span>}
+                {isSafeBrowserAssetUrl(currentUser.avatarUrl) ? (
+                  <img
+                    src={isSafeBrowserAssetUrl(currentUser.avatarUrl)}
+                    alt={currentUser.name}
+                    referrerPolicy="no-referrer"
+                    className="w-6 h-6 rounded-md object-cover shrink-0 border border-slate-200 dark:border-[#2B3242]"
+                  />
+                ) : (
+                  <span className="w-6 h-6 rounded-md bg-[#EA4B2B]/12 text-[#EA4B2B] flex items-center justify-center text-[10px] font-bold shrink-0">
+                    {currentUser.name.trim().slice(0, 2).toUpperCase()}
+                  </span>
+                )}
+                {!sidebarCollapsed && <span className="truncate text-xs font-semibold">{currentUser.name}</span>}
               </button>
+              {!sidebarCollapsed && (
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  aria-label={t('auth.signout')}
+                  title={t('auth.signout')}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md p-1.5 text-[11px] text-slate-500 hover:bg-slate-100 hover:text-red-600 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
           </div>
 
@@ -1335,6 +1379,17 @@ export default function App() {
               )}
               {!sidebarCollapsed && <span>{darkMode ? 'Light Theme' : 'Dark Theme'}</span>}
             </button>
+            {sidebarCollapsed && (
+              <button
+                type="button"
+                onClick={handleSignOut}
+                aria-label={t('auth.signout')}
+                title={t('auth.signout')}
+                className="w-full flex items-center justify-center px-3 py-2 rounded-lg text-xs font-medium text-slate-500 hover:text-red-600 hover:bg-slate-100 dark:hover:bg-[#191F2C] transition-colors cursor-pointer"
+              >
+                <LogOut className="w-4 h-4 shrink-0" />
+              </button>
+            )}
           </div>
         </div>
       </aside>
@@ -1399,26 +1454,15 @@ export default function App() {
                   </button>
                 )}
 
-                <div className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-100 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D]">
-                  <GitBranch className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                  <select
-                    value={activeWorkflow.flowType || 'standard'}
-                    onChange={(e) =>
-                      updateActiveWorkflow((wf) => ({
-                        ...wf,
-                        flowType: e.target.value as WorkflowFlowType,
-                      }))
-                    }
-                    title="Workflow flow type"
-                    className="text-xs font-medium bg-transparent text-slate-700 dark:text-slate-300 focus:outline-none cursor-pointer"
-                  >
-                    {FLOW_TYPE_OPTIONS.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <PipelineFlowDropdown
+                  value={activeWorkflow.flowType || 'standard'}
+                  onChange={(nextType) =>
+                    updateActiveWorkflow((wf) => ({
+                      ...wf,
+                      flowType: nextType,
+                    }))
+                  }
+                />
               </div>
 
               {/* Center: Canvas / Executions Sub-tabs */}
@@ -1629,6 +1673,8 @@ export default function App() {
                     onClose={() => setPaletteState({ open: false })}
                     onSelectNode={handleAddNode}
                     enabledCategories={platformSettings?.enabledCategories}
+                    disabledConnectorTypes={platformSettings?.disabledConnectorTypes}
+                    codeNodeEnabled={platformSettings?.codeNodeEnabled}
                     contextHint={
                       paletteState.connectFrom
                         ? paletteState.atPosition ? 'Places and connects the node at the drop location' : 'Connects automatically from selected output'
@@ -1755,6 +1801,43 @@ export default function App() {
           />
         )}
 
+        {section === 'ai_builder' && (
+          <AiWorkflowBuilderView
+            authToken={authToken}
+            credentials={credentials}
+            disabledConnectorTypes={platformSettings?.disabledConnectorTypes}
+            builderEnabled={platformSettings?.aiWorkflowBuilderEnabled !== false}
+            workflowsCount={workflows.length}
+            maxWorkflows={userLimits.maxWorkflows}
+            onUpgradePlan={() => setSection('insights')}
+            onOpenGeneratedWorkflow={(wf) => {
+              if (userLimits.maxWorkflows > 0 && workflows.length >= userLimits.maxWorkflows) {
+                setRunNotice({
+                  type: 'error',
+                  text: `Workflow limit reached (${workflows.length}/${userLimits.maxWorkflows}). Upgrade your plan in Insights.`,
+                });
+                setSection('insights');
+                return;
+              }
+              const stamped: Workflow = {
+                ...wf,
+                createdByUserId: wf.createdByUserId || currentUser?.id,
+                createdByName: wf.createdByName || currentUser?.name,
+                createdByEmail: wf.createdByEmail || currentUser?.email,
+              };
+              setWorkflows((prev) => [stamped, ...prev]);
+              setActiveWorkflowId(stamped.id);
+              setNodeResults({});
+              setRunNotice({
+                type: 'success',
+                text: `Created "${stamped.name}" with AI. Review parameters and click Test Workflow.`,
+              });
+              setSection('editor');
+              setEditorSubTab('canvas');
+            }}
+          />
+        )}
+
         {section === 'templates' && (
           <TemplatesView onCloneTemplate={handleCloneTemplate} />
         )}
@@ -1826,6 +1909,17 @@ export default function App() {
 
         {section === 'support' && authToken && <SupportView key={authToken} authToken={authToken} isSuperAdmin={currentUser.role === 'super_admin'} {...supportEvents} />}
 
+        {section === 'profile' && authToken && (
+          <ProfileView
+            authToken={authToken}
+            currentUser={currentUser}
+            twoFactorModuleEnabled={platformSettings?.twoFactorAuthEnabled !== false}
+            smsEnabled={platformSettings?.smsVerification?.enabled}
+            smsProvider={platformSettings?.smsVerification?.provider}
+            onUserUpdated={(updatedUser) => setCurrentUser(updatedUser)}
+          />
+        )}
+
         {section === 'super_admin' && authToken && currentUser.role === 'super_admin' && (
           <SuperAdminView
             authToken={authToken}
@@ -1894,3 +1988,92 @@ export default function App() {
     </div>
   );
 }
+
+const PipelineFlowDropdown: React.FC<{
+  value: WorkflowFlowType;
+  onChange: (value: WorkflowFlowType) => void;
+}> = ({ value, onChange }) => {
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const activeOption = FLOW_TYPE_OPTIONS.find((o) => o.id === value) || FLOW_TYPE_OPTIONS[0];
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open]);
+
+  return (
+    <div ref={containerRef} className="relative hidden lg:block">
+      <button
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        title="Workflow flow type"
+        className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+          open
+            ? 'border-[#EA4B2B] bg-[#EA4B2B]/8 text-slate-900 dark:text-white'
+            : 'border-slate-200 dark:border-[#262D3D] bg-slate-100/90 dark:bg-[#0D1017] text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-[#364057]'
+        }`}
+      >
+        <GitBranch className="w-3.5 h-3.5 text-[#EA4B2B] shrink-0" />
+        <span>{activeOption.label}</span>
+        <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+
+      {open && (
+        <div
+          role="listbox"
+          aria-label="Pipeline architecture style"
+          className="absolute left-0 top-full mt-2 w-72 rounded-xl border border-slate-200 dark:border-[#2A3245] bg-white dark:bg-[#141821] shadow-2xl p-1.5 z-50 space-y-0.5"
+        >
+          <div className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+            Pipeline Flow Style
+          </div>
+          {FLOW_TYPE_OPTIONS.map((opt) => {
+            const selected = opt.id === activeOption.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="option"
+                aria-selected={selected}
+                onClick={() => {
+                  onChange(opt.id);
+                  setOpen(false);
+                }}
+                className={`w-full text-left px-2.5 py-2 rounded-lg flex items-start justify-between gap-2.5 transition-colors cursor-pointer ${
+                  selected
+                    ? 'bg-[#EA4B2B]/12 text-[#EA4B2B]'
+                    : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1D2332]'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="text-xs font-semibold leading-snug">{opt.label}</div>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug mt-0.5">
+                    {opt.description}
+                  </div>
+                </div>
+                {selected && <Check className="w-3.5 h-3.5 text-[#EA4B2B] shrink-0 mt-0.5" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+};
+

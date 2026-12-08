@@ -32,7 +32,16 @@ export type NodeTypeId =
   | 'hubspot'
   | 'linear'
   | 'telegram'
+  | 'whatsapp'
+  | 'microsoft_teams'
   | 'sendgrid'
+  | 'resend'
+  | 'twilio'
+  | 'gitlab'
+  | 'jira'
+  | 'asana'
+  | 'trello'
+  | 'zendesk'
   | 'google_sheets'
   | 'shopify'
   | 'http_request'
@@ -310,7 +319,71 @@ export interface AuthUser {
   plan?: UsagePlanId | null;
   customLimits?: Partial<PlanLimits>;
   preferredLocale?: AppLocale;
+  avatarUrl?: string;
+  phone?: string;
+  phoneVerified?: boolean;
+  jobTitle?: string;
+  bio?: string;
+  twoFactorEnabled?: boolean;
   createdAt: string;
+}
+
+export interface AboutHighlightItem {
+  title: string;
+  description: string;
+}
+
+export interface WebsitePlatformSettings {
+  platformName: string;
+  siteTitle: string;
+  logoUrl: string;
+  faviconUrl: string;
+  heroImageUrl: string;
+  pipelineImageUrl: string;
+  seoDescription: string;
+  seoKeywords: string;
+  ogImageUrl: string;
+  contactEmail: string;
+  contactPhone: string;
+  contactAddress: string;
+  footerText: string;
+  companyMission: string;
+  aboutHeadline: string;
+  aboutSubtitle: string;
+  aboutStory: string;
+  aboutFoundedYear: string;
+  aboutHeadquarters: string;
+  aboutTeamNote: string;
+  aboutImageUrl: string;
+  aboutHighlights: AboutHighlightItem[];
+  showLogo: boolean;
+  showFavicon: boolean;
+  showHeroImage: boolean;
+  showPipelineImage: boolean;
+  showSeoMeta: boolean;
+  showContactInfo: boolean;
+  showCompanyMission: boolean;
+  showAboutPage: boolean;
+  showAboutImage: boolean;
+  showMetrics: boolean;
+  showCapabilities: boolean;
+  showIntegrations: boolean;
+  showPlans: boolean;
+  showLanguageSwitcher: boolean;
+}
+
+export type SmsVerificationProvider = 'verify_mn' | 'twilio';
+
+export interface SmsVerificationConfig {
+  enabled: boolean;
+  provider: SmsVerificationProvider;
+  requireOnRegister: boolean;
+  requireOnLogin: boolean;
+  senderName?: string;
+  verifyMnBaseUrl?: string;
+  twilioVerifyServiceSid?: string;
+  hasVerifyMnKey?: boolean;
+  hasTwilioCredentials?: boolean;
 }
 
 export interface PlatformModuleSettings {
@@ -318,11 +391,17 @@ export interface PlatformModuleSettings {
   manualRunsEnabled?: boolean;
   httpProxyEnabled?: boolean;
   insightsCsvEnabled?: boolean;
+  aiWorkflowBuilderEnabled?: boolean;
+  ssrfProtectionEnabled?: boolean;
+  strictWebhookSecretEnabled?: boolean;
+  twoFactorAuthEnabled?: boolean;
+  codeNodeEnabled?: boolean;
   realtimeSchedulerEnabled: boolean;
   webhookIngestionEnabled: boolean;
   aiErrorFixerEnabled: boolean;
   autoTranslationEnabled: boolean;
   maintenanceMode: boolean;
+  disabledConnectorTypes?: string[];
   enabledCategories: {
     trigger: boolean;
     ai: boolean;
@@ -332,6 +411,8 @@ export interface PlatformModuleSettings {
     flow: boolean;
     utility: boolean;
   };
+  websiteSettings?: WebsitePlatformSettings;
+  smsVerification?: SmsVerificationConfig;
   supportedLanguages?: WorkspaceLanguage[];
   defaultLanguage: AppLocale;
   customPlans?: UsagePlanDefinition[];

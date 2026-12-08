@@ -206,7 +206,7 @@ export function validateWorkflowIssues(
       }
     }
 
-    if (node.type === 'slack_webhook' || node.type === 'discord') {
+    if (node.type === 'slack_webhook' || node.type === 'discord' || node.type === 'microsoft_teams') {
       if (!String(params.webhookUrl || '').trim() && !String(params.credentialId || '').trim()) {
         issues.push({
           id: `hook_url_${node.id}`,

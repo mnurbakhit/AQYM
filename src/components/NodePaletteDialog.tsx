@@ -12,6 +12,8 @@ interface NodePaletteDialogProps {
   onSelectNode: (type: NodeTypeId) => void;
   contextHint?: string;
   enabledCategories?: Record<NodeCategory, boolean>;
+  disabledConnectorTypes?: string[];
+  codeNodeEnabled?: boolean;
 }
 
 const CATEGORY_LABELS: { id: 'all' | NodeCategory; label: string }[] = [
@@ -31,14 +33,19 @@ export const NodePaletteDialog: React.FC<NodePaletteDialogProps> = ({
   onSelectNode,
   contextHint,
   enabledCategories,
+  disabledConnectorTypes = [],
+  codeNodeEnabled = true,
 }) => {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<'all' | NodeCategory>('all');
 
   const filteredNodes = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const disabledSet = new Set(disabledConnectorTypes);
     return NODE_CATALOG.filter((n) => {
       if (n.type === 'payment_checkout' || checkoutNodeGateway(n.type)) return false;
+      if (n.type === 'code' && !codeNodeEnabled) return false;
+      if (disabledSet.has(n.type)) return false;
       if (enabledCategories && enabledCategories[n.category] === false) return false;
       if (category !== 'all' && n.category !== category) return false;
       if (!q) return true;
@@ -48,7 +55,7 @@ export const NodePaletteDialog: React.FC<NodePaletteDialogProps> = ({
         n.description.toLowerCase().includes(q)
       );
     });
-  }, [query, category, enabledCategories]);
+  }, [query, category, enabledCategories, disabledConnectorTypes, codeNodeEnabled]);
 
   if (!isOpen) return null;
 

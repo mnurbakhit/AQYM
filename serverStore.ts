@@ -5,9 +5,30 @@ import vm from 'vm';
 import { fileURLToPath } from 'url';
 import { LANGUAGE_OPTIONS, STATIC_TRANSLATIONS } from './src/i18n/translations.ts';
 import { BILLING_ACCESS_DAYS, GATEWAYS, GATEWAY_NAMES, MAX_YEARLY_DISCOUNT, paymentTriggerMode, requiresPaymentWebhookSecret, standaloneNodeGateway } from './src/data/billing.ts';
-import type { BillingOrder, BillingReceipt, BillingSettings, Gateway, PaymentMode, PaymentWorkflow } from './src/data/billing.ts';
+import type { BillingOrder, BillingReceipt, BillingSettings, Gateway, PaymentMode, PaymentWorkflow, WorkspaceGateway } from './src/data/billing.ts';
 import type { SupportTicket, TicketMessage } from './src/data/support.ts';
-import type { SupportTier, UsagePlanDefinition, WorkspaceLanguage } from './src/types/workflow.ts';
+import type {
+  SmsVerificationConfig,
+  SupportTier,
+  UsagePlanDefinition,
+  WebsitePlatformSettings,
+  WorkspaceLanguage,
+} from './src/types/workflow.ts';
+import { NODE_CATALOG_MAP } from './src/data/nodeCatalog.ts';
+import {
+  buildOtpAuthUri,
+  defaultSmsVerificationConfig,
+  defaultWebsiteSettings,
+  generateRecoveryCodes,
+  generateTotpSecret,
+  hashRecoveryCode,
+  maskPhoneNumber,
+  normalizePhoneNumber,
+  openUserSecret,
+  sanitizeImageOrUrl,
+  sealUserSecret,
+  verifyTotpCode,
+} from './serverSecurity.ts';
 import { openPaymentConnection, sealPaymentConnection } from './serverWorkspacePaymentSecrets.ts';
 import { GoogleGenAI } from '@google/genai';
 import {
@@ -53,6 +74,15 @@ export interface StoredUser {
   plan?: UsagePlanId;
   customLimits?: Partial<PlanLimits>;
   preferredLocale?: AppLocale;
+  avatarUrl?: string;
+  phone?: string;
+  phoneVerified?: boolean;
+  jobTitle?: string;
+  bio?: string;
+  twoFactorEnabled?: boolean;
+  totpSecretEncrypted?: string;
+  pendingTotpSecretEncrypted?: string;
+  recoveryCodeHashes?: string[];
   passwordHash: string;
   salt: string;
   createdAt: string;
@@ -68,6 +98,12 @@ export interface PublicUser {
   plan: UsagePlanId | null;
   customLimits?: Partial<PlanLimits>;
   preferredLocale?: AppLocale;
+  avatarUrl?: string;
+  phone?: string;
+  phoneVerified?: boolean;
+  jobTitle?: string;
+  bio?: string;
+  twoFactorEnabled?: boolean;
   createdAt: string;
 }
 
@@ -76,11 +112,17 @@ export interface PlatformModuleSettings {
   manualRunsEnabled?: boolean;
   httpProxyEnabled?: boolean;
   insightsCsvEnabled?: boolean;
+  aiWorkflowBuilderEnabled?: boolean;
+  ssrfProtectionEnabled?: boolean;
+  strictWebhookSecretEnabled?: boolean;
+  twoFactorAuthEnabled?: boolean;
+  codeNodeEnabled?: boolean;
   realtimeSchedulerEnabled: boolean;
   webhookIngestionEnabled: boolean;
   aiErrorFixerEnabled: boolean;
   autoTranslationEnabled: boolean;
   maintenanceMode: boolean;
+  disabledConnectorTypes?: string[];
   enabledCategories: {
     trigger: boolean;
     ai: boolean;
@@ -90,6 +132,8 @@ export interface PlatformModuleSettings {
     flow: boolean;
     utility: boolean;
   };
+  websiteSettings?: WebsitePlatformSettings;
+  smsVerification?: SmsVerificationConfig;
   defaultLanguage: AppLocale;
   customPlans?: UsagePlanDefinition[];
   removedPlanIds?: string[];
@@ -210,7 +254,7 @@ export interface StoredPaymentConnection {
   id: string;
   ownerId: string;
   name: string;
-  gateway: Gateway;
+  gateway: WorkspaceGateway;
   mode: PaymentMode;
   values: Record<string, string>;
 }
@@ -272,11 +316,17 @@ function defaultPlatformSettings(): PlatformModuleSettings {
     manualRunsEnabled: true,
     httpProxyEnabled: true,
     insightsCsvEnabled: true,
+    aiWorkflowBuilderEnabled: true,
+    ssrfProtectionEnabled: true,
+    strictWebhookSecretEnabled: false,
+    twoFactorAuthEnabled: true,
+    codeNodeEnabled: true,
     realtimeSchedulerEnabled: true,
     webhookIngestionEnabled: true,
     aiErrorFixerEnabled: true,
     autoTranslationEnabled: true,
     maintenanceMode: false,
+    disabledConnectorTypes: [],
     enabledCategories: {
       trigger: true,
       ai: true,
@@ -286,6 +336,8 @@ function defaultPlatformSettings(): PlatformModuleSettings {
       flow: true,
       utility: true,
     },
+    websiteSettings: defaultWebsiteSettings(),
+    smsVerification: defaultSmsVerificationConfig(),
     defaultLanguage: 'en',
     updatedAt: new Date().toISOString(),
   };
@@ -328,9 +380,20 @@ function ensureStoreLoaded(): PersistedStore {
         platformSettings: {
           ...defSettings,
           ...(parsed.platformSettings || {}),
+          disabledConnectorTypes: Array.isArray(parsed.platformSettings?.disabledConnectorTypes)
+            ? parsed.platformSettings!.disabledConnectorTypes.filter((t): t is string => typeof t === 'string')
+            : [],
           enabledCategories: {
             ...defSettings.enabledCategories,
             ...(parsed.platformSettings?.enabledCategories || {}),
+          },
+          websiteSettings: {
+            ...defaultWebsiteSettings(),
+            ...(parsed.platformSettings?.websiteSettings || {}),
+          },
+          smsVerification: {
+            ...defaultSmsVerificationConfig(),
+            ...(parsed.platformSettings?.smsVerification || {}),
           },
         },
         adminAuditLogs: Array.isArray(parsed.adminAuditLogs) ? parsed.adminAuditLogs : [],
@@ -378,6 +441,12 @@ function toPublicUser(user: StoredUser): PublicUser {
     plan,
     ...(user.role !== 'super_admin' && user.customLimits ? { customLimits: user.customLimits } : {}),
     preferredLocale: user.preferredLocale || 'en',
+    avatarUrl: user.avatarUrl || '',
+    phone: user.phone || '',
+    phoneVerified: Boolean(user.phoneVerified),
+    jobTitle: user.jobTitle || '',
+    bio: user.bio || '',
+    twoFactorEnabled: Boolean(user.twoFactorEnabled),
     createdAt: user.createdAt,
   };
 }
@@ -789,7 +858,9 @@ export function registerUser(
   name: string,
   email: string,
   password: string,
-  preferredLocale: AppLocale = 'en'
+  preferredLocale: AppLocale = 'en',
+  phone?: string,
+  phoneVerified = false
 ): { user: PublicUser; token: string } | { error: string; status: number } {
   const store = ensureStoreLoaded();
   const hasSuperAdmin = store.users.some((u) => u.role === 'super_admin');
@@ -816,6 +887,7 @@ export function registerUser(
     return { error: 'An account with this email already exists.', status: 409 };
   }
 
+  const normalizedPhone = phone ? normalizePhoneNumber(phone) : '';
   const { hash, salt } = hashPassword(password);
   const assignedRole: UserRole = !hasSuperAdmin ? 'super_admin' : 'member';
   const newUser: StoredUser = {
@@ -825,6 +897,7 @@ export function registerUser(
     role: assignedRole,
     status: 'active',
     preferredLocale,
+    ...(normalizedPhone ? { phone: normalizedPhone, phoneVerified: Boolean(phoneVerified) } : {}),
     passwordHash: hash,
     salt,
     createdAt: new Date().toISOString(),
@@ -866,19 +939,280 @@ export function loginUser(
   return { user: publicUser, token: createSessionToken(publicUser) };
 }
 
+export function authenticateUserStep1(
+  email: string,
+  password: string
+):
+  | { user: PublicUser; token: string }
+  | {
+      requiresVerification: true;
+      userId: string;
+      methods: ('totp' | 'phone')[];
+      phone?: string;
+      maskedPhone?: string;
+      provider?: 'verify_mn' | 'twilio';
+    }
+  | { error: string; status: number } {
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail || !password) {
+    return { error: 'Email and password are required.', status: 400 };
+  }
+  const store = ensureStoreLoaded();
+  const user = store.users.find((u) => u.email === cleanEmail);
+  if (!user || !verifyPassword(password, user.salt, user.passwordHash)) {
+    return { error: 'Invalid email or password.', status: 401 };
+  }
+  if (isSuspended(user)) {
+    return { error: 'This account has been suspended by the Super Admin.', status: 403 };
+  }
+
+  const methods: ('totp' | 'phone')[] = [];
+  if (user.twoFactorEnabled && user.totpSecretEncrypted && store.platformSettings.twoFactorAuthEnabled !== false) {
+    methods.push('totp');
+  }
+  const smsCfg = store.platformSettings.smsVerification;
+  if (smsCfg?.enabled && smsCfg.requireOnLogin && user.phone) {
+    methods.push('phone');
+  }
+
+  if (methods.length > 0) {
+    return {
+      requiresVerification: true,
+      userId: user.id,
+      methods,
+      phone: user.phone,
+      maskedPhone: user.phone ? maskPhoneNumber(user.phone) : undefined,
+      provider: smsCfg?.provider,
+    };
+  }
+
+  const publicUser = toPublicUser(user);
+  return { user: publicUser, token: createSessionToken(publicUser) };
+}
+
+export function completeChallengeLogin(userId: string): { user: PublicUser; token: string } | { error: string; status: number } {
+  const store = ensureStoreLoaded();
+  const user = store.users.find((u) => u.id === userId);
+  if (!user) return { error: 'User account not found.', status: 404 };
+  if (isSuspended(user)) return { error: 'This account has been suspended by the Super Admin.', status: 403 };
+  const publicUser = toPublicUser(user);
+  return { user: publicUser, token: createSessionToken(publicUser) };
+}
+
+export function getStoredUserById(userId: string): StoredUser | undefined {
+  return ensureStoreLoaded().users.find((u) => u.id === userId);
+}
+
+export function updateUserProfile(
+  userId: string,
+  patch: { name?: unknown; jobTitle?: unknown; bio?: unknown; avatarUrl?: unknown; phone?: unknown }
+): { user: PublicUser } | { error: string; status: number } {
+  const store = ensureStoreLoaded();
+  const user = store.users.find((u) => u.id === userId);
+  if (!user) return { error: 'User not found.', status: 404 };
+
+  if (patch.name !== undefined) {
+    const clean = typeof patch.name === 'string' ? patch.name.trim() : '';
+    if (clean.length < 2 || clean.length > 80) {
+      return { error: 'Display name must be between 2 and 80 characters.', status: 400 };
+    }
+    user.name = clean;
+  }
+  if (patch.jobTitle !== undefined) {
+    user.jobTitle = typeof patch.jobTitle === 'string' ? patch.jobTitle.trim().slice(0, 80) : '';
+  }
+  if (patch.bio !== undefined) {
+    user.bio = typeof patch.bio === 'string' ? patch.bio.trim().slice(0, 320) : '';
+  }
+  if (patch.avatarUrl !== undefined) {
+    const safeAvatar = sanitizeImageOrUrl(patch.avatarUrl, 550_000);
+    if (safeAvatar === undefined) {
+      return { error: 'Avatar must be a PNG/JPG/WEBP image or valid HTTP(S) URL under 400 KB.', status: 400 };
+    }
+    user.avatarUrl = safeAvatar;
+  }
+  if (patch.phone !== undefined) {
+    const raw = typeof patch.phone === 'string' ? patch.phone.trim() : '';
+    if (!raw) {
+      user.phone = '';
+      user.phoneVerified = false;
+    } else {
+      const normalized = normalizePhoneNumber(raw);
+      if (!normalized) {
+        return { error: 'Enter a valid phone number (e.g. +97699112233 or 99112233).', status: 400 };
+      }
+      if (normalized !== user.phone) {
+        user.phone = normalized;
+        user.phoneVerified = false;
+      }
+    }
+  }
+
+  recordAudit(user.email, 'PROFILE_UPDATED', 'Updated profile details', user.email);
+  saveStore();
+  return { user: toPublicUser(user) };
+}
+
+export function markPhoneVerifiedForUser(userId: string, verifiedPhone: string): PublicUser | null {
+  const store = ensureStoreLoaded();
+  const user = store.users.find((u) => u.id === userId);
+  if (!user) return null;
+  user.phone = verifiedPhone;
+  user.phoneVerified = true;
+  recordAudit(user.email, 'PHONE_VERIFIED', `Verified phone ${maskPhoneNumber(verifiedPhone)}`, user.email);
+  saveStore();
+  return toPublicUser(user);
+}
+
+export function updateUserPassword(
+  userId: string,
+  currentPassword: string,
+  newPassword: string
+): { ok: true } | { error: string; status: number } {
+  const store = ensureStoreLoaded();
+  const user = store.users.find((u) => u.id === userId);
+  if (!user) return { error: 'User not found.', status: 404 };
+  if (!currentPassword || !verifyPassword(currentPassword, user.salt, user.passwordHash)) {
+    return { error: 'Current password is incorrect.', status: 401 };
+  }
+  if (!newPassword || newPassword.length < 6 || newPassword.length > 128) {
+    return { error: 'New password must be 6 to 128 characters.', status: 400 };
+  }
+  const { hash, salt } = hashPassword(newPassword);
+  user.passwordHash = hash;
+  user.salt = salt;
+  recordAudit(user.email, 'PASSWORD_CHANGED', 'Updated account password', user.email);
+  saveStore();
+  return { ok: true };
+}
+
+export function beginTwoFactorSetup(
+  userId: string
+): { secret: string; otpauthUri: string; issuer: string } | { error: string; status: number } {
+  const store = ensureStoreLoaded();
+  if (store.platformSettings.twoFactorAuthEnabled === false) {
+    return { error: 'Two-factor authentication is currently disabled by Super Admin.', status: 403 };
+  }
+  const user = store.users.find((u) => u.id === userId);
+  if (!user) return { error: 'User not found.', status: 404 };
+  const issuer = store.platformSettings.websiteSettings?.platformName || 'AQYM';
+  const secret = generateTotpSecret();
+  user.pendingTotpSecretEncrypted = sealUserSecret(secret);
+  saveStore();
+  return {
+    secret,
+    issuer,
+    otpauthUri: buildOtpAuthUri(user.email, issuer, secret),
+  };
+}
+
+export function confirmTwoFactorSetup(
+  userId: string,
+  code: string
+): { user: PublicUser; recoveryCodes: string[] } | { error: string; status: number } {
+  const store = ensureStoreLoaded();
+  const user = store.users.find((u) => u.id === userId);
+  if (!user) return { error: 'User not found.', status: 404 };
+  if (!user.pendingTotpSecretEncrypted) {
+    return { error: 'No pending authenticator setup found. Generate a new setup key first.', status: 400 };
+  }
+  const secret = openUserSecret(user.pendingTotpSecretEncrypted);
+  if (!secret || !verifyTotpCode(secret, code)) {
+    return { error: 'Invalid 6-digit code from your authenticator app.', status: 400 };
+  }
+  const recoveryCodes = generateRecoveryCodes(6);
+  user.totpSecretEncrypted = user.pendingTotpSecretEncrypted;
+  delete user.pendingTotpSecretEncrypted;
+  user.twoFactorEnabled = true;
+  user.recoveryCodeHashes = recoveryCodes.map(hashRecoveryCode);
+  recordAudit(user.email, '2FA_ENABLED', 'Enabled TOTP two-factor authenticator', user.email);
+  saveStore();
+  return { user: toPublicUser(user), recoveryCodes };
+}
+
+export function disableTwoFactor(
+  userId: string,
+  verification: { password?: string; code?: string }
+): { user: PublicUser } | { error: string; status: number } {
+  const store = ensureStoreLoaded();
+  const user = store.users.find((u) => u.id === userId);
+  if (!user) return { error: 'User not found.', status: 404 };
+  const validPassword = verification.password ? verifyPassword(verification.password, user.salt, user.passwordHash) : false;
+  const validCode = verification.code ? verifyUserTotpOrRecovery(userId, verification.code) : false;
+  if (!validPassword && !validCode) {
+    return { error: 'Enter your current password or a valid 6-digit authenticator code.', status: 401 };
+  }
+  user.twoFactorEnabled = false;
+  delete user.totpSecretEncrypted;
+  delete user.pendingTotpSecretEncrypted;
+  delete user.recoveryCodeHashes;
+  recordAudit(user.email, '2FA_DISABLED', 'Disabled TOTP two-factor authenticator', user.email);
+  saveStore();
+  return { user: toPublicUser(user) };
+}
+
+export function verifyUserTotpOrRecovery(userId: string, rawCode: string): boolean {
+  const store = ensureStoreLoaded();
+  const user = store.users.find((u) => u.id === userId);
+  if (!user || !user.twoFactorEnabled || !user.totpSecretEncrypted) return false;
+  const secret = openUserSecret(user.totpSecretEncrypted);
+  if (secret && verifyTotpCode(secret, rawCode)) return true;
+
+  const hashes = user.recoveryCodeHashes || [];
+  const candidateHash = hashRecoveryCode(rawCode);
+  const idx = hashes.findIndex((h) => h === candidateHash);
+  if (idx !== -1) {
+    user.recoveryCodeHashes = hashes.filter((_, i) => i !== idx);
+    recordAudit(user.email, '2FA_RECOVERY_USED', 'Used one-time recovery code to sign in', user.email);
+    saveStore();
+    return true;
+  }
+  return false;
+}
+
+export function getSmsVerificationAdminState(): SmsVerificationConfig {
+  const base = ensureStoreLoaded().platformSettings.smsVerification ?? defaultSmsVerificationConfig();
+  return {
+    ...base,
+    hasVerifyMnKey: Boolean(process.env.VERIFY_MN_API_KEY?.trim()),
+    hasTwilioCredentials: Boolean(
+      process.env.TWILIO_ACCOUNT_SID?.trim() &&
+        process.env.TWILIO_AUTH_TOKEN?.trim() &&
+        (base.twilioVerifyServiceSid?.trim() ||
+          process.env.TWILIO_VERIFY_SERVICE_SID?.trim() ||
+          process.env.TWILIO_FROM_PHONE?.trim())
+    ),
+  };
+}
+
 export function getPublicPlatformConfig() {
   const store = ensureStoreLoaded();
+  const s = store.platformSettings;
+  const sms = s.smsVerification ?? defaultSmsVerificationConfig();
   return {
     hasSuperAdmin: store.users.some((u) => u.role === 'super_admin'),
     settings: {
-      registrationEnabled: store.platformSettings.registrationEnabled,
-      defaultLanguage: store.platformSettings.defaultLanguage,
+      registrationEnabled: s.registrationEnabled,
+      defaultLanguage: s.defaultLanguage,
       supportedLanguages: getWorkspaceLanguages(),
-      enabledCategories: store.platformSettings.enabledCategories,
-      aiErrorFixerEnabled: store.platformSettings.aiErrorFixerEnabled,
-      manualRunsEnabled: store.platformSettings.manualRunsEnabled,
-      httpProxyEnabled: store.platformSettings.httpProxyEnabled,
-      insightsCsvEnabled: store.platformSettings.insightsCsvEnabled,
+      enabledCategories: s.enabledCategories,
+      disabledConnectorTypes: s.disabledConnectorTypes ?? [],
+      aiErrorFixerEnabled: s.aiErrorFixerEnabled,
+      aiWorkflowBuilderEnabled: s.aiWorkflowBuilderEnabled !== false,
+      twoFactorAuthEnabled: s.twoFactorAuthEnabled !== false,
+      codeNodeEnabled: s.codeNodeEnabled !== false,
+      ssrfProtectionEnabled: s.ssrfProtectionEnabled !== false,
+      strictWebhookSecretEnabled: Boolean(s.strictWebhookSecretEnabled),
+      manualRunsEnabled: s.manualRunsEnabled,
+      httpProxyEnabled: s.httpProxyEnabled,
+      insightsCsvEnabled: s.insightsCsvEnabled,
+      websiteSettings: s.websiteSettings ?? defaultWebsiteSettings(),
+      smsVerification: {
+        enabled: sms.enabled,
+        provider: sms.provider,
+        requireOnRegister: sms.requireOnRegister,
+        requireOnLogin: sms.requireOnLogin,
+      },
     },
   };
 }
@@ -1086,31 +1420,121 @@ export function updatePlatformSettings(
 ): PlatformModuleSettings {
   const store = ensureStoreLoaded();
   const current = store.platformSettings;
+
+  let nextDisabledConnectors = current.disabledConnectorTypes ?? [];
+  if (Array.isArray(patch.disabledConnectorTypes)) {
+    nextDisabledConnectors = [...new Set(
+      patch.disabledConnectorTypes
+        .filter((t): t is string => typeof t === 'string' && Boolean(NODE_CATALOG_MAP[t as keyof typeof NODE_CATALOG_MAP]))
+    )];
+  }
+
+  let nextWebsite = current.websiteSettings ?? defaultWebsiteSettings();
+  if (patch.websiteSettings && typeof patch.websiteSettings === 'object') {
+    const w = patch.websiteSettings;
+    const cleanText = (val: unknown, fallback: string, maxLen: number) =>
+      typeof val === 'string' ? val.trim().slice(0, maxLen) : fallback;
+    const cleanImg = (val: unknown, fallback: string) => {
+      if (val === undefined) return fallback;
+      const sanitized = sanitizeImageOrUrl(val);
+      return sanitized !== undefined ? sanitized : fallback;
+    };
+    const nextHighlights = Array.isArray(w.aboutHighlights)
+      ? w.aboutHighlights
+          .slice(0, 6)
+          .map((item) => ({
+            title: cleanText((item as { title?: unknown })?.title, '', 90),
+            description: cleanText((item as { description?: unknown })?.description, '', 320),
+          }))
+          .filter((item) => item.title || item.description)
+      : nextWebsite.aboutHighlights;
+    nextWebsite = {
+      ...nextWebsite,
+      platformName: cleanText(w.platformName, nextWebsite.platformName, 60) || 'AQYM',
+      siteTitle: cleanText(w.siteTitle, nextWebsite.siteTitle, 120) || 'AQYM — Visual Workflow Automation',
+      logoUrl: cleanImg(w.logoUrl, nextWebsite.logoUrl),
+      faviconUrl: cleanImg(w.faviconUrl, nextWebsite.faviconUrl),
+      heroImageUrl: cleanImg(w.heroImageUrl, nextWebsite.heroImageUrl),
+      pipelineImageUrl: cleanImg(w.pipelineImageUrl, nextWebsite.pipelineImageUrl),
+      seoDescription: cleanText(w.seoDescription, nextWebsite.seoDescription, 320),
+      seoKeywords: cleanText(w.seoKeywords, nextWebsite.seoKeywords, 240),
+      ogImageUrl: cleanImg(w.ogImageUrl, nextWebsite.ogImageUrl),
+      contactEmail: cleanText(w.contactEmail, nextWebsite.contactEmail, 160),
+      contactPhone: cleanText(w.contactPhone, nextWebsite.contactPhone, 60),
+      contactAddress: cleanText(w.contactAddress, nextWebsite.contactAddress, 200),
+      footerText: cleanText(w.footerText, nextWebsite.footerText, 160),
+      companyMission: cleanText(w.companyMission, nextWebsite.companyMission, 280),
+      aboutHeadline: cleanText(w.aboutHeadline, nextWebsite.aboutHeadline, 180),
+      aboutSubtitle: cleanText(w.aboutSubtitle, nextWebsite.aboutSubtitle, 320),
+      aboutStory: cleanText(w.aboutStory, nextWebsite.aboutStory, 3000),
+      aboutFoundedYear: cleanText(w.aboutFoundedYear, nextWebsite.aboutFoundedYear, 20),
+      aboutHeadquarters: cleanText(w.aboutHeadquarters, nextWebsite.aboutHeadquarters, 120),
+      aboutTeamNote: cleanText(w.aboutTeamNote, nextWebsite.aboutTeamNote, 360),
+      aboutImageUrl: cleanImg(w.aboutImageUrl, nextWebsite.aboutImageUrl),
+      aboutHighlights: nextHighlights,
+      showLogo: typeof w.showLogo === 'boolean' ? w.showLogo : nextWebsite.showLogo,
+      showFavicon: typeof w.showFavicon === 'boolean' ? w.showFavicon : nextWebsite.showFavicon,
+      showHeroImage: typeof w.showHeroImage === 'boolean' ? w.showHeroImage : nextWebsite.showHeroImage,
+      showPipelineImage: typeof w.showPipelineImage === 'boolean' ? w.showPipelineImage : nextWebsite.showPipelineImage,
+      showSeoMeta: typeof w.showSeoMeta === 'boolean' ? w.showSeoMeta : nextWebsite.showSeoMeta,
+      showContactInfo: typeof w.showContactInfo === 'boolean' ? w.showContactInfo : nextWebsite.showContactInfo,
+      showCompanyMission: typeof w.showCompanyMission === 'boolean' ? w.showCompanyMission : nextWebsite.showCompanyMission,
+      showAboutPage: typeof w.showAboutPage === 'boolean' ? w.showAboutPage : nextWebsite.showAboutPage,
+      showAboutImage: typeof w.showAboutImage === 'boolean' ? w.showAboutImage : nextWebsite.showAboutImage,
+      showMetrics: typeof w.showMetrics === 'boolean' ? w.showMetrics : nextWebsite.showMetrics,
+      showCapabilities: typeof w.showCapabilities === 'boolean' ? w.showCapabilities : nextWebsite.showCapabilities,
+      showIntegrations: typeof w.showIntegrations === 'boolean' ? w.showIntegrations : nextWebsite.showIntegrations,
+      showPlans: typeof w.showPlans === 'boolean' ? w.showPlans : nextWebsite.showPlans,
+      showLanguageSwitcher: typeof w.showLanguageSwitcher === 'boolean' ? w.showLanguageSwitcher : nextWebsite.showLanguageSwitcher,
+    };
+  }
+
+  let nextSms = current.smsVerification ?? defaultSmsVerificationConfig();
+  if (patch.smsVerification && typeof patch.smsVerification === 'object') {
+    const s = patch.smsVerification;
+    nextSms = {
+      enabled: typeof s.enabled === 'boolean' ? s.enabled : nextSms.enabled,
+      provider: s.provider === 'twilio' || s.provider === 'verify_mn' ? s.provider : nextSms.provider,
+      requireOnRegister: typeof s.requireOnRegister === 'boolean' ? s.requireOnRegister : nextSms.requireOnRegister,
+      requireOnLogin: typeof s.requireOnLogin === 'boolean' ? s.requireOnLogin : nextSms.requireOnLogin,
+      senderName: typeof s.senderName === 'string' ? s.senderName.trim().slice(0, 32) : nextSms.senderName,
+      verifyMnBaseUrl:
+        typeof s.verifyMnBaseUrl === 'string' && s.verifyMnBaseUrl.trim()
+          ? s.verifyMnBaseUrl.trim().slice(0, 240)
+          : nextSms.verifyMnBaseUrl,
+      twilioVerifyServiceSid:
+        typeof s.twilioVerifyServiceSid === 'string'
+          ? s.twilioVerifyServiceSid.trim().slice(0, 64)
+          : nextSms.twilioVerifyServiceSid,
+    };
+  }
+
+  const booleanKeys = [
+    'registrationEnabled',
+    'manualRunsEnabled',
+    'httpProxyEnabled',
+    'insightsCsvEnabled',
+    'aiWorkflowBuilderEnabled',
+    'ssrfProtectionEnabled',
+    'strictWebhookSecretEnabled',
+    'twoFactorAuthEnabled',
+    'codeNodeEnabled',
+    'realtimeSchedulerEnabled',
+    'webhookIngestionEnabled',
+    'aiErrorFixerEnabled',
+    'autoTranslationEnabled',
+    'maintenanceMode',
+  ] as const;
+
   const next: PlatformModuleSettings = {
     ...current,
-    ...(typeof patch.registrationEnabled === 'boolean'
-      ? { registrationEnabled: patch.registrationEnabled }
-      : {}),
-    ...Object.fromEntries((['manualRunsEnabled', 'httpProxyEnabled', 'insightsCsvEnabled'] as const)
-      .filter((key) => typeof patch[key] === 'boolean').map((key) => [key, patch[key]])),
-    ...(typeof patch.realtimeSchedulerEnabled === 'boolean'
-      ? { realtimeSchedulerEnabled: patch.realtimeSchedulerEnabled }
-      : {}),
-    ...(typeof patch.webhookIngestionEnabled === 'boolean'
-      ? { webhookIngestionEnabled: patch.webhookIngestionEnabled }
-      : {}),
-    ...(typeof patch.aiErrorFixerEnabled === 'boolean'
-      ? { aiErrorFixerEnabled: patch.aiErrorFixerEnabled }
-      : {}),
-    ...(typeof patch.autoTranslationEnabled === 'boolean'
-      ? { autoTranslationEnabled: patch.autoTranslationEnabled }
-      : {}),
-    ...(typeof patch.maintenanceMode === 'boolean'
-      ? { maintenanceMode: patch.maintenanceMode }
-      : {}),
+    ...Object.fromEntries(booleanKeys.filter((k) => typeof patch[k] === 'boolean').map((k) => [k, patch[k]])),
     ...(patch.defaultLanguage && getWorkspaceLanguages().some(({ code }) => code === patch.defaultLanguage)
       ? { defaultLanguage: patch.defaultLanguage }
       : {}),
+    disabledConnectorTypes: nextDisabledConnectors,
+    websiteSettings: nextWebsite,
+    smsVerification: nextSms,
     enabledCategories: {
       ...current.enabledCategories,
       ...(patch.enabledCategories && typeof patch.enabledCategories === 'object'
@@ -1120,9 +1544,12 @@ export function updatePlatformSettings(
     updatedAt: new Date().toISOString(),
   };
   store.platformSettings = next;
-  recordAudit(actorEmail, 'SETTINGS_UPDATED', 'Updated platform module & governance settings');
+  recordAudit(actorEmail, 'SETTINGS_UPDATED', 'Updated platform module, branding, or security settings');
   saveStore();
-  return next;
+  return {
+    ...next,
+    smsVerification: getSmsVerificationAdminState(),
+  };
 }
 
 export function getInsightsSummary(requestingUser: PublicUser) {
@@ -1273,7 +1700,11 @@ export function getAdminOverview() {
     workflows: globalWorkflows,
     recentExecutions: globalExecutions.slice(0, 40),
     auditLogs: store.adminAuditLogs.slice(0, 60),
-    platformSettings: store.platformSettings,
+    platformSettings: {
+      ...store.platformSettings,
+      websiteSettings: store.platformSettings.websiteSettings ?? defaultWebsiteSettings(),
+      smsVerification: getSmsVerificationAdminState(),
+    },
     plans: getUsagePlans(),
     languages: getWorkspaceLanguages(),
     translationCacheCounts,
@@ -1558,8 +1989,8 @@ async function serverSafeFetch(args: {
   if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
     throw new Error('Only http:// and https:// URLs are allowed.');
   }
-  if (isBlockedHostname(parsedUrl.hostname)) {
-    throw new Error('Private or loopback addresses are blocked.');
+  if (ensureStoreLoaded().platformSettings.ssrfProtectionEnabled !== false && isBlockedHostname(parsedUrl.hostname)) {
+    throw new Error('Private or loopback addresses are blocked by SSRF Protection.');
   }
   const safeMethod = String(args.method || 'GET').toUpperCase();
   const outboundHeaders: Record<string, string> = {
@@ -1676,6 +2107,13 @@ async function executeServerNode(
 ): Promise<Record<string, ServerDataItem[]>> {
   const params = node.parameters || {};
   if (node.disabled) return { main: inputItems };
+  const settings = ensureStoreLoaded().platformSettings;
+  if ((settings.disabledConnectorTypes ?? []).includes(node.type)) {
+    throw new Error(`Connector "${node.name}" (${node.type}) is disabled by Super Admin.`);
+  }
+  if (node.type === 'code' && settings.codeNodeEnabled === false) {
+    throw new Error('Code (JavaScript) sandbox execution is disabled by Super Admin.');
+  }
 
   const gateway = standaloneNodeGateway(node.type);
   if (gateway || node.type === 'verify_payment') {
@@ -1857,55 +2295,117 @@ async function executeServerNode(
     }
 
     case 'ai_text': {
-      const ai = getAiClient();
-      if (!ai) throw new Error('Gemini API key is not configured.');
-      const model =
-        params.model === 'gemini-3.1-flash-lite' ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen';
+      const provider = String(params.provider || 'gemini');
       const outputField = String(params.outputField || 'aiResponse');
       const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
       const outItems: ServerDataItem[] = [];
+
+      if (provider === 'gemini') {
+        const ai = getAiClient();
+        if (!ai) throw new Error('Gemini API key is not configured.');
+        const model =
+          params.model === 'gemini-3.1-flash-lite' ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen';
+        for (let i = 0; i < itemsToProcess.length; i++) {
+          const quota = checkAiQuota(userId);
+          if (!quota.allowed) throw new Error(quota.reason);
+          const item = itemsToProcess[i];
+          const prompt = String(resolveExpr(String(params.prompt || ''), item, i, byName));
+          const systemPrompt = String(resolveExpr(String(params.systemPrompt || ''), item, i, byName));
+          let responseText = '';
+          let lastErr: unknown;
+          for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+              const response = await ai.models.generateContent({
+                model,
+                contents: prompt,
+                ...(systemPrompt ? { config: { systemInstruction: systemPrompt } } : {}),
+              });
+              responseText = (response.text ?? '').trim();
+              recordServerAiUsage(userId, response.usageMetadata?.totalTokenCount ?? 0);
+              lastErr = null;
+              break;
+            } catch (err) {
+              lastErr = err;
+              const msg = err instanceof Error ? err.message : String(err || '');
+              const retryable =
+                /429|500|502|503|504|fetch failed|ECONNRESET|ETIMEDOUT|<!doctype/i.test(msg) &&
+                !/prepayment credits|API_KEY_INVALID|PERMISSION_DENIED/i.test(msg);
+              if (!retryable || attempt === 2) break;
+              await new Promise((r) => setTimeout(r, 500 * Math.pow(2, attempt)));
+            }
+          }
+          if (lastErr) {
+            const raw = lastErr instanceof Error ? lastErr.message : String(lastErr);
+            if (/^\s*<!doctype|^\s*<html/i.test(raw)) {
+              throw new Error('AI upstream gateway returned HTML instead of JSON.');
+            }
+            throw lastErr instanceof Error ? lastErr : new Error(raw);
+          }
+          outItems.push({
+            json: {
+              ...item.json,
+              [outputField]: responseText,
+            },
+          });
+        }
+        return { main: outItems };
+      }
+
+      const cred = findCred();
+      if (!cred) throw new Error(`Select a saved ${provider.toUpperCase()} credential in this node.`);
+      const model = String(params.model || 'gpt-4o-mini');
+
       for (let i = 0; i < itemsToProcess.length; i++) {
-        const quota = checkAiQuota(userId);
-        if (!quota.allowed) throw new Error(quota.reason);
         const item = itemsToProcess[i];
         const prompt = String(resolveExpr(String(params.prompt || ''), item, i, byName));
         const systemPrompt = String(resolveExpr(String(params.systemPrompt || ''), item, i, byName));
-        let responseText = '';
-        let lastErr: unknown;
-        for (let attempt = 0; attempt < 3; attempt++) {
-          try {
-            const response = await ai.models.generateContent({
+
+        if (provider === 'anthropic') {
+          const res = await serverSafeFetch({
+            url: 'https://api.anthropic.com/v1/messages',
+            method: 'POST',
+            headers: {
+              'x-api-key': cred.value,
+              'anthropic-version': '2023-06-01',
+              'Content-Type': 'application/json',
+            },
+            body: {
               model,
-              contents: prompt,
-              ...(systemPrompt ? { config: { systemInstruction: systemPrompt } } : {}),
-            });
-            responseText = (response.text ?? '').trim();
-            recordServerAiUsage(userId, response.usageMetadata?.totalTokenCount ?? 0);
-            lastErr = null;
-            break;
-          } catch (err) {
-            lastErr = err;
-            const msg = err instanceof Error ? err.message : String(err || '');
-            const retryable =
-              /429|500|502|503|504|fetch failed|ECONNRESET|ETIMEDOUT|<!doctype/i.test(msg) &&
-              !/prepayment credits|API_KEY_INVALID|PERMISSION_DENIED/i.test(msg);
-            if (!retryable || attempt === 2) break;
-            await new Promise((r) => setTimeout(r, 500 * Math.pow(2, attempt)));
-          }
+              max_tokens: 1024,
+              ...(systemPrompt ? { system: systemPrompt } : {}),
+              messages: [{ role: 'user', content: prompt }],
+            },
+          });
+          const blocks = (res.data as { content?: { text?: string }[] })?.content || [];
+          const text = blocks.map((b) => b.text || '').join('\n').trim();
+          outItems.push({ json: { ...item.json, [outputField]: text } });
+        } else {
+          const endpointMap: Record<string, string> = {
+            openai: 'https://api.openai.com/v1/chat/completions',
+            deepseek: 'https://api.deepseek.com/chat/completions',
+            xai: 'https://api.x.ai/v1/chat/completions',
+            openrouter: 'https://openrouter.ai/api/v1/chat/completions',
+            groq: 'https://api.groq.com/openai/v1/chat/completions',
+            mistral: 'https://api.mistral.ai/v1/chat/completions',
+            perplexity: 'https://api.perplexity.ai/chat/completions',
+          };
+          const messages: { role: string; content: string }[] = [];
+          if (systemPrompt) messages.push({ role: 'system', content: systemPrompt });
+          messages.push({ role: 'user', content: prompt });
+          const res = await serverSafeFetch({
+            url: endpointMap[provider] || endpointMap.openai,
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${cred.value}`,
+              'Content-Type': 'application/json',
+            },
+            body: { model, messages },
+          });
+          const text =
+            (res.data as { choices?: { message?: { content?: string } }[] })?.choices?.[0]?.message
+              ?.content?.trim() || '';
+          outItems.push({ json: { ...item.json, [outputField]: text } });
         }
-        if (lastErr) {
-          const raw = lastErr instanceof Error ? lastErr.message : String(lastErr);
-          if (/^\s*<!doctype|^\s*<html/i.test(raw)) {
-            throw new Error('AI upstream gateway returned HTML instead of JSON.');
-          }
-          throw lastErr instanceof Error ? lastErr : new Error(raw);
-        }
-        outItems.push({
-          json: {
-            ...item.json,
-            [outputField]: responseText,
-          },
-        });
       }
       return { main: outItems };
     }
@@ -1956,6 +2456,299 @@ async function executeServerNode(
         }
       }
       return { main: out };
+    }
+
+    case 'whatsapp': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select a WhatsApp Cloud API credential.');
+      const phoneNumberId = String(params.phoneNumberId || '').trim();
+      if (!phoneNumberId) throw new Error('WhatsApp Phone Number ID is required.');
+      const action = String(params.action || 'send_text');
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const out: ServerDataItem[] = [];
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const to = String(resolveExpr(String(params.toPhone || ''), item, i, byName)).trim();
+        const payload =
+          action === 'send_template'
+            ? {
+                messaging_product: 'whatsapp',
+                to,
+                type: 'template',
+                template: {
+                  name: String(resolveExpr(String(params.templateName || 'hello_world'), item, i, byName)),
+                  language: { code: String(params.languageCode || 'en_US') },
+                },
+              }
+            : {
+                messaging_product: 'whatsapp',
+                to,
+                type: 'text',
+                text: { body: String(resolveExpr(String(params.bodyText || ''), item, i, byName)) },
+              };
+        const res = await serverSafeFetch({
+          url: `https://graph.facebook.com/v21.0/${encodeURIComponent(phoneNumberId)}/messages`,
+          method: 'POST',
+          headers: { Authorization: `Bearer ${cred.value}`, 'Content-Type': 'application/json' },
+          body: payload,
+        });
+        out.push({ json: { ...item.json, whatsappResponse: res.data } });
+      }
+      return { main: out };
+    }
+
+    case 'microsoft_teams': {
+      const webhookUrl = String(params.webhookUrl || '').trim();
+      if (!webhookUrl) throw new Error('Microsoft Teams Webhook URL is required.');
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const out: ServerDataItem[] = [];
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const title = String(resolveExpr(String(params.title || 'AQYM Notification'), item, i, byName));
+        const text = String(resolveExpr(String(params.message || ''), item, i, byName));
+        await serverSafeFetch({
+          url: webhookUrl,
+          method: 'POST',
+          body: {
+            '@type': 'MessageCard',
+            '@context': 'http://schema.org/extensions',
+            themeColor: String(params.themeColor || 'EA4B2B').replace('#', ''),
+            summary: title,
+            title,
+            text,
+          },
+        });
+        out.push({ json: { ...item.json, teamsSent: true, title, message: text } });
+      }
+      return { main: out };
+    }
+
+    case 'resend': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select a Resend API Key credential.');
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const out: ServerDataItem[] = [];
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const from = String(resolveExpr(String(params.fromEmail || ''), item, i, byName)).trim();
+        const to = String(resolveExpr(String(params.toEmail || ''), item, i, byName)).trim();
+        const subject = String(resolveExpr(String(params.subject || ''), item, i, byName));
+        const html = String(resolveExpr(String(params.htmlBody || ''), item, i, byName));
+        const res = await serverSafeFetch({
+          url: 'https://api.resend.com/emails',
+          method: 'POST',
+          headers: { Authorization: `Bearer ${cred.value}`, 'Content-Type': 'application/json' },
+          body: { from, to: [to], subject, html },
+        });
+        out.push({ json: { ...item.json, resendResult: res.data } });
+      }
+      return { main: out };
+    }
+
+    case 'twilio': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select a Twilio credential.');
+      const accountSid = String(params.accountSid || cred.username || '').trim();
+      if (!accountSid) throw new Error('Twilio Account SID is required.');
+      const authHeader = `Basic ${Buffer.from(`${cred.username || accountSid}:${cred.value}`).toString('base64')}`;
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const out: ServerDataItem[] = [];
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const from = String(resolveExpr(String(params.fromPhone || ''), item, i, byName)).trim();
+        const to = String(resolveExpr(String(params.toPhone || ''), item, i, byName)).trim();
+        const body = String(resolveExpr(String(params.body || ''), item, i, byName));
+        const res = await serverSafeFetch({
+          url: `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(accountSid)}/Messages.json`,
+          method: 'POST',
+          headers: { Authorization: authHeader, 'Content-Type': 'application/x-www-form-urlencoded' },
+          body: new URLSearchParams({ From: from, To: to, Body: body }).toString(),
+        });
+        out.push({ json: res.data as Record<string, unknown> });
+      }
+      return { main: out };
+    }
+
+    case 'gitlab': {
+      const cred = findCred();
+      const baseUrl = String(params.baseUrl || 'https://gitlab.com').replace(/\/+$/, '');
+      const action = String(params.action || 'get_project');
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (cred) {
+        if (cred.type === 'api_key_header') headers[cred.headerName || 'PRIVATE-TOKEN'] = cred.value;
+        else headers['Authorization'] = `Bearer ${cred.value}`;
+      }
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const out: ServerDataItem[] = [];
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const projectPath = String(resolveExpr(String(params.projectPath || ''), item, i, byName)).trim();
+        const encoded = encodeURIComponent(projectPath);
+        if (action === 'create_issue') {
+          if (!cred) throw new Error('GitLab Access Token credential is required.');
+          const res = await serverSafeFetch({
+            url: `${baseUrl}/api/v4/projects/${encoded}/issues`,
+            method: 'POST',
+            headers,
+            body: {
+              title: String(resolveExpr(String(params.title || ''), item, i, byName)),
+              description: String(resolveExpr(String(params.description || ''), item, i, byName)),
+            },
+          });
+          out.push({ json: res.data as Record<string, unknown> });
+        } else {
+          const suffix = action === 'list_issues' ? '/issues?per_page=10' : action === 'list_mrs' ? '/merge_requests?per_page=10' : '';
+          const res = await serverSafeFetch({
+            url: `${baseUrl}/api/v4/projects/${encoded}${suffix}`,
+            method: 'GET',
+            headers,
+          });
+          const list = Array.isArray(res.data) ? res.data : [res.data];
+          list.forEach((e) => out.push({ json: e as Record<string, unknown> }));
+        }
+      }
+      return { main: out };
+    }
+
+    case 'jira': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select a Jira Cloud credential.');
+      const domain = String(params.domain || '').replace(/^https?:\/\//i, '').replace(/\/+$/, '').trim();
+      const headers: Record<string, string> = { Accept: 'application/json', 'Content-Type': 'application/json' };
+      if (cred.type === 'basic_auth') headers['Authorization'] = `Basic ${Buffer.from(`${cred.username || ''}:${cred.value}`).toString('base64')}`;
+      else headers['Authorization'] = `Bearer ${cred.value}`;
+      if (params.action === 'create_issue') {
+        const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+        const out: ServerDataItem[] = [];
+        for (let i = 0; i < itemsToProcess.length; i++) {
+          const item = itemsToProcess[i];
+          const summary = String(resolveExpr(String(params.summary || 'Workflow Task'), item, i, byName));
+          const descriptionText = String(resolveExpr(String(params.description || ''), item, i, byName));
+          const res = await serverSafeFetch({
+            url: `https://${domain}/rest/api/3/issue`,
+            method: 'POST',
+            headers,
+            body: {
+              fields: {
+                project: { key: String(params.projectKey || 'OPS').trim() },
+                summary,
+                issuetype: { name: String(params.issueType || 'Task').trim() },
+                description: { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: descriptionText || summary }] }] },
+              },
+            },
+          });
+          out.push({ json: res.data as Record<string, unknown> });
+        }
+        return { main: out };
+      }
+      const res = await serverSafeFetch({
+        url: `https://${domain}/rest/api/3/search/jql?jql=${encodeURIComponent(String(params.jql || 'ORDER BY updated DESC'))}&maxResults=15`,
+        method: 'GET',
+        headers,
+      });
+      const issues = (res.data as { issues?: unknown[] })?.issues || [res.data];
+      return { main: issues.map((iss) => ({ json: iss as Record<string, unknown> })) };
+    }
+
+    case 'asana': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select an Asana credential.');
+      const projectId = String(params.projectId || '').trim();
+      const headers = { Authorization: `Bearer ${cred.value}`, 'Content-Type': 'application/json' };
+      if (params.action === 'create_task') {
+        const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+        const out: ServerDataItem[] = [];
+        for (let i = 0; i < itemsToProcess.length; i++) {
+          const item = itemsToProcess[i];
+          const res = await serverSafeFetch({
+            url: 'https://app.asana.com/api/1.0/tasks',
+            method: 'POST',
+            headers,
+            body: {
+              data: {
+                projects: [projectId],
+                name: String(resolveExpr(String(params.name || 'New Task'), item, i, byName)),
+                notes: String(resolveExpr(String(params.notes || ''), item, i, byName)),
+              },
+            },
+          });
+          out.push({ json: ((res.data as { data?: unknown })?.data || res.data) as Record<string, unknown> });
+        }
+        return { main: out };
+      }
+      const res = await serverSafeFetch({
+        url: `https://app.asana.com/api/1.0/projects/${encodeURIComponent(projectId)}/tasks?limit=20`,
+        method: 'GET',
+        headers,
+      });
+      const list = (res.data as { data?: unknown[] })?.data || [res.data];
+      return { main: list.map((t) => ({ json: t as Record<string, unknown> })) };
+    }
+
+    case 'trello': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select a Trello credential.');
+      const apiKey = String(cred.username || '').trim();
+      const token = String(cred.value || '').trim();
+      const listId = String(params.listId || '').trim();
+      const authQuery = `key=${encodeURIComponent(apiKey)}&token=${encodeURIComponent(token)}`;
+      if (params.action === 'create_card') {
+        const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+        const out: ServerDataItem[] = [];
+        for (let i = 0; i < itemsToProcess.length; i++) {
+          const item = itemsToProcess[i];
+          const res = await serverSafeFetch({
+            url: `https://api.trello.com/1/cards?${authQuery}`,
+            method: 'POST',
+            body: {
+              idList: listId,
+              name: String(resolveExpr(String(params.name || 'New Card'), item, i, byName)),
+              desc: String(resolveExpr(String(params.desc || ''), item, i, byName)),
+            },
+          });
+          out.push({ json: res.data as Record<string, unknown> });
+        }
+        return { main: out };
+      }
+      const res = await serverSafeFetch({
+        url: `https://api.trello.com/1/lists/${encodeURIComponent(listId)}/cards?${authQuery}`,
+        method: 'GET',
+      });
+      const cards = Array.isArray(res.data) ? res.data : [res.data];
+      return { main: cards.map((c) => ({ json: c as Record<string, unknown> })) };
+    }
+
+    case 'zendesk': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select a Zendesk credential.');
+      const subdomain = String(params.subdomain || '').trim();
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (cred.type === 'basic_auth') headers['Authorization'] = `Basic ${Buffer.from(`${cred.username || ''}:${cred.value}`).toString('base64')}`;
+      else headers['Authorization'] = `Bearer ${cred.value}`;
+      if (params.action === 'create_ticket') {
+        const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+        const out: ServerDataItem[] = [];
+        for (let i = 0; i < itemsToProcess.length; i++) {
+          const item = itemsToProcess[i];
+          const subject = String(resolveExpr(String(params.subject || 'Support Request'), item, i, byName));
+          const bodyText = String(resolveExpr(String(params.comment || ''), item, i, byName));
+          const res = await serverSafeFetch({
+            url: `https://${encodeURIComponent(subdomain)}.zendesk.com/api/v2/tickets.json`,
+            method: 'POST',
+            headers,
+            body: { ticket: { subject, priority: String(params.priority || 'normal'), comment: { body: bodyText || subject } } },
+          });
+          out.push({ json: res.data as Record<string, unknown> });
+        }
+        return { main: out };
+      }
+      const res = await serverSafeFetch({
+        url: `https://${encodeURIComponent(subdomain)}.zendesk.com/api/v2/tickets.json?per_page=15`,
+        method: 'GET',
+        headers,
+      });
+      const tickets = (res.data as { tickets?: unknown[] })?.tickets || [res.data];
+      return { main: tickets.map((t) => ({ json: t as Record<string, unknown> })) };
     }
 
     case 'discord':
@@ -2285,7 +3078,7 @@ export async function triggerPublishedWebhooksOnServer(
       const hookNode = wf.nodes.find(
         (n) => n.type === 'webhook' && !n.disabled && String(n.parameters?.hookId || '') === hookId
       );
-      if (!hookNode || ((webhookSecret || requiresPaymentWebhookSecret(wf.nodes)) &&
+      if (!hookNode || ((webhookSecret || store.platformSettings.strictWebhookSecretEnabled || requiresPaymentWebhookSecret(wf.nodes)) &&
           !validPaymentWebhookSecret(hookNode, webhookSecret))) continue;
       triggered++;
       runPublishedWebhooksExec(userId, wf, hookNode.id, payload, getAiClient);

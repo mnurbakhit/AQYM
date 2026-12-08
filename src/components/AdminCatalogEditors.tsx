@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { ArrowLeftRight, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { fetchJsonSafe } from '../utils/apiClient';
-import { convertPlanPrice, type PlanExchangeRate } from '../data/planExchangeRate';
+import { convertMntToUsd, convertPlanPrice, convertUsdToMnt, type PlanExchangeRate } from '../data/planExchangeRate';
 import { AdminDialog } from './AdminDialog';
 import { BILLING_ACCESS_DAYS, MAX_YEARLY_DISCOUNT, planPrice } from '../data/billing';
 import { formatQuota, USAGE_PLAN_CATALOG } from '../data/usagePlans';
@@ -10,7 +10,7 @@ import type { PlanLimits, SupportTier, UsagePlanDefinition, WorkspaceLanguage } 
 import { STATIC_TRANSLATIONS } from '../i18n/translations';
 
 const fieldClass = 'w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-[#262D3D] dark:bg-[#0D1017]';
-const buttonClass = 'rounded-lg bg-[#EA4B2B] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50';
+const buttonClass = 'rounded-lg bg-[#EA4B2B] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50 cursor-pointer';
 const panelClass = 'space-y-4 rounded-xl border border-slate-200 bg-white p-5 text-sm dark:border-[#262D3D] dark:bg-[#141821]';
 const limitFields: { key: keyof PlanLimits; label: string; minimum?: number }[] = [
   { key: 'maxWorkflows', label: 'Maximum workflows' },
@@ -40,63 +40,131 @@ export function UsagePlanEditor({ plans, busy, error, onSave, onRemove }: {
   const editing = dialog === 'edit';
   const [rate, setRate] = useState<PlanExchangeRate>();
   const [rateError, setRateError] = useState('');
-  const [priceCurrency, setPriceCurrency] = useState<'USD' | 'MNT'>();
+  const [rateRefreshing, setRateRefreshing] = useState(false);
+  const [priceCurrency, setPriceCurrency] = useState<'USD' | 'MNT'>('USD');
+
+  const fetchRate = async (signal?: AbortSignal) => {
+    setRateRefreshing(true);
+    try {
+      const { data } = await fetchJsonSafe<PlanExchangeRate>('/api/admin/usage-plans/exchange-rate', { signal }, { retries: 0 });
+      if (!signal?.aborted) {
+        setRate(data);
+        setRateError('');
+      }
+    } catch (cause) {
+      if (!signal?.aborted) {
+        setRateError(cause instanceof Error ? cause.message : 'Unable to sync exchange rate.');
+      }
+    } finally {
+      if (!signal?.aborted) setRateRefreshing(false);
+    }
+  };
+
   useEffect(() => {
-    if (dialog !== 'create' && dialog !== 'edit') return;
     const controller = new AbortController();
-    setRateError('');
-    fetchJsonSafe<PlanExchangeRate>('/api/admin/usage-plans/exchange-rate', { signal: controller.signal }, { retries: 0 })
-      .then(({ data }) => { if (!controller.signal.aborted) setRate(data); })
-      .catch((cause) => { if (!controller.signal.aborted) setRateError(cause.message); });
-    return () => controller.abort();
+    void fetchRate(controller.signal);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void fetchRate(controller.signal);
+    }, 60_000);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+    };
   }, [dialog]);
+
   const sourcePrice = priceCurrency === 'MNT' ? draft.priceMnt : draft.monthlyPriceUsd;
-  const prices = priceCurrency && rate && typeof sourcePrice === 'number' && Number.isFinite(sourcePrice) ? convertPlanPrice(sourcePrice, priceCurrency, rate.mntPerUsd) : draft;
+  const prices = rate && typeof sourcePrice === 'number' && Number.isFinite(sourcePrice)
+    ? convertPlanPrice(sourcePrice, priceCurrency, rate.mntPerUsd)
+    : draft;
+
   const setPrice = (amount: number, currency: 'USD' | 'MNT') => {
     setPriceCurrency(currency);
-    setDraft((plan) => ({ ...plan, ...(currency === 'USD' ? { monthlyPriceUsd: amount } : { priceMnt: amount }) }));
+    if (rate && Number.isFinite(amount)) {
+      if (currency === 'USD') {
+        setDraft((plan) => ({
+          ...plan,
+          monthlyPriceUsd: amount,
+          priceMnt: amount > 0 ? convertUsdToMnt(amount, rate.mntPerUsd) : undefined,
+        }));
+      } else {
+        setDraft((plan) => ({
+          ...plan,
+          priceMnt: amount,
+          monthlyPriceUsd: amount > 0 ? convertMntToUsd(amount, rate.mntPerUsd) : 0,
+        }));
+      }
+    } else {
+      setDraft((plan) => ({ ...plan, ...(currency === 'USD' ? { monthlyPriceUsd: amount } : { priceMnt: amount }) }));
+    }
   };
+
   const open = (kind: 'create' | 'edit' | 'remove', plan = newPlan) => {
     setDraft(plan);
-    setPriceCurrency(undefined);
+    setPriceCurrency(plan.priceMnt && !plan.monthlyPriceUsd ? 'MNT' : 'USD');
     setReplacementId('');
     setSubmitted(false);
     setDialog(kind);
   };
   const close = () => setDialog(undefined);
+
   return (
     <section aria-label="Plan catalog" className={panelClass}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-base font-semibold">Plan catalog</h2>
+        <div className="space-y-0.5">
+          <h2 className="text-base font-semibold">Plan catalog</h2>
+          {rate && (
+            <p className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+              <ArrowLeftRight className="h-3.5 w-3.5 text-[#EA4B2B]" />
+              <span>Auto FX: 1 USD = {rate.mntPerUsd.toLocaleString()} MNT ({rate.source || 'Live'} · {rate.date})</span>
+              <button
+                type="button"
+                onClick={() => void fetchRate()}
+                disabled={rateRefreshing}
+                className="inline-flex items-center gap-1 text-[#EA4B2B] hover:underline disabled:opacity-50 cursor-pointer"
+                title="Refresh live rate now"
+              >
+                <RefreshCw className={`h-3 w-3 ${rateRefreshing ? 'animate-spin' : ''}`} />
+              </button>
+            </p>
+          )}
+        </div>
         <button type="button" className={`${buttonClass} inline-flex items-center gap-2`} onClick={() => open('create')}>
           <Plus className="h-4 w-4" /> Create usage plan
         </button>
       </div>
       <ul className="divide-y divide-slate-100 rounded-xl border border-slate-200 dark:divide-[#262D3D] dark:border-[#262D3D]">
-        {plans.map((plan) => (
-          <li key={plan.id} className="grid items-center gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto]">
-            <div className="min-w-0">
-              <p className="break-words font-semibold">{plan.name}</p>
-              <p className="break-words text-xs text-slate-500 dark:text-slate-400">{plan.audience || plan.id}</p>
-            </div>
-            <div className="space-y-1 text-xs">
-              <p className="font-medium">{plan.monthlyPriceUsd ? `${usdPrice.format(plan.monthlyPriceUsd)} / 30 days` : 'Free'}
-                {plan.priceMnt ? ` · ${mntPrice.format(plan.priceMnt)}` : ''}</p>
-              {plan.monthlyPriceUsd > 0 && plan.yearlyEnabled !== false && (
-                <p className="text-slate-500 dark:text-slate-400">{usdPrice.format(planPrice(plan, 'yearly', 'USD') / 100)} / {BILLING_ACCESS_DAYS.yearly} days
-                  {plan.yearlyDiscountPercent ? ` · ${plan.yearlyDiscountPercent}% yearly discount` : ''}</p>
-              )}
-              <p className="text-slate-500 dark:text-slate-400">{formatQuota(plan.limits.dailyExecutionsLimit)} runs/day · {formatQuota(plan.limits.dailyAiRequestsLimit)} AI requests/day</p>
-              <p className="text-slate-500 dark:text-slate-400">{SUPPORT_TIER_LABELS[plan.supportTier ?? 'standard']}</p>
-            </div>
-            <div className="flex flex-wrap gap-2 sm:justify-end">
-              <button type="button" aria-label={`Edit ${plan.name}`} onClick={() => open('edit', plan)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-50 dark:border-[#262D3D] dark:hover:bg-[#202636]"><Pencil className="h-3.5 w-3.5" /> Edit</button>
-              <button type="button" aria-label={`Remove ${plan.name}`} disabled={plans.length < 2} onClick={() => open('remove', plan)}
-                className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-950/30"><Trash2 className="h-3.5 w-3.5" /> Remove</button>
-            </div>
-          </li>
-        ))}
+        {plans.map((plan) => {
+          const liveMnt = plan.priceMnt || (rate && plan.monthlyPriceUsd > 0 ? convertUsdToMnt(plan.monthlyPriceUsd, rate.mntPerUsd) : undefined);
+          return (
+            <li key={plan.id} className="grid items-center gap-3 p-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)_auto]">
+              <div className="min-w-0">
+                <p className="break-words font-semibold">{plan.name}</p>
+                <p className="break-words text-xs text-slate-500 dark:text-slate-400">{plan.audience || plan.id}</p>
+              </div>
+              <div className="space-y-1 text-xs tabular-nums">
+                <p className="font-medium">
+                  {plan.monthlyPriceUsd ? `${usdPrice.format(plan.monthlyPriceUsd)} / 30 days` : 'Free'}
+                  {liveMnt ? ` · ${mntPrice.format(liveMnt)}${!plan.priceMnt ? ' (auto)' : ''}` : ''}
+                </p>
+                {plan.monthlyPriceUsd > 0 && plan.yearlyEnabled !== false && (
+                  <p className="text-slate-500 dark:text-slate-400">
+                    {usdPrice.format(planPrice(plan, 'yearly', 'USD') / 100)}
+                    {rate ? ` · ${mntPrice.format(planPrice(plan, 'yearly', 'MNT', rate.mntPerUsd) / 100)}` : ''} / {BILLING_ACCESS_DAYS.yearly} days
+                    {plan.yearlyDiscountPercent ? ` · ${plan.yearlyDiscountPercent}% yearly discount` : ''}
+                  </p>
+                )}
+                <p className="text-slate-500 dark:text-slate-400">{formatQuota(plan.limits.dailyExecutionsLimit)} runs/day · {formatQuota(plan.limits.dailyAiRequestsLimit)} AI requests/day</p>
+                <p className="text-slate-500 dark:text-slate-400">{SUPPORT_TIER_LABELS[plan.supportTier ?? 'standard']}</p>
+              </div>
+              <div className="flex flex-wrap gap-2 sm:justify-end">
+                <button type="button" aria-label={`Edit ${plan.name}`} onClick={() => open('edit', plan)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-50 dark:border-[#262D3D] dark:hover:bg-[#202636]"><Pencil className="h-3.5 w-3.5" /> Edit</button>
+                <button type="button" aria-label={`Remove ${plan.name}`} disabled={plans.length < 2} onClick={() => open('remove', plan)}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 disabled:opacity-50 dark:text-red-400 dark:hover:bg-red-950/30"><Trash2 className="h-3.5 w-3.5" /> Remove</button>
+              </div>
+            </li>
+          );
+        })}
       </ul>
       {(dialog === 'create' || dialog === 'edit') && (
         <AdminDialog title={editing ? 'Edit usage plan' : 'Create usage plan'} subtitle={editing ? draft.name : undefined} busy={busy} onClose={close}>
@@ -104,22 +172,35 @@ export function UsagePlanEditor({ plans, busy, error, onSave, onRemove }: {
             event.preventDefault();
             if (!editing && plans.some((plan) => plan.id === draft.id)) { setSubmitted(true); return; }
             setSubmitted(true);
-            if (await onSave({ ...draft, monthlyPriceUsd: prices.monthlyPriceUsd,
-              priceMnt: priceCurrency === 'MNT' ? draft.priceMnt : prices.priceMnt, priceCurrency })) close();
+            if (await onSave({
+              ...draft,
+              monthlyPriceUsd: prices.monthlyPriceUsd,
+              priceMnt: priceCurrency === 'MNT' ? draft.priceMnt : prices.priceMnt,
+              priceCurrency,
+            })) close();
           }}>
             <fieldset disabled={busy} className="min-w-0">
               <div className="grid gap-3 sm:grid-cols-2">
                 <label>Plan ID<input className={fieldClass} required readOnly={editing} pattern="[a-z][a-z0-9\-]{1,31}" value={draft.id} placeholder="team-plus" onChange={(event) => setDraft({ ...draft, id: event.target.value.toLowerCase() })} /></label>
                 <label>Plan name<input className={fieldClass} required maxLength={80} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
                 <label>Audience<input className={fieldClass} maxLength={120} value={draft.audience} onChange={(event) => setDraft({ ...draft, audience: event.target.value })} /></label>
+                <label>Primary pricing currency
+                  <select className={fieldClass} value={priceCurrency} onChange={(event) => setPriceCurrency(event.target.value as 'USD' | 'MNT')}>
+                    <option value="USD">USD ($) → Auto-converts to MNT</option>
+                    <option value="MNT">MNT (₮) → Auto-converts to USD</option>
+                  </select>
+                </label>
                 <label>Monthly price (USD)<input className={fieldClass} type="number" required min={0} max={1000000} step="0.01" value={Number.isFinite(prices.monthlyPriceUsd) ? prices.monthlyPriceUsd : ''} onChange={(event) => setPrice(event.target.valueAsNumber, 'USD')} /></label>
                 <label>30-day price (MNT)
                   <input className={fieldClass} type="number" min={0} max={1000000000} step={1} required={priceCurrency === 'MNT'} value={priceCurrency === 'MNT' && Number.isFinite(draft.priceMnt) ? draft.priceMnt : Number.isFinite(prices.priceMnt) ? prices.priceMnt : ''}
-                    placeholder="Auto-calculated or enter MNT" onChange={(event) => setPrice(event.target.valueAsNumber, 'MNT')} />
+                    placeholder="Auto-calculated from live FX" onChange={(event) => setPrice(event.target.valueAsNumber, 'MNT')} />
                 </label>
-                <p role="status" className="text-xs text-slate-500 sm:col-span-2">{rateError || (rate
-                  ? `Монголбанк ${rate.date} · 1 USD = ${rate.mntPerUsd.toLocaleString()} MNT`
-                  : 'Loading the Bank of Mongolia exchange rate…')}</p>
+                <p role="status" className="flex items-center justify-between gap-2 rounded-lg bg-slate-100 px-3 py-2 text-xs text-slate-600 sm:col-span-2 dark:bg-[#0D1017] dark:text-slate-300 tabular-nums">
+                  <span>{rateError || (rate
+                    ? `Live FX (${rate.source || 'MongolBank'} · ${rate.date}): 1 USD = ${rate.mntPerUsd.toLocaleString()} MNT · Bidirectional auto-sync active`
+                    : 'Syncing USD ⇄ MNT exchange rate…')}</span>
+                  <button type="button" onClick={() => void fetchRate()} className="text-[#EA4B2B] font-semibold hover:underline cursor-pointer shrink-0">Sync</button>
+                </p>
                 <label>Ticket support
                   <select className={fieldClass} value={draft.supportTier ?? 'standard'} onChange={(event) => setDraft({ ...draft, supportTier: event.target.value as SupportTier })}>
                     {Object.entries(SUPPORT_TIER_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -136,9 +217,9 @@ export function UsagePlanEditor({ plans, busy, error, onSave, onRemove }: {
                             value={Number.isNaN(draft.yearlyDiscountPercent) ? '' : draft.yearlyDiscountPercent ?? 0}
                             onChange={(event) => setDraft({ ...draft, yearlyDiscountPercent: event.target.valueAsNumber })} />
                         </label>
-                        <output className="pb-2 text-xs text-slate-500" aria-live="polite">
+                        <output className="pb-2 text-xs text-slate-500 tabular-nums" aria-live="polite">
                           {Number.isInteger(draft.yearlyDiscountPercent ?? 0) && (draft.yearlyDiscountPercent ?? 0) >= 0 && (draft.yearlyDiscountPercent ?? 0) <= MAX_YEARLY_DISCOUNT &&
-                            <>{usdPrice.format(planPrice({ ...draft, monthlyPriceUsd: prices.monthlyPriceUsd, priceMnt: prices.priceMnt }, 'yearly', 'USD') / 100)}{prices.priceMnt ? ` · ${mntPrice.format(planPrice({ ...draft, monthlyPriceUsd: prices.monthlyPriceUsd, priceMnt: prices.priceMnt }, 'yearly', 'MNT') / 100)}` : ''} for {BILLING_ACCESS_DAYS.yearly} days</>}
+                            <>{usdPrice.format(planPrice({ ...draft, monthlyPriceUsd: prices.monthlyPriceUsd, priceMnt: prices.priceMnt }, 'yearly', 'USD') / 100)}{prices.priceMnt ? ` · ${mntPrice.format(planPrice({ ...draft, monthlyPriceUsd: prices.monthlyPriceUsd, priceMnt: prices.priceMnt }, 'yearly', 'MNT', rate?.mntPerUsd) / 100)}` : ''} for {BILLING_ACCESS_DAYS.yearly} days</>}
                         </output>
                       </div>
                     )}

@@ -255,11 +255,15 @@ async function callAiModel(args: {
     return { text, parsedJson, model, provider };
   }
 
-  // OpenAI / Groq / Mistral OpenAI-compatible endpoints
+  // OpenAI / DeepSeek / xAI / OpenRouter / Groq / Mistral / Perplexity OpenAI-compatible endpoints
   const endpointMap: Record<string, string> = {
     openai: 'https://api.openai.com/v1/chat/completions',
+    deepseek: 'https://api.deepseek.com/chat/completions',
+    xai: 'https://api.x.ai/v1/chat/completions',
+    openrouter: 'https://openrouter.ai/api/v1/chat/completions',
     groq: 'https://api.groq.com/openai/v1/chat/completions',
     mistral: 'https://api.mistral.ai/v1/chat/completions',
+    perplexity: 'https://api.perplexity.ai/chat/completions',
   };
   const endpoint = endpointMap[provider] || endpointMap.openai;
   const messages: { role: string; content: string }[] = [];
@@ -270,17 +274,23 @@ async function callAiModel(args: {
     model,
     messages,
   };
-  if (jsonMode && provider === 'openai') {
+  if (jsonMode && (provider === 'openai' || provider === 'deepseek' || provider === 'openrouter')) {
     body.response_format = { type: 'json_object' };
+  }
+
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${credential.value}`,
+    'Content-Type': 'application/json',
+  };
+  if (provider === 'openrouter') {
+    headers['HTTP-Referer'] = window.location.origin;
+    headers['X-Title'] = 'AQYM Automation';
   }
 
   const res = await callProxyHttp({
     url: endpoint,
     method: 'POST',
-    headers: {
-      Authorization: `Bearer ${credential.value}`,
-      'Content-Type': 'application/json',
-    },
+    headers,
     body,
   });
 
@@ -323,7 +333,8 @@ async function executeSingleNode(
     case 'stripe_payment':
     case 'paypal_payment':
     case 'qpay_payment':
-    case 'hipay_payment': {
+    case 'hipay_payment':
+    case 'custom_payment': {
       const gateway = standaloneNodeGateway(node.type);
       const output: DataItem[] = [];
       for (const [index, item] of inputItems.entries()) {
@@ -1063,6 +1074,383 @@ ${text}`;
       return { main: arr.map((entry) => ({ json: entry as Record<string, unknown> })) };
     }
 
+    case 'whatsapp': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select a WhatsApp Cloud API Bearer Token credential.');
+      const phoneNumberId = String(params.phoneNumberId || '').trim();
+      if (!phoneNumberId) throw new Error('WhatsApp Phone Number ID is required.');
+      const action = String(params.action || 'send_text');
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const outItems: DataItem[] = [];
+
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const to = String(resolveExpression(String(params.toPhone || ''), item, i, nodeOutputsByName)).trim();
+        if (!to) throw new Error('Recipient WhatsApp phone number is required.');
+        const payload =
+          action === 'send_template'
+            ? {
+                messaging_product: 'whatsapp',
+                to,
+                type: 'template',
+                template: {
+                  name: String(resolveExpression(String(params.templateName || 'hello_world'), item, i, nodeOutputsByName)),
+                  language: { code: String(params.languageCode || 'en_US') },
+                },
+              }
+            : {
+                messaging_product: 'whatsapp',
+                to,
+                type: 'text',
+                text: {
+                  body: String(resolveExpression(String(params.bodyText || ''), item, i, nodeOutputsByName)),
+                },
+              };
+        const res = await callProxyHttp({
+          url: `https://graph.facebook.com/v21.0/${encodeURIComponent(phoneNumberId)}/messages`,
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${cred.value}`,
+            'Content-Type': 'application/json',
+          },
+          body: payload,
+        });
+        outItems.push({ json: { ...item.json, whatsappResponse: res.data } });
+      }
+      return { main: outItems };
+    }
+
+    case 'microsoft_teams': {
+      const webhookUrl = String(params.webhookUrl || '').trim();
+      if (!webhookUrl) throw new Error('Microsoft Teams Webhook URL is required.');
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const outItems: DataItem[] = [];
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const title = String(resolveExpression(String(params.title || 'AQYM Notification'), item, i, nodeOutputsByName));
+        const text = String(resolveExpression(String(params.message || ''), item, i, nodeOutputsByName));
+        const themeColor = String(params.themeColor || 'EA4B2B').replace('#', '');
+        await callProxyHttp({
+          url: webhookUrl,
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: {
+            '@type': 'MessageCard',
+            '@context': 'http://schema.org/extensions',
+            themeColor,
+            summary: title,
+            title,
+            text,
+          },
+        });
+        outItems.push({ json: { ...item.json, teamsSent: true, title, message: text } });
+      }
+      return { main: outItems };
+    }
+
+    case 'resend': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select a Resend API Key credential.');
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const outItems: DataItem[] = [];
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const from = String(resolveExpression(String(params.fromEmail || ''), item, i, nodeOutputsByName)).trim();
+        const to = String(resolveExpression(String(params.toEmail || ''), item, i, nodeOutputsByName)).trim();
+        const subject = String(resolveExpression(String(params.subject || ''), item, i, nodeOutputsByName));
+        const html = String(resolveExpression(String(params.htmlBody || ''), item, i, nodeOutputsByName));
+        if (!from || !to) throw new Error('Resend requires both From and To email addresses.');
+        const res = await callProxyHttp({
+          url: 'https://api.resend.com/emails',
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${cred.value}`,
+            'Content-Type': 'application/json',
+          },
+          body: { from, to: [to], subject, html },
+        });
+        outItems.push({ json: { ...item.json, resendResult: res.data, to, subject } });
+      }
+      return { main: outItems };
+    }
+
+    case 'twilio': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select a Twilio Basic Auth credential (Account SID + Auth Token).');
+      const accountSid = String(params.accountSid || cred.username || '').trim();
+      if (!accountSid) throw new Error('Twilio Account SID is required (either in node or credential username).');
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const outItems: DataItem[] = [];
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/x-www-form-urlencoded',
+      };
+      if (cred.type === 'basic_auth') {
+        headers['Authorization'] = `Basic ${btoa(`${cred.username || accountSid}:${cred.value}`)}`;
+      } else {
+        headers['Authorization'] = `Basic ${btoa(`${accountSid}:${cred.value}`)}`;
+      }
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const from = String(resolveExpression(String(params.fromPhone || ''), item, i, nodeOutputsByName)).trim();
+        const to = String(resolveExpression(String(params.toPhone || ''), item, i, nodeOutputsByName)).trim();
+        const body = String(resolveExpression(String(params.body || ''), item, i, nodeOutputsByName));
+        if (!from || !to) throw new Error('Twilio From and To phone numbers are required.');
+        const formBody = new URLSearchParams({ From: from, To: to, Body: body }).toString();
+        const res = await callProxyHttp({
+          url: `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(accountSid)}/Messages.json`,
+          method: 'POST',
+          headers,
+          body: formBody,
+        });
+        outItems.push({ json: res.data as Record<string, unknown> });
+      }
+      return { main: outItems };
+    }
+
+    case 'gitlab': {
+      const cred = findCred();
+      const action = String(params.action || 'get_project');
+      const baseUrl = String(params.baseUrl || 'https://gitlab.com').replace(/\/+$/, '');
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const outItems: DataItem[] = [];
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (cred) {
+        if (cred.type === 'api_key_header') {
+          headers[cred.headerName || 'PRIVATE-TOKEN'] = cred.value;
+        } else {
+          headers['Authorization'] = `Bearer ${cred.value}`;
+        }
+      }
+
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const projectPath = String(
+          resolveExpression(String(params.projectPath || ''), item, i, nodeOutputsByName)
+        ).trim();
+        if (!projectPath) throw new Error('GitLab Project Path (e.g. group/repo) or ID is required.');
+        const encodedProject = encodeURIComponent(projectPath);
+
+        if (action === 'get_project') {
+          const res = await callProxyHttp({
+            url: `${baseUrl}/api/v4/projects/${encodedProject}`,
+            method: 'GET',
+            headers,
+          });
+          outItems.push({ json: res.data as Record<string, unknown> });
+        } else if (action === 'list_issues') {
+          const res = await callProxyHttp({
+            url: `${baseUrl}/api/v4/projects/${encodedProject}/issues?per_page=10`,
+            method: 'GET',
+            headers,
+          });
+          const list = Array.isArray(res.data) ? res.data : [res.data];
+          list.forEach((entry) => outItems.push({ json: entry as Record<string, unknown> }));
+        } else if (action === 'list_mrs') {
+          const res = await callProxyHttp({
+            url: `${baseUrl}/api/v4/projects/${encodedProject}/merge_requests?per_page=10`,
+            method: 'GET',
+            headers,
+          });
+          const list = Array.isArray(res.data) ? res.data : [res.data];
+          list.forEach((entry) => outItems.push({ json: entry as Record<string, unknown> }));
+        } else if (action === 'create_issue') {
+          if (!cred) throw new Error('Creating a GitLab issue requires a GitLab Access Token credential.');
+          const title = String(resolveExpression(String(params.title || ''), item, i, nodeOutputsByName));
+          const description = String(resolveExpression(String(params.description || ''), item, i, nodeOutputsByName));
+          const res = await callProxyHttp({
+            url: `${baseUrl}/api/v4/projects/${encodedProject}/issues`,
+            method: 'POST',
+            headers,
+            body: { title, description },
+          });
+          outItems.push({ json: res.data as Record<string, unknown> });
+        }
+      }
+      return { main: outItems };
+    }
+
+    case 'jira': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select a Jira Cloud Basic Auth credential (Email + API Token).');
+      const domain = String(params.domain || '').replace(/^https?:\/\//i, '').replace(/\/+$/, '').trim();
+      if (!domain) throw new Error('Jira Cloud domain (e.g. team.atlassian.net) is required.');
+      const action = String(params.action || 'search_issues');
+      const headers: Record<string, string> = {
+        Accept: 'application/json',
+        'Content-Type': 'application/json',
+      };
+      applyCredentialToHeaders(cred, headers);
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const outItems: DataItem[] = [];
+
+      if (action === 'search_issues') {
+        const jql = encodeURIComponent(String(params.jql || 'ORDER BY updated DESC'));
+        const res = await callProxyHttp({
+          url: `https://${domain}/rest/api/3/search/jql?jql=${jql}&maxResults=15`,
+          method: 'GET',
+          headers,
+        });
+        const issues = (res.data as { issues?: unknown[] })?.issues || [res.data];
+        issues.forEach((iss) => outItems.push({ json: iss as Record<string, unknown> }));
+      } else {
+        const projectKey = String(params.projectKey || 'OPS').trim();
+        const issueType = String(params.issueType || 'Task').trim();
+        for (let i = 0; i < itemsToProcess.length; i++) {
+          const item = itemsToProcess[i];
+          const summary = String(resolveExpression(String(params.summary || 'Workflow Task'), item, i, nodeOutputsByName));
+          const descriptionText = String(resolveExpression(String(params.description || ''), item, i, nodeOutputsByName));
+          const res = await callProxyHttp({
+            url: `https://${domain}/rest/api/3/issue`,
+            method: 'POST',
+            headers,
+            body: {
+              fields: {
+                project: { key: projectKey },
+                summary,
+                issuetype: { name: issueType },
+                description: {
+                  type: 'doc',
+                  version: 1,
+                  content: [
+                    {
+                      type: 'paragraph',
+                      content: [{ type: 'text', text: descriptionText || summary }],
+                    },
+                  ],
+                },
+              },
+            },
+          });
+          outItems.push({ json: res.data as Record<string, unknown> });
+        }
+      }
+      return { main: outItems };
+    }
+
+    case 'asana': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select an Asana Personal Access Token credential.');
+      const action = String(params.action || 'list_tasks');
+      const projectId = String(params.projectId || '').trim();
+      if (!projectId) throw new Error('Asana Project ID is required.');
+      const headers = {
+        Authorization: `Bearer ${cred.value}`,
+        'Content-Type': 'application/json',
+      };
+      if (action === 'list_tasks') {
+        const res = await callProxyHttp({
+          url: `https://app.asana.com/api/1.0/projects/${encodeURIComponent(projectId)}/tasks?limit=20&opt_fields=name,completed,due_on,assignee.name`,
+          method: 'GET',
+          headers,
+        });
+        const list = (res.data as { data?: unknown[] })?.data || [res.data];
+        return { main: list.map((t) => ({ json: t as Record<string, unknown> })) };
+      } else {
+        const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+        const outItems: DataItem[] = [];
+        for (let i = 0; i < itemsToProcess.length; i++) {
+          const item = itemsToProcess[i];
+          const name = String(resolveExpression(String(params.name || 'New Task'), item, i, nodeOutputsByName));
+          const notes = String(resolveExpression(String(params.notes || ''), item, i, nodeOutputsByName));
+          const res = await callProxyHttp({
+            url: 'https://app.asana.com/api/1.0/tasks',
+            method: 'POST',
+            headers,
+            body: { data: { projects: [projectId], name, notes } },
+          });
+          outItems.push({ json: ((res.data as { data?: unknown })?.data || res.data) as Record<string, unknown> });
+        }
+        return { main: outItems };
+      }
+    }
+
+    case 'trello': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select a Trello credential (API Key as Username + Token as Secret).');
+      let apiKey = String(cred.username || '').trim();
+      let token = String(cred.value || '').trim();
+      if (!apiKey && token.includes(':')) {
+        const [k, t] = token.split(':');
+        apiKey = k.trim();
+        token = t.trim();
+      }
+      if (!apiKey || !token) {
+        throw new Error('Trello requires both API Key (Username) and API Token (Secret Value).');
+      }
+      const action = String(params.action || 'list_cards');
+      const listId = String(params.listId || '').trim();
+      if (!listId) throw new Error('Trello List ID is required.');
+      const authQuery = `key=${encodeURIComponent(apiKey)}&token=${encodeURIComponent(token)}`;
+
+      if (action === 'list_cards') {
+        const res = await callProxyHttp({
+          url: `https://api.trello.com/1/lists/${encodeURIComponent(listId)}/cards?${authQuery}`,
+          method: 'GET',
+        });
+        const cards = Array.isArray(res.data) ? res.data : [res.data];
+        return { main: cards.map((c) => ({ json: c as Record<string, unknown> })) };
+      } else {
+        const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+        const outItems: DataItem[] = [];
+        for (let i = 0; i < itemsToProcess.length; i++) {
+          const item = itemsToProcess[i];
+          const name = String(resolveExpression(String(params.name || 'New Card'), item, i, nodeOutputsByName));
+          const desc = String(resolveExpression(String(params.desc || ''), item, i, nodeOutputsByName));
+          const res = await callProxyHttp({
+            url: `https://api.trello.com/1/cards?${authQuery}`,
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: { idList: listId, name, desc },
+          });
+          outItems.push({ json: res.data as Record<string, unknown> });
+        }
+        return { main: outItems };
+      }
+    }
+
+    case 'zendesk': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select a Zendesk credential (email/token Basic Auth or Bearer token).');
+      const subdomain = String(params.subdomain || '').trim();
+      if (!subdomain) throw new Error('Zendesk subdomain is required.');
+      const action = String(params.action || 'list_tickets');
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      applyCredentialToHeaders(cred, headers);
+
+      if (action === 'list_tickets') {
+        const res = await callProxyHttp({
+          url: `https://${encodeURIComponent(subdomain)}.zendesk.com/api/v2/tickets.json?per_page=15`,
+          method: 'GET',
+          headers,
+        });
+        const tickets = (res.data as { tickets?: unknown[] })?.tickets || [res.data];
+        return { main: tickets.map((t) => ({ json: t as Record<string, unknown> })) };
+      } else {
+        const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+        const outItems: DataItem[] = [];
+        for (let i = 0; i < itemsToProcess.length; i++) {
+          const item = itemsToProcess[i];
+          const subject = String(resolveExpression(String(params.subject || 'Support Request'), item, i, nodeOutputsByName));
+          const bodyText = String(resolveExpression(String(params.comment || ''), item, i, nodeOutputsByName));
+          const priority = String(params.priority || 'normal');
+          const res = await callProxyHttp({
+            url: `https://${encodeURIComponent(subdomain)}.zendesk.com/api/v2/tickets.json`,
+            method: 'POST',
+            headers,
+            body: {
+              ticket: {
+                subject,
+                priority,
+                comment: { body: bodyText || subject },
+              },
+            },
+          });
+          outItems.push({ json: res.data as Record<string, unknown> });
+        }
+        return { main: outItems };
+      }
+    }
+
     // --- CORE HTTP & WEBHOOK ---
     case 'http_request': {
       const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
@@ -1473,6 +1861,8 @@ export interface ExecuteWorkflowOptions {
   mode?: 'manual' | 'webhook' | 'schedule' | 'single_node';
   targetNodeId?: string;
   webhookPayload?: unknown;
+  disabledConnectorTypes?: string[];
+  codeNodeEnabled?: boolean;
   recursionDepth?: number;
   signal?: AbortSignal;
   onNodeStart?: (nodeId: string) => void;
@@ -1486,6 +1876,8 @@ export async function executeWorkflow({
   mode = 'manual',
   targetNodeId,
   webhookPayload,
+  disabledConnectorTypes = [],
+  codeNodeEnabled = true,
   recursionDepth = 0,
   signal,
   onNodeStart,
@@ -1493,6 +1885,7 @@ export async function executeWorkflow({
 }: ExecuteWorkflowOptions): Promise<ExecutionRecord> {
   const startedMs = Date.now();
   const startedAt = new Date().toISOString();
+  const disabledSet = new Set(disabledConnectorTypes);
   const executableNodes = workflow.nodes.filter((n) => n.type !== 'sticky_note');
   const nodeMap = new Map(executableNodes.map((n) => [n.id, n]));
 
@@ -1586,6 +1979,12 @@ export async function executeWorkflow({
     const nodeStartedAt = new Date().toISOString();
 
     try {
+      if (node.type === 'code' && !codeNodeEnabled) {
+        throw new Error('JavaScript Code nodes are currently disabled by the Super Admin.');
+      }
+      if (disabledSet.has(node.type)) {
+        throw new Error(`Connector "${NODE_CATALOG_MAP[node.type]?.name || node.type}" is disabled by the Super Admin.`);
+      }
       const outputByHandle = await executeSingleNode(
         node,
         combinedInputs,

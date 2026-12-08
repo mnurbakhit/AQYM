@@ -1,7 +1,13 @@
 import type { PlanLimits, UsagePlanDefinition } from '../types/workflow';
+import type { PlanExchangeRate } from './planExchangeRate';
+import { convertUsdToMnt } from './planExchangeRate';
 
 export const GATEWAYS = ['stripe', 'paypal', 'qpay', 'hipay'] as const;
 export type Gateway = typeof GATEWAYS[number];
+
+export const WORKSPACE_GATEWAYS = ['stripe', 'paypal', 'qpay', 'hipay', 'custom'] as const;
+export type WorkspaceGateway = typeof WORKSPACE_GATEWAYS[number];
+
 export type PaymentMode = 'test' | 'live';
 export function isLoopbackPaymentHost(hostname: string): boolean {
   return ['localhost', '127.0.0.1', '[::1]'].includes(hostname);
@@ -17,8 +23,22 @@ export function isPublicPaymentOrigin(value: string): boolean {
 }
 
 export type BillingCurrency = 'USD' | 'MNT';
-export const GATEWAY_NAMES: Record<Gateway, string> = { stripe: 'Stripe', paypal: 'PayPal', qpay: 'QPay Merchant', hipay: 'Hipay' };
-export const GATEWAY_CURRENCIES: Record<Gateway, BillingCurrency> = { stripe: 'USD', paypal: 'USD', qpay: 'MNT', hipay: 'MNT' };
+export const GATEWAY_NAMES: Record<Gateway, string> = {
+  stripe: 'Stripe',
+  paypal: 'PayPal',
+  qpay: 'QPay Merchant',
+  hipay: 'Hipay',
+};
+export const WORKSPACE_GATEWAY_NAMES: Record<WorkspaceGateway, string> = {
+  ...GATEWAY_NAMES,
+  custom: 'Custom Payment Gateway',
+};
+export const GATEWAY_CURRENCIES: Record<Gateway, BillingCurrency> = {
+  stripe: 'USD',
+  paypal: 'USD',
+  qpay: 'MNT',
+  hipay: 'MNT',
+};
 export const ACCESS_DAYS = 30;
 export const BILLING_PERIODS = ['monthly', 'yearly'] as const;
 export type BillingPeriod = typeof BILLING_PERIODS[number];
@@ -26,9 +46,20 @@ export const BILLING_PERIOD_LABELS = { monthly: 'Monthly', yearly: 'Yearly' } as
 export const BILLING_ACCESS_DAYS: Record<BillingPeriod, number> = { monthly: ACCESS_DAYS, yearly: 365 };
 export const MAX_YEARLY_DISCOUNT = 99;
 
-export function planPrice(plan: UsagePlanDefinition, period: BillingPeriod, currency: BillingCurrency): number {
+export function planPrice(
+  plan: UsagePlanDefinition,
+  period: BillingPeriod,
+  currency: BillingCurrency,
+  liveMntPerUsd?: number
+): number {
   const scale = currency === 'MNT' ? 100 : 1;
-  const monthly = currency === 'MNT' ? plan.priceMnt ?? 0 : Math.round(plan.monthlyPriceUsd * 100);
+  const resolvedMnt =
+    plan.priceMnt && plan.priceMnt > 0
+      ? plan.priceMnt
+      : liveMntPerUsd && plan.monthlyPriceUsd > 0
+      ? convertUsdToMnt(plan.monthlyPriceUsd, liveMntPerUsd)
+      : 0;
+  const monthly = currency === 'MNT' ? resolvedMnt : Math.round(plan.monthlyPriceUsd * 100);
   if (!monthly || period === 'monthly') return monthly * scale;
   if (plan.yearlyEnabled === false) return 0;
   return Math.max(1, Math.round(monthly * 12 * (100 - (plan.yearlyDiscountPercent ?? 0)) / 100)) * scale;
@@ -48,14 +79,15 @@ export const PAYMENT_NODE_TYPES = {
   qpay: 'qpay_payment',
   hipay: 'hipay_payment',
 } as const satisfies Record<Gateway, string>;
-export type StandalonePaymentNode = (typeof PAYMENT_NODE_TYPES)[Gateway];
+export type StandalonePaymentNode = (typeof PAYMENT_NODE_TYPES)[Gateway] | 'custom_payment';
 
-export function standaloneNodeGateway(nodeType: string): Gateway | undefined {
+export function standaloneNodeGateway(nodeType: string): WorkspaceGateway | undefined {
+  if (nodeType === 'custom_payment') return 'custom';
   return GATEWAYS.find((gateway) => PAYMENT_NODE_TYPES[gateway] === nodeType);
 }
 
 export function requiresPaymentWebhookSecret(nodes: ReadonlyArray<{ type: string; disabled?: boolean }>): boolean {
-  return nodes.some((node) => !node.disabled && (standaloneNodeGateway(node.type) || node.type === 'verify_payment'));
+  return nodes.some((node) => !node.disabled && (Boolean(standaloneNodeGateway(node.type)) || node.type === 'verify_payment'));
 }
 
 export function paymentTriggerMode(nodeType: string): PaymentMode | undefined {
@@ -68,15 +100,63 @@ export function checkoutNodeGateway(nodeType: string): Gateway | undefined {
   return GATEWAYS.find((gateway) => CHECKOUT_NODE_TYPES[gateway] === nodeType);
 }
 
-export function paymentCredentialFields(gateway: Gateway, mode: PaymentMode) {
+export interface PaymentCredentialFieldDef {
+  key: string;
+  label: string;
+  secret?: boolean;
+  optional?: boolean;
+  placeholder?: string;
+}
+
+export function paymentCredentialFields(gateway: WorkspaceGateway, mode: PaymentMode): PaymentCredentialFieldDef[] {
+  const prefix = `${gateway.toUpperCase()}_${mode.toUpperCase()}`;
+  if (gateway === 'custom') {
+    return [
+      {
+        key: `${prefix}_ENDPOINT_URL`,
+        label: 'Checkout endpoint URL (HTTPS)',
+        secret: false,
+        placeholder: 'https://payments.example.com/api/checkout',
+      },
+      {
+        key: `${prefix}_VERIFY_URL`,
+        label: 'Verify status URL (optional HTTPS)',
+        secret: false,
+        optional: true,
+        placeholder: 'https://payments.example.com/api/verify',
+      },
+      {
+        key: `${prefix}_CURRENCY`,
+        label: 'Settlement currency (USD or MNT)',
+        secret: false,
+        placeholder: 'USD',
+      },
+      {
+        key: `${prefix}_AUTH_HEADER`,
+        label: 'Auth header name (e.g. Authorization or X-API-Key)',
+        secret: false,
+        placeholder: 'Authorization',
+      },
+      {
+        key: `${prefix}_API_KEY`,
+        label: 'API secret / Bearer token',
+        secret: true,
+        placeholder: 'Live or sandbox token',
+      },
+    ];
+  }
   const fields = {
     stripe: { SECRET_KEY: 'Secret key', WEBHOOK_SECRET: 'Webhook signing secret' },
     paypal: { CLIENT_ID: 'Client ID', CLIENT_SECRET: 'Client secret', WEBHOOK_ID: 'Webhook ID' },
     qpay: { CLIENT_ID: 'Client ID', CLIENT_SECRET: 'Client secret', INVOICE_CODE: 'Invoice code' },
     hipay: { CLIENT_ID: 'Client ID', CLIENT_SECRET: 'Client secret', ...(mode === 'live' ? { ORIGIN: 'Merchant API origin' } : {}) },
   };
-  const prefix = `${gateway.toUpperCase()}_${mode.toUpperCase()}`;
-  return Object.entries(fields[gateway]).map(([suffix, label]) => ({ key: `${prefix}_${suffix}`, label }));
+  return Object.entries(fields[gateway]).map(([suffix, label]) => ({
+    key: `${prefix}_${suffix}`,
+    label,
+    secret: true,
+    optional: suffix.includes('WEBHOOK'),
+  }));
 }
 
 export interface BillingSettings {
@@ -102,10 +182,16 @@ export interface PaymentWorkflow {
 export interface WorkspacePaymentConnection {
   id: string;
   name: string;
-  gateway: Gateway;
+  gateway: WorkspaceGateway;
   mode: PaymentMode;
   configured: Record<string, boolean>;
   webhookUrl?: string;
+  customMeta?: {
+    currency: BillingCurrency;
+    endpointUrl?: string;
+    verifyUrl?: string;
+    authHeader?: string;
+  };
 }
 
 export interface PaymentConnection {
@@ -128,7 +214,7 @@ export interface GatewayStatus {
 export interface BillingOrder {
   id: string;
   userId: string;
-  gateway: Gateway;
+  gateway: WorkspaceGateway;
   mode: PaymentMode;
   plan?: UsagePlanDefinition;
   period?: BillingPeriod;
@@ -153,7 +239,7 @@ export interface BillingOrder {
 
 export interface BillingReceipt {
   id: string;
-  gateway: Gateway;
+  gateway: WorkspaceGateway;
   mode: PaymentMode;
   purpose: 'plan' | 'standalone';
   planName?: string;
@@ -188,6 +274,7 @@ export interface CheckoutSession {
 
 export interface BillingOffers {
   localPlanTesting: boolean;
+  exchangeRate?: PlanExchangeRate;
   plans: UsagePlanDefinition[];
   gateways: {
     gateway: Gateway;

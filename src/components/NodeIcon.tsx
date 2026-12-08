@@ -17,7 +17,11 @@ import {
   Hash,
   Hourglass,
   Layers,
+  LayoutGrid,
+  LifeBuoy,
+  ListTodo,
   Mail,
+  MessageCircle,
   MessageSquare,
   MousePointerClick,
   PenLine,
@@ -25,6 +29,7 @@ import {
   Send,
   ShieldAlert,
   ShoppingBag,
+  Smartphone,
   Sparkles,
   Split,
   StickyNote,
@@ -119,6 +124,7 @@ export const NodeIcon: React.FC<{
     case 'paypal_payment':
     case 'qpay_payment':
     case 'hipay_payment':
+    case 'custom_payment':
     case 'stripe_checkout':
     case 'paypal_checkout':
     case 'qpay_checkout':
@@ -138,8 +144,24 @@ export const NodeIcon: React.FC<{
       return <CheckSquare className={className} />;
     case 'telegram':
       return <Send className={className} />;
+    case 'whatsapp':
+      return <MessageCircle className={className} />;
+    case 'microsoft_teams':
+      return <Users className={className} />;
     case 'sendgrid':
+    case 'resend':
       return <Mail className={className} />;
+    case 'twilio':
+      return <Smartphone className={className} />;
+    case 'gitlab':
+      return <Code2 className={className} />;
+    case 'jira':
+    case 'asana':
+      return <ListTodo className={className} />;
+    case 'trello':
+      return <LayoutGrid className={className} />;
+    case 'zendesk':
+      return <LifeBuoy className={className} />;
     case 'google_sheets':
       return <FileSpreadsheet className={className} />;
     case 'shopify':

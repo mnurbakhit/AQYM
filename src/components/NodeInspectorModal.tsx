@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  BookOpen,
   Check,
   Copy,
   Loader2,
@@ -8,13 +9,23 @@ import {
   Plus,
   RefreshCw,
   Send,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
-import { checkoutNodeGateway, GATEWAYS, GATEWAY_CURRENCIES, GATEWAY_NAMES, paymentTriggerMode, requiresPaymentWebhookSecret, standaloneNodeGateway } from '../data/billing';
-import type { Gateway } from '../data/billing';
+import {
+  checkoutNodeGateway,
+  GATEWAYS,
+  GATEWAY_CURRENCIES,
+  GATEWAY_NAMES,
+  paymentTriggerMode,
+  requiresPaymentWebhookSecret,
+  standaloneNodeGateway,
+} from '../data/billing';
+import type { WorkspaceGateway } from '../data/billing';
 import { AI_MODEL_OPTIONS, NODE_CATALOG_MAP } from '../data/nodeCatalog';
+import { getNodeDocumentation } from '../data/nodeDocs';
 import {
   ConditionOperator,
   Credential,
@@ -36,7 +47,7 @@ interface NodeInspectorModalProps {
   allWorkflows: Workflow[];
   credentials: Credential[];
   paymentConnectionToken: string | null;
-  onOpenPaymentConnections: (gateway: Gateway) => void;
+  onOpenPaymentConnections: (gateway: WorkspaceGateway) => void;
   nodeResults: Record<string, NodeExecutionResult>;
   isExecuting: boolean;
   onClose: () => void;
@@ -79,6 +90,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
   const accent = getCategoryAccent(def?.category || 'network');
   const result = nodeResults[node.id];
 
+  const [centerTab, setCenterTab] = useState<'parameters' | 'settings'>('parameters');
   const [selectedOutputHandle, setSelectedOutputHandle] = useState<string>(
     def?.outputs[0]?.id || 'main'
   );
@@ -96,6 +108,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
 
   useEffect(() => {
     setSelectedOutputHandle(def?.outputs[0]?.id || 'main');
+    setCenterTab('parameters');
   }, [node.id, def]);
 
   useEffect(() => {
@@ -263,7 +276,18 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
   const fixedCheckoutGateway = checkoutNodeGateway(node.type);
   const standaloneGateway = standaloneNodeGateway(node.type);
   const triggerMode = paymentTriggerMode(node.type);
-  const { connections: triggerConnections } = useWorkspacePayments(triggerMode ? paymentConnectionToken : null);
+  const { connections: triggerConnections } = useWorkspacePayments(
+    triggerMode || standaloneGateway === 'custom' ? paymentConnectionToken : null
+  );
+  const selectedCustomConnection = standaloneGateway === 'custom'
+    ? triggerConnections?.find((c) => c.id === String(params.connectionId ?? ''))
+    : undefined;
+  const standaloneCurrencyLabel = standaloneGateway
+    ? standaloneGateway === 'custom'
+      ? selectedCustomConnection?.customMeta?.currency || 'USD / MNT'
+      : GATEWAY_CURRENCIES[standaloneGateway]
+    : '';
+  const nodeDoc = useMemo(() => getNodeDocumentation(node.type), [node.type]);
   const isCheckoutNode = !!fixedCheckoutGateway || node.type === 'payment_checkout';
   const isAiNode =
     node.type === 'ai_text' || node.type === 'ai_classifier' || node.type === 'ai_extractor';
@@ -274,49 +298,35 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 bg-black/55 backdrop-blur-[2px] flex items-center justify-center p-3 md:p-6"
+      className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-[3px] flex items-center justify-center p-2 md:p-5"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[1340px] h-[86vh] rounded-xl bg-white dark:bg-[#141821] border border-slate-200 dark:border-[#283042] shadow-2xl flex flex-col overflow-hidden"
+        className="w-full max-w-[1440px] h-[91vh] rounded-2xl bg-slate-200/85 dark:bg-[#090C12] border border-slate-300 dark:border-[#22293A] shadow-2xl flex flex-col overflow-hidden"
       >
-        {/* Top Modal Header */}
-        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-[#262D3D] flex items-center justify-between gap-4 bg-slate-50/70 dark:bg-[#11151E]">
-          <div className="flex items-center gap-3 min-w-0 flex-1">
-            <div
-              className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border ${accent.bg} ${accent.text} ${accent.border}`}
+        {/* Top n8n-style Workspace Return Strip */}
+        <div className="px-4 py-2 border-b border-slate-200 dark:border-[#1E2433] flex items-center justify-between gap-4 bg-white/90 dark:bg-[#0E121B] shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <button
+              type="button"
+              onClick={onClose}
+              className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-[#EA4B2B] transition-colors cursor-pointer whitespace-nowrap"
             >
-              <NodeIcon type={node.type} className="w-4 h-4" />
-            </div>
-            <div className="min-w-0 flex-1 max-w-md">
-              <input
-                type="text"
-                value={node.name}
-                onChange={(e) => onUpdateNode({ ...node, name: e.target.value })}
-                className="w-full bg-transparent text-sm font-semibold text-slate-900 dark:text-slate-100 focus:outline-none border-b border-transparent focus:border-[#EA4B2B] py-0.5"
-              />
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                {def?.name} · {def?.description}
-              </p>
-            </div>
+              ← Back to canvas
+            </button>
+            <span className="text-slate-300 dark:text-slate-700">/</span>
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400 truncate">
+              {workflow.name}
+            </span>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              onClick={() => onRunUpToNode(node.id)}
-              disabled={isExecuting}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold text-white bg-[#EA4B2B] hover:bg-[#D43F21] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              {isExecuting ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Play className="w-3.5 h-3.5" />
-              )}
-              Test step
-            </button>
+            <span className="hidden sm:inline text-[11px] text-slate-400 dark:text-slate-500">
+              {def?.name}
+            </span>
             <button
               onClick={onClose}
-              className="p-2 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              className="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors cursor-pointer"
               aria-label="Close inspector"
             >
               <X className="w-4 h-4" />
@@ -324,12 +334,12 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
           </div>
         </div>
 
-        {/* 3-Pane Body */}
-        <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-[#262D3D]">
-          {/* LEFT PANE: INPUT */}
-          <div className="lg:col-span-4 flex flex-col min-h-0 bg-white dark:bg-[#141821]">
-            <div className="px-4 py-2.5 border-b border-slate-200 dark:border-[#262D3D] flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+        {/* 3-Pane n8n NDV Body: Recessed Wings + Elevated Center Node Card */}
+        <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0 gap-2.5 p-2.5 md:p-3 overflow-hidden">
+          {/* LEFT WING: INPUT */}
+          <div className="lg:col-span-4 flex flex-col min-h-0 rounded-xl border border-slate-200 dark:border-[#1F2636] bg-white/90 dark:bg-[#0E121A] overflow-hidden">
+            <div className="px-4 py-2.5 border-b border-slate-200 dark:border-[#1F2636] flex items-center justify-between shrink-0">
+              <span className="text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
                 Input
               </span>
               <span className="text-[11px] text-slate-400">Upstream data</span>
@@ -345,15 +355,127 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
             />
           </div>
 
-          {/* CENTER PANE: PARAMETERS */}
-          <div className="lg:col-span-4 flex flex-col min-h-0 bg-slate-50/40 dark:bg-[#11151E]">
-            <div className="px-4 py-2.5 border-b border-slate-200 dark:border-[#262D3D] flex items-center justify-between">
-              <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                Parameters
-              </span>
-              <span className="text-[11px] text-slate-400">{def?.name}</span>
+          {/* CENTER ELEVATED CARD: PARAMETERS & SETTINGS */}
+          <div className="lg:col-span-4 flex flex-col min-h-0 rounded-xl border border-slate-300 dark:border-[#323C52] bg-white dark:bg-[#161B26] shadow-2xl overflow-hidden">
+            {/* Node Card Header */}
+            <div className="px-4 pt-3 pb-0 border-b border-slate-200 dark:border-[#262E40] bg-slate-50/90 dark:bg-[#1A202D] shrink-0 space-y-2.5">
+              <div className="flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <div
+                    className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${accent.bg} ${accent.text} ${accent.border}`}
+                  >
+                    <NodeIcon type={node.type} className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <input
+                      type="text"
+                      value={node.name}
+                      onChange={(e) => onUpdateNode({ ...node, name: e.target.value })}
+                      className="w-full bg-transparent text-sm font-semibold text-slate-900 dark:text-slate-100 focus:outline-none border-b border-transparent focus:border-[#EA4B2B] py-0.5 truncate"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  onClick={() => onRunUpToNode(node.id)}
+                  disabled={isExecuting}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-[#EA4B2B] hover:bg-[#D43F21] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  {isExecuting ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Play className="w-3.5 h-3.5" />
+                  )}
+                  Test step
+                </button>
+              </div>
+
+              {/* Parameters | Settings Tab Switcher */}
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-4">
+                  <button
+                    type="button"
+                    onClick={() => setCenterTab('parameters')}
+                    className={`pb-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
+                      centerTab === 'parameters'
+                        ? 'border-[#EA4B2B] text-[#EA4B2B]'
+                        : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    Parameters
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCenterTab('settings')}
+                    className={`inline-flex items-center gap-1 pb-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
+                      centerTab === 'settings'
+                        ? 'border-[#EA4B2B] text-[#EA4B2B]'
+                        : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-3 h-3" />
+                    Settings
+                  </button>
+                </div>
+                <span className="pb-2 text-[11px] text-slate-400 dark:text-slate-500 truncate">
+                  {def?.name}
+                </span>
+              </div>
             </div>
 
+            {centerTab === 'settings' ? (
+              <div className="flex-1 overflow-y-auto p-4 space-y-4">
+                <div className="rounded-xl border border-slate-200 dark:border-[#262E40] bg-slate-50/70 dark:bg-[#10151F] p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                        Disable Step
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Skip execution when running or testing the workflow.
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(params.disabled)}
+                      onChange={(e) => setParam('disabled', e.target.checked)}
+                      className="h-4 w-4 accent-[#EA4B2B] cursor-pointer"
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                    Node Notes
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={String(params._nodeNote || '')}
+                    onChange={(e) => setParam('_nodeNote', e.target.value)}
+                    placeholder="Document why this node exists, expected payload fields, or edge cases..."
+                    className="w-full p-2.5 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#EA4B2B]"
+                  />
+                </div>
+
+                <div className="rounded-xl border border-slate-200 dark:border-[#262E40] bg-slate-50/70 dark:bg-[#10151F] p-3.5 space-y-2 text-[11px] text-slate-500 dark:text-slate-400">
+                  <div className="flex justify-between gap-2">
+                    <span>Node Type</span>
+                    <span className="font-mono text-slate-700 dark:text-slate-300">{node.type}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span>Node ID</span>
+                    <span className="font-mono text-slate-700 dark:text-slate-300 truncate max-w-[180px]">{node.id}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span>Outputs</span>
+                    <span className="font-mono text-slate-700 dark:text-slate-300">
+                      {def?.outputs.map((o) => o.label || o.id).join(', ') || 'none'}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            ) : (
+            <div className="flex-1 min-h-0 flex flex-col">
             <div className="flex-1 overflow-y-auto p-4 space-y-4">
               {/* AI MODEL PROVIDER SELECTOR (Shared across ai_text, ai_classifier, ai_extractor) */}
               {isAiNode && (
@@ -662,7 +784,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                 <div className="space-y-3">
                   <WorkspacePaymentPicker token={paymentConnectionToken} gateway={standaloneGateway} connectionId={String(params.connectionId ?? '')}
                     onChange={(value) => setParam('connectionId', value)} onOpen={onOpenPaymentConnections} />
-                  <FieldInput label={`Amount (${GATEWAY_CURRENCIES[standaloneGateway]})`} value={String(params.amount ?? '')}
+                  <FieldInput label={`Amount (${standaloneCurrencyLabel})`} value={String(params.amount ?? '')}
                     onChange={(value) => setParam('amount', value)} mono placeholder="{{ $json.amount }}" />
                   <FieldInput label="Payment description" value={String(params.description ?? '')}
                     onChange={(value) => setParam('description', value)} placeholder="Invoice description or expression" />
@@ -967,6 +1089,210 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                   </div>
                   <FieldInput label="Store Domain" value={String(params.storeDomain || '')} onChange={(v) => setParam('storeDomain', v)} mono placeholder="store.myshopify.com" />
                   <FieldInput label="Limit" value={String(params.limit || 10)} onChange={(v) => setParam('limit', Number(v))} mono />
+                </div>
+              )}
+
+              {node.type === 'whatsapp' && (
+                <div className="space-y-3">
+                  <CredentialPicker credentials={credentials} value={String(params.credentialId || '')} onChange={(v) => setParam('credentialId', v)} label="WhatsApp Cloud API Bearer Token" />
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Action</label>
+                    <select
+                      value={String(params.action || 'send_text')}
+                      onChange={(e) => setParam('action', e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg"
+                    >
+                      <option value="send_text">Send Text Message</option>
+                      <option value="send_template">Send Template Message</option>
+                    </select>
+                  </div>
+                  <FieldInput label="Phone Number ID" value={String(params.phoneNumberId || '')} onChange={(v) => setParam('phoneNumberId', v)} mono placeholder="10459..." />
+                  <FieldInput label="Recipient Phone (E.164)" value={String(params.toPhone || '')} onChange={(v) => setParam('toPhone', v)} mono placeholder="+15551234567 or {{ $json.phone }}" />
+                  {params.action === 'send_template' ? (
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <FieldInput label="Template Name" value={String(params.templateName || 'hello_world')} onChange={(v) => setParam('templateName', v)} mono />
+                      <FieldInput label="Language Code" value={String(params.languageCode || 'en_US')} onChange={(v) => setParam('languageCode', v)} mono />
+                    </div>
+                  ) : (
+                    <FieldTextarea label="Message Body" value={String(params.bodyText || '')} onChange={(v) => setParam('bodyText', v)} />
+                  )}
+                </div>
+              )}
+
+              {node.type === 'microsoft_teams' && (
+                <div className="space-y-3">
+                  <FieldInput label="Teams Incoming Webhook URL" value={String(params.webhookUrl || '')} onChange={(v) => setParam('webhookUrl', v)} mono placeholder="https://outlook.office.com/webhook/..." />
+                  <div className="grid grid-cols-3 gap-2.5">
+                    <div className="col-span-2">
+                      <FieldInput label="Card Title" value={String(params.title || 'AQYM Workflow Notification')} onChange={(v) => setParam('title', v)} />
+                    </div>
+                    <FieldInput label="Accent Hex" value={String(params.themeColor || 'EA4B2B')} onChange={(v) => setParam('themeColor', v)} mono />
+                  </div>
+                  <FieldTextarea label="Message Content" value={String(params.message || '')} onChange={(v) => setParam('message', v)} />
+                </div>
+              )}
+
+              {node.type === 'resend' && (
+                <div className="space-y-3">
+                  <CredentialPicker credentials={credentials} value={String(params.credentialId || '')} onChange={(v) => setParam('credentialId', v)} label="Resend API Key Credential" />
+                  <FieldInput label="From Email" value={String(params.fromEmail || '')} onChange={(v) => setParam('fromEmail', v)} mono placeholder="Alerts <onboarding@resend.dev>" />
+                  <FieldInput label="To Email" value={String(params.toEmail || '')} onChange={(v) => setParam('toEmail', v)} mono placeholder="{{ $json.email }}" />
+                  <FieldInput label="Subject" value={String(params.subject || '')} onChange={(v) => setParam('subject', v)} mono />
+                  <FieldTextarea label="HTML Body" value={String(params.htmlBody || '')} onChange={(v) => setParam('htmlBody', v)} />
+                </div>
+              )}
+
+              {node.type === 'twilio' && (
+                <div className="space-y-3">
+                  <CredentialPicker credentials={credentials} value={String(params.credentialId || '')} onChange={(v) => setParam('credentialId', v)} label="Twilio Basic Auth Credential" />
+                  <FieldInput label="Account SID (Optional if set as Username)" value={String(params.accountSid || '')} onChange={(v) => setParam('accountSid', v)} mono placeholder="ACxxxxxxxxxxxxxxxx" />
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <FieldInput label="From Number" value={String(params.fromPhone || '')} onChange={(v) => setParam('fromPhone', v)} mono placeholder="+15550001111" />
+                    <FieldInput label="To Number" value={String(params.toPhone || '')} onChange={(v) => setParam('toPhone', v)} mono placeholder="{{ $json.phone }}" />
+                  </div>
+                  <FieldTextarea label="SMS Message" value={String(params.body || '')} onChange={(v) => setParam('body', v)} />
+                </div>
+              )}
+
+              {node.type === 'gitlab' && (
+                <div className="space-y-3">
+                  <CredentialPicker credentials={credentials} value={String(params.credentialId || '')} onChange={(v) => setParam('credentialId', v)} label="GitLab Access Token" />
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Action</label>
+                    <select
+                      value={String(params.action || 'get_project')}
+                      onChange={(e) => setParam('action', e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg"
+                    >
+                      <option value="get_project">Get Project Info</option>
+                      <option value="list_issues">List Project Issues</option>
+                      <option value="list_mrs">List Merge Requests</option>
+                      <option value="create_issue">Create Issue</option>
+                    </select>
+                  </div>
+                  <FieldInput label="GitLab Instance URL" value={String(params.baseUrl || 'https://gitlab.com')} onChange={(v) => setParam('baseUrl', v)} mono />
+                  <FieldInput label="Project Path or ID" value={String(params.projectPath || '')} onChange={(v) => setParam('projectPath', v)} mono placeholder="group/project" />
+                  {params.action === 'create_issue' && (
+                    <>
+                      <FieldInput label="Issue Title" value={String(params.title || '')} onChange={(v) => setParam('title', v)} mono />
+                      <FieldTextarea label="Description" value={String(params.description || '')} onChange={(v) => setParam('description', v)} />
+                    </>
+                  )}
+                </div>
+              )}
+
+              {node.type === 'jira' && (
+                <div className="space-y-3">
+                  <CredentialPicker credentials={credentials} value={String(params.credentialId || '')} onChange={(v) => setParam('credentialId', v)} label="Jira Cloud Credential (Basic Auth)" />
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Action</label>
+                    <select
+                      value={String(params.action || 'search_issues')}
+                      onChange={(e) => setParam('action', e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg"
+                    >
+                      <option value="search_issues">Search Issues (JQL)</option>
+                      <option value="create_issue">Create Issue</option>
+                    </select>
+                  </div>
+                  <FieldInput label="Jira Cloud Domain" value={String(params.domain || '')} onChange={(v) => setParam('domain', v)} mono placeholder="team.atlassian.net" />
+                  {params.action === 'create_issue' ? (
+                    <>
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <FieldInput label="Project Key" value={String(params.projectKey || 'OPS')} onChange={(v) => setParam('projectKey', v)} mono />
+                        <FieldInput label="Issue Type" value={String(params.issueType || 'Task')} onChange={(v) => setParam('issueType', v)} />
+                      </div>
+                      <FieldInput label="Summary" value={String(params.summary || '')} onChange={(v) => setParam('summary', v)} mono />
+                      <FieldTextarea label="Description" value={String(params.description || '')} onChange={(v) => setParam('description', v)} />
+                    </>
+                  ) : (
+                    <FieldInput label="JQL Query" value={String(params.jql || 'ORDER BY updated DESC')} onChange={(v) => setParam('jql', v)} mono />
+                  )}
+                </div>
+              )}
+
+              {node.type === 'asana' && (
+                <div className="space-y-3">
+                  <CredentialPicker credentials={credentials} value={String(params.credentialId || '')} onChange={(v) => setParam('credentialId', v)} label="Asana Personal Access Token" />
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Action</label>
+                    <select
+                      value={String(params.action || 'list_tasks')}
+                      onChange={(e) => setParam('action', e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg"
+                    >
+                      <option value="list_tasks">List Project Tasks</option>
+                      <option value="create_task">Create Task</option>
+                    </select>
+                  </div>
+                  <FieldInput label="Project ID" value={String(params.projectId || '')} onChange={(v) => setParam('projectId', v)} mono />
+                  {params.action === 'create_task' && (
+                    <>
+                      <FieldInput label="Task Name" value={String(params.name || '')} onChange={(v) => setParam('name', v)} mono />
+                      <FieldTextarea label="Notes" value={String(params.notes || '')} onChange={(v) => setParam('notes', v)} />
+                    </>
+                  )}
+                </div>
+              )}
+
+              {node.type === 'trello' && (
+                <div className="space-y-3">
+                  <CredentialPicker credentials={credentials} value={String(params.credentialId || '')} onChange={(v) => setParam('credentialId', v)} label="Trello API Key & Token Credential" />
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Action</label>
+                    <select
+                      value={String(params.action || 'list_cards')}
+                      onChange={(e) => setParam('action', e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg"
+                    >
+                      <option value="list_cards">List Cards in List</option>
+                      <option value="create_card">Create Card</option>
+                    </select>
+                  </div>
+                  <FieldInput label="Trello List ID" value={String(params.listId || '')} onChange={(v) => setParam('listId', v)} mono />
+                  {params.action === 'create_card' && (
+                    <>
+                      <FieldInput label="Card Title" value={String(params.name || '')} onChange={(v) => setParam('name', v)} mono />
+                      <FieldTextarea label="Card Description" value={String(params.desc || '')} onChange={(v) => setParam('desc', v)} />
+                    </>
+                  )}
+                </div>
+              )}
+
+              {node.type === 'zendesk' && (
+                <div className="space-y-3">
+                  <CredentialPicker credentials={credentials} value={String(params.credentialId || '')} onChange={(v) => setParam('credentialId', v)} label="Zendesk API Credential" />
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Action</label>
+                    <select
+                      value={String(params.action || 'list_tickets')}
+                      onChange={(e) => setParam('action', e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg"
+                    >
+                      <option value="list_tickets">List Tickets</option>
+                      <option value="create_ticket">Create Ticket</option>
+                    </select>
+                  </div>
+                  <FieldInput label="Zendesk Subdomain" value={String(params.subdomain || '')} onChange={(v) => setParam('subdomain', v)} mono placeholder="your-company" />
+                  {params.action === 'create_ticket' && (
+                    <>
+                      <FieldInput label="Subject" value={String(params.subject || '')} onChange={(v) => setParam('subject', v)} mono />
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Priority</label>
+                        <select
+                          value={String(params.priority || 'normal')}
+                          onChange={(e) => setParam('priority', e.target.value)}
+                          className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg"
+                        >
+                          <option value="low">Low</option>
+                          <option value="normal">Normal</option>
+                          <option value="high">High</option>
+                          <option value="urgent">Urgent</option>
+                        </select>
+                      </div>
+                      <FieldTextarea label="Initial Comment" value={String(params.comment || '')} onChange={(v) => setParam('comment', v)} />
+                    </>
+                  )}
                 </div>
               )}
 
@@ -1519,13 +1845,85 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                 </div>
               )}
             </div>
+
+            {/* Parameters Footer: Scrollable Square-Sized Step-by-Step Documentation */}
+            <div className="border-t border-slate-200 dark:border-[#262E40] bg-slate-50/90 dark:bg-[#10151F] px-4 py-3 shrink-0">
+              <div className="w-56 h-56 xl:w-64 xl:h-64 mx-auto rounded-xl border border-slate-200 dark:border-[#2A3346] bg-white dark:bg-[#0D1017] p-3.5 overflow-y-auto shadow-inner space-y-2.5">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#EA4B2B]">
+                  <BookOpen className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{nodeDoc.title}</span>
+                </div>
+
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                  {nodeDoc.overview}
+                </p>
+
+                <div className="space-y-1">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                    Step-by-Step
+                  </div>
+                  <ol className="space-y-1.5">
+                    {nodeDoc.steps.map((step, idx) => (
+                      <li key={idx} className="flex items-start gap-2 text-[11px] text-slate-700 dark:text-slate-300 leading-snug">
+                        <span className="w-4 h-4 rounded bg-[#EA4B2B]/12 text-[#EA4B2B] font-mono text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                          {idx + 1}
+                        </span>
+                        <span>{step}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+
+                {nodeDoc.credentialsNote && (
+                  <div className="rounded-lg border border-slate-200 dark:border-[#242B3A] bg-slate-50 dark:bg-[#131823] p-2 text-[10.5px] text-slate-600 dark:text-slate-300 leading-snug">
+                    <span className="font-semibold text-slate-800 dark:text-slate-200">Auth: </span>
+                    {nodeDoc.credentialsNote}
+                  </div>
+                )}
+
+                {nodeDoc.constraints && nodeDoc.constraints.length > 0 && (
+                  <div className="space-y-1">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-600 dark:text-amber-400">
+                      Validation Rules
+                    </div>
+                    <ul className="space-y-1">
+                      {nodeDoc.constraints.map((rule, idx) => (
+                        <li key={idx} className="text-[10.5px] text-amber-700 dark:text-amber-300 leading-snug">
+                          • {rule}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {nodeDoc.expressions.length > 0 && (
+                  <div className="space-y-1 pt-1 border-t border-slate-100 dark:border-[#1E2433]">
+                    <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                      Expressions
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {nodeDoc.expressions.map((expr) => (
+                        <code
+                          key={expr}
+                          className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-[#181E2B] text-[10px] font-mono text-slate-700 dark:text-slate-200"
+                        >
+                          {expr}
+                        </code>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+            </div>
+            )}
           </div>
 
-          {/* RIGHT PANE: OUTPUT */}
-          <div className="lg:col-span-4 flex flex-col min-h-0 bg-white dark:bg-[#141821]">
-            <div className="px-4 py-2.5 border-b border-slate-200 dark:border-[#262D3D] flex items-center justify-between gap-2">
+          {/* RIGHT WING: OUTPUT */}
+          <div className="lg:col-span-4 flex flex-col min-h-0 rounded-xl border border-slate-200 dark:border-[#1F2636] bg-white/90 dark:bg-[#0E121A] overflow-hidden">
+            <div className="px-4 py-2.5 border-b border-slate-200 dark:border-[#1F2636] flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                <span className="text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
                   Output
                 </span>
                 {result && (
@@ -1623,8 +2021,8 @@ const CredentialPicker: React.FC<{
 );
 
 function WorkspacePaymentPicker({ token, gateway, connectionId, onChange, onOpen }: {
-  token: string | null; gateway: Gateway; connectionId: string;
-  onChange: (value: string) => void; onOpen: (gateway: Gateway) => void;
+  token: string | null; gateway: WorkspaceGateway; connectionId: string;
+  onChange: (value: string) => void; onOpen: (gateway: WorkspaceGateway) => void;
 }) {
   const { connections, error } = useWorkspacePayments(token);
   const available = connections?.filter((connection) => connection.gateway === gateway) ?? [];
@@ -1635,7 +2033,12 @@ function WorkspacePaymentPicker({ token, gateway, connectionId, onChange, onOpen
         <select value={selected ? connectionId : ''} onChange={(event) => onChange(event.target.value)}
           className="block w-full rounded-lg border border-slate-200 bg-white px-3 py-2 dark:border-[#262D3D] dark:bg-[#0D1017]">
           <option value="">{connections ? 'Select your payment connection' : 'Loading merchant connections…'}</option>
-          {available.map((connection) => <option value={connection.id} key={connection.id}>{connection.name} · {connection.mode === 'live' ? 'Live' : 'Test'}</option>)}
+          {available.map((connection) => (
+            <option value={connection.id} key={connection.id}>
+              {connection.name} · {connection.mode === 'live' ? 'Live' : 'Test'}
+              {connection.customMeta?.currency ? ` (${connection.customMeta.currency})` : ''}
+            </option>
+          ))}
         </select>
       </label>
       {error && <p role="alert" className="text-red-500">{error}</p>}

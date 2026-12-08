@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { KeyRound, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Credential } from '../types/workflow';
-import type { Gateway } from '../data/billing';
+import type { WorkspaceGateway } from '../data/billing';
 import { SharedGeminiConnection } from './SharedGeminiConnection';
 import { WorkspacePaymentConnections } from './WorkspacePaymentConnections';
 
@@ -9,7 +9,7 @@ interface CredentialsViewProps {
   credentials: Credential[];
   authToken: string | null;
   canManagePayments: boolean;
-  selectedPaymentGateway?: Gateway;
+  selectedPaymentGateway?: WorkspaceGateway;
   onBackToPaymentNode?: () => void;
   onSaveCredential: (cred: Credential) => void;
   onDeleteCredential: (id: string) => void;
@@ -27,25 +27,35 @@ interface ProviderPreset {
 const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: 'openai', label: 'OpenAI', defaultName: 'OpenAI API Key', type: 'bearer_token', hint: 'Paste your OpenAI sk-... secret key.' },
   { id: 'anthropic', label: 'Anthropic', defaultName: 'Anthropic Claude Key', type: 'api_key_header', headerName: 'x-api-key', hint: 'Paste your Anthropic sk-ant-... API key.' },
+  { id: 'deepseek', label: 'DeepSeek', defaultName: 'DeepSeek API Key', type: 'bearer_token', hint: 'Paste your DeepSeek sk-... key for DeepSeek-V3 & R1.' },
+  { id: 'xai', label: 'xAI Grok', defaultName: 'xAI Grok API Key', type: 'bearer_token', hint: 'Paste your xAI API key for Grok 3 models.' },
+  { id: 'openrouter', label: 'OpenRouter', defaultName: 'OpenRouter API Key', type: 'bearer_token', hint: 'Paste your OpenRouter sk-or-... key to access multiple LLMs.' },
+  { id: 'perplexity', label: 'Perplexity', defaultName: 'Perplexity Sonar Key', type: 'bearer_token', hint: 'Paste your Perplexity pplx-... key for Sonar web-grounded models.' },
   { id: 'groq', label: 'Groq', defaultName: 'Groq API Key', type: 'bearer_token', hint: 'Paste your Groq gsk_... API key.' },
   { id: 'mistral', label: 'Mistral', defaultName: 'Mistral API Key', type: 'bearer_token', hint: 'Paste your Mistral API key.' },
   { id: 'github', label: 'GitHub', defaultName: 'GitHub Personal Token', type: 'bearer_token', hint: 'Fine-grained or classic PAT with repo/issues scope.' },
+  { id: 'gitlab', label: 'GitLab', defaultName: 'GitLab Access Token', type: 'api_key_header', headerName: 'PRIVATE-TOKEN', hint: 'Use a GitLab personal, project or group access token.' },
+  { id: 'jira', label: 'Jira Cloud', defaultName: 'Jira Cloud Basic Auth', type: 'basic_auth', hint: 'Enter your Atlassian email as Username and Jira API Token as Secret Value.' },
+  { id: 'asana', label: 'Asana', defaultName: 'Asana PAT', type: 'bearer_token', hint: 'Asana Personal Access Token from Developer Console.' },
+  { id: 'trello', label: 'Trello', defaultName: 'Trello Key & Token', type: 'basic_auth', hint: 'Enter your Trello API Key as Username and API Token as Secret Value.' },
+  { id: 'zendesk', label: 'Zendesk', defaultName: 'Zendesk API Token', type: 'basic_auth', hint: 'Enter "you@company.com/token" as Username and Zendesk API Token as Secret Value.' },
   { id: 'slack', label: 'Slack', defaultName: 'Slack Bot Token', type: 'bearer_token', hint: 'Bot User OAuth Token (xoxb-...) with chat:write.' },
+  { id: 'telegram', label: 'Telegram', defaultName: 'Telegram Bot Token', type: 'bearer_token', hint: 'BotFather token (e.g. 123456:ABC-DEF...).' },
+  { id: 'whatsapp', label: 'WhatsApp Cloud', defaultName: 'WhatsApp Cloud Token', type: 'bearer_token', hint: 'Meta WhatsApp Business Cloud API permanent or system-user access token.' },
+  { id: 'twilio', label: 'Twilio', defaultName: 'Twilio SMS Auth', type: 'basic_auth', hint: 'Enter Twilio Account SID (AC...) as Username and Auth Token as Secret Value.' },
+  { id: 'resend', label: 'Resend', defaultName: 'Resend API Key', type: 'bearer_token', hint: 'Paste your Resend re_... API key for the Resend Email node.' },
+  { id: 'sendgrid', label: 'SendGrid', defaultName: 'SendGrid API Key', type: 'bearer_token', hint: 'SendGrid Mail Send API key (SG...).' },
   { id: 'notion', label: 'Notion', defaultName: 'Notion Integration', type: 'bearer_token', hint: 'Internal Integration Secret (secret_... / ntn_...).' },
   { id: 'airtable', label: 'Airtable', defaultName: 'Airtable PAT', type: 'bearer_token', hint: 'Personal Access Token with data.records:read/write.' },
   { id: 'stripe', label: 'Stripe', defaultName: 'Stripe Secret Key', type: 'bearer_token', hint: 'Restricted or secret key (sk_test_... / rk_...).' },
   { id: 'hubspot', label: 'HubSpot', defaultName: 'HubSpot Private App', type: 'bearer_token', hint: 'Private App Access Token with CRM scopes.' },
   { id: 'linear', label: 'Linear', defaultName: 'Linear API Key', type: 'api_key_header', headerName: 'Authorization', hint: 'Personal API key from Linear Settings > API.' },
-  { id: 'telegram', label: 'Telegram', defaultName: 'Telegram Bot Token', type: 'bearer_token', hint: 'BotFather token (e.g. 123456:ABC-DEF...).' },
-  { id: 'sendgrid', label: 'SendGrid', defaultName: 'SendGrid API Key', type: 'bearer_token', hint: 'SendGrid Mail Send API key (SG...).' },
   { id: 'google', label: 'Google OAuth', defaultName: 'Google OAuth Bearer', type: 'bearer_token', hint: 'OAuth 2.0 Access Token with Sheets/Drive scopes.' },
   { id: 'shopify', label: 'Shopify', defaultName: 'Shopify Admin Token', type: 'api_key_header', headerName: 'X-Shopify-Access-Token', hint: 'Admin API access token (shpat_...).' },
   { id: 'cloudflare', label: 'Cloudflare', defaultName: 'Cloudflare API Token', type: 'bearer_token', hint: 'Use a scoped API token for the relevant account or zone.' },
   { id: 'digitalocean', label: 'DigitalOcean', defaultName: 'DigitalOcean API Token', type: 'bearer_token', hint: 'Use a personal access token with the permissions your workflow needs.' },
   { id: 'vercel', label: 'Vercel', defaultName: 'Vercel Access Token', type: 'bearer_token', hint: 'Use an access token scoped to your team.' },
-  { id: 'resend', label: 'Resend', defaultName: 'Resend API Key', type: 'bearer_token', hint: 'Use a Resend API key in a generic HTTP Request node.' },
   { id: 'sentry', label: 'Sentry', defaultName: 'Sentry Auth Token', type: 'bearer_token', hint: 'Use a Sentry authentication token with scoped permissions.' },
-  { id: 'gitlab', label: 'GitLab', defaultName: 'GitLab Access Token', type: 'api_key_header', headerName: 'PRIVATE-TOKEN', hint: 'Use a GitLab personal, project or group access token.' },
   { id: 'custom', label: 'Custom API', defaultName: 'Custom Credential', type: 'bearer_token', hint: 'Any Bearer, Custom Header, or Basic Auth credential.' },
 ];
 

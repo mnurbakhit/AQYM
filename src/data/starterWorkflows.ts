@@ -1200,4 +1200,24 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
       { type: 'code', name: 'Record check time', parameters: { jsCode: 'return [{ json: { check: "scheduler", status: "ok", checkedAt: $now } }];' } },
     ]
   ),
+  sequentialTemplate(
+    'tpl_gitlab_teams_mr', 'GitLab Merge Requests to Microsoft Teams', 'DevOps & Engineering',
+    'Inspect GitLab merge requests on schedule, summarize highlights with AI, and post an update card to Microsoft Teams.',
+    ['Schedule', 'GitLab', 'AI Text', 'Microsoft Teams'], 'scheduled_batch', [
+      { type: 'schedule', name: 'Daily Standup Trigger', parameters: { intervalValue: 24, intervalUnit: 'hours', cronExpression: '0 9 * * 1-5' } },
+      { type: 'gitlab', name: 'List GitLab MRs', parameters: { action: 'list_mrs', baseUrl: 'https://gitlab.com', projectPath: 'gitlab-org/gitlab', credentialId: '' } },
+      { type: 'ai_text', name: 'Summarize Merge Requests', parameters: { provider: 'deepseek', model: 'deepseek-chat', systemPrompt: 'Summarize open merge requests concisely for engineering standup.', prompt: '{{ $json }}', outputField: 'summary' } },
+      { type: 'microsoft_teams', name: 'Post to Teams Channel', parameters: { webhookUrl: '', title: 'GitLab MR Digest', message: '{{ $json.summary }}', themeColor: 'EA4B2B' } },
+    ]
+  ),
+  sequentialTemplate(
+    'tpl_zendesk_whatsapp_escalation', 'Zendesk Urgent Ticket to WhatsApp & Jira', 'Customer Ops',
+    'Filter urgent customer support tickets, notify on-call responders via WhatsApp Business, and file an engineering issue in Jira Cloud.',
+    ['Webhook', 'Zendesk', 'IF', 'WhatsApp Business', 'Jira Cloud'], 'webhook_event', [
+      { type: 'webhook', name: 'Support Webhook', parameters: { hookId: 'zendesk-urgent', method: 'POST', testBody: '{"subject":"Checkout gateway timeout","priority":"urgent","phone":"+15551234567","description":"Merchant saw 504 on invoice step."}' } },
+      { type: 'if', name: 'Is Urgent?', parameters: { leftValue: '{{ $json.priority }}', operator: 'equals', rightValue: 'urgent' } },
+      { type: 'whatsapp', name: 'Alert On-Call WhatsApp', parameters: { action: 'send_text', phoneNumberId: '', toPhone: '{{ $json.phone }}', bodyText: 'Urgent escalation: {{ $json.subject }}', credentialId: '' } },
+      { type: 'jira', name: 'Create Jira Escalation', parameters: { action: 'create_issue', domain: 'your-team.atlassian.net', projectKey: 'OPS', issueType: 'Bug', summary: '{{ $json.subject }}', description: '{{ $json.description }}', credentialId: '' } },
+    ]
+  ),
 ];

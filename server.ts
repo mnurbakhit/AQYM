@@ -1,3 +1,4 @@
+import { googleConfigured, beginGoogleOAuth, finishGoogleOAuth } from './serverGoogleOAuth.ts';
 import { executeTrustedCode, runnerConfigured } from './serverRunner.ts';
 import express from 'express';
 import fs from 'node:fs';
@@ -956,6 +957,31 @@ async function startServer() {
       res.status(201).json(result);
     })
   );
+
+  app.get('/api/auth/providers', (_req,res) => {
+    res.set('Cache-Control','no-store');
+    res.json({google:googleConfigured(),firebase:process.env.A2U_FIREBASE_AUTH_ENABLED==='true'});
+  });
+  app.get('/api/auth/google/start', apiHandler(async (_req,res) => {
+    if (!googleConfigured()) {res.status(503).send('Google sign-in is disabled.');return;}
+    const flow=beginGoogleOAuth();
+    res.set('Cache-Control','no-store');
+    res.cookie('a2u_google_state',flow.cookie,{httpOnly:true,secure:true,sameSite:'lax',path:'/api/auth/google/callback',maxAge:300000});
+    res.redirect(302,flow.url);
+  }));
+  app.get('/api/auth/google/callback', apiHandler(async (req,res) => {
+    const cookie=parseCookieHeader(req.headers.cookie).a2u_google_state||'';
+    res.clearCookie('a2u_google_state',{httpOnly:true,secure:true,sameSite:'lax',path:'/api/auth/google/callback'});
+    res.set('Cache-Control','no-store');
+    res.set('Referrer-Policy','no-referrer');
+    try {
+      const identity=await finishGoogleOAuth(cookie,typeof req.query.state==='string'?req.query.state:'',typeof req.query.code==='string'?req.query.code:'');
+      const result=await authenticateWithFirebaseToken(identity,(await getPlatformSettings()).defaultLanguage,reqMeta(req));
+      if ('error' in result) {res.status(result.status).send('Sign-in unavailable. Use your existing sign-in or verified account recovery.');return;}
+      setSessionCookie(req,res,result.token);
+      res.redirect(303,'/');
+    } catch {res.status(400).send('Google sign-in failed. Return to A2U and try again.');}
+  }));
 
   app.post(
     '/api/auth/firebase',

@@ -62,6 +62,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [registrationEnabled, setRegistrationEnabled] = useState(true);
   const [smsConfig, setSmsConfig] = useState<SmsVerificationConfig | null>(null);
   const [platformName, setPlatformName] = useState('A2U');
+  const [providers,setProviders]=useState({google:false,firebase:false});
 
   useEffect(() => {
     if (isOpen) {
@@ -72,6 +73,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setChallengeCode('');
       setRegisterOtpSentTo(null);
       setRegisterOtpCode('');
+      fetch('/api/auth/providers',{credentials:'include'}).then(r=>r.json()).then(v=>setProviders({google:v.google===true,firebase:v.firebase===true})).catch(()=>setProviders({google:false,firebase:false}));
       fetch('/api/platform/public')
         .then((r) => r.json())
         .then(
@@ -287,6 +289,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   };
 
   const handleGoogleSignIn = async () => {
+    if (providers.google) { window.location.assign('/api/auth/google/start'); return; }
     setError(null);
     setInfoNotice(null);
     setLoading(true);
@@ -692,7 +695,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 {mode === 'login' ? t('auth.submit_signin') : t('auth.submit_register')}
               </button>
 
-              {import.meta.env.VITE_A2U_FIREBASE_AUTH_ENABLED === 'true' && <>
+              {(providers.google || providers.firebase) && <>
               <div className="relative flex items-center py-0.5">
                 <div className="flex-grow border-t border-slate-200 dark:border-[#262D3D]" />
                 <span className="px-2.5 text-[10px] font-medium uppercase tracking-wider text-slate-400">or</span>

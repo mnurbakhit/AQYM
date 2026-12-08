@@ -1776,7 +1776,8 @@ export async function authenticateWithFirebaseToken(
     if (isSuspended(existing)) {
       return { error: 'This account has been suspended by the Super Admin.', status: 403 };
     }
-    if (existing.firebaseUid !== decoded.uid || existing.twoFactorEnabled) {
+    const currentSettings = await getPlatformSettings();
+    if (existing.firebaseUid !== decoded.uid || existing.twoFactorEnabled || (currentSettings.smsVerification?.enabled && currentSettings.smsVerification?.requireOnLogin)) {
       return { error: 'Use native sign-in or verified account recovery; automatic identity linking is disabled.', status: 403 };
     }
     const needsUid = false;
@@ -1804,6 +1805,7 @@ export async function authenticateWithFirebaseToken(
   }
 
   const settings = await getPlatformSettings();
+  if (settings.smsVerification?.enabled && settings.smsVerification?.requireOnRegister) return {error:'Complete native registration with required verification first.',status:403};
   if (!settings.registrationEnabled) {
     return { error: 'New account registration is currently disabled by the Super Admin.', status: 403 };
   }

@@ -10,7 +10,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const LEGACY_STORE_FILE = path.resolve(__dirname, '../../.flowcraft-data/store.json');
 
-export const EXPECTED_SCHEMA_VERSION = 6;
+export const EXPECTED_SCHEMA_VERSION = 7;
 
 const REQUIRED_TABLES = [
   'a2u_schema_migrations',
@@ -926,6 +926,18 @@ const MIGRATIONS: MigrationDef[] = [
       )`);
     },
   },
+  {
+    version: 7,
+    name: '007_paid_code_runtime',
+    up: async (client) => {
+      await client.query(`ALTER TABLE a2u_code_runtime
+        ADD COLUMN IF NOT EXISTS daily_key DATE,
+        ADD COLUMN IF NOT EXISTS daily_attempts INTEGER NOT NULL DEFAULT 0 CHECK (daily_attempts >= 0);
+        ALTER TABLE a2u_billing_orders ADD COLUMN IF NOT EXISTS code_revoked_at TIMESTAMPTZ;
+        CREATE INDEX IF NOT EXISTS idx_a2u_code_active_lease ON a2u_code_runtime(lease_until);
+      `);
+    },
+  },
 ];
 
 let migrationPromise: Promise<void> | null = null;
@@ -1439,6 +1451,7 @@ async function detectAndUpgradeLegacySevenTableSchema(client: PoolClient): Promi
     await MIGRATIONS[3].up(client);
     await MIGRATIONS[4].up(client);
     await MIGRATIONS[5].up(client);
+    await MIGRATIONS[6].up(client);
     if (colMap.has('a2u_kv_state')) {
       const kv = await client.query<{key:string;value:unknown}>('SELECT key,value FROM a2u_kv_state');
       const values = new Map(kv.rows.map(r => [r.key,r.value]));

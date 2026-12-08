@@ -14,6 +14,7 @@ export const USAGE_PLAN_CATALOG: UsagePlanDefinition[] = [
       maxWorkflows: 12,
       maxPublishedWorkflows: 2,
       dailyExecutionsLimit: 100,
+      dailyJavaScriptExecutionsLimit: 0,
       dailyAiRequestsLimit: 50,
       monthlyAiTokensLimit: 150000,
       minScheduleIntervalSeconds: 300,
@@ -30,6 +31,7 @@ export const USAGE_PLAN_CATALOG: UsagePlanDefinition[] = [
       maxWorkflows: 35,
       maxPublishedWorkflows: 10,
       dailyExecutionsLimit: 1000,
+      dailyJavaScriptExecutionsLimit: 1000,
       dailyAiRequestsLimit: 250,
       monthlyAiTokensLimit: 750000,
       minScheduleIntervalSeconds: 60,
@@ -46,6 +48,7 @@ export const USAGE_PLAN_CATALOG: UsagePlanDefinition[] = [
       maxWorkflows: 100,
       maxPublishedWorkflows: 35,
       dailyExecutionsLimit: 10000,
+      dailyJavaScriptExecutionsLimit: 10000,
       dailyAiRequestsLimit: 1000,
       monthlyAiTokensLimit: 3000000,
       minScheduleIntervalSeconds: 15,
@@ -62,6 +65,7 @@ export const USAGE_PLAN_CATALOG: UsagePlanDefinition[] = [
       maxWorkflows: 500,
       maxPublishedWorkflows: 200,
       dailyExecutionsLimit: 100000,
+      dailyJavaScriptExecutionsLimit: 100000,
       dailyAiRequestsLimit: 10000,
       monthlyAiTokensLimit: 20000000,
       minScheduleIntervalSeconds: 10,
@@ -75,6 +79,12 @@ export const USAGE_PLAN_MAP: Record<UsagePlanId, UsagePlanDefinition> = {
   pro: USAGE_PLAN_CATALOG[2],
   enterprise: USAGE_PLAN_CATALOG[3],
 };
+
+export function paidJavaScriptLimit(plan: UsagePlanDefinition): number {
+  if (!(plan.monthlyPriceUsd > 0) || plan.id === 'free') return 0;
+  const value = plan.limits.dailyJavaScriptExecutionsLimit ?? plan.limits.dailyExecutionsLimit;
+  return Number.isSafeInteger(value) && value > 0 ? Math.min(value, 100000) : 1000;
+}
 
 export function resolvePlanLimits(
   planId: UsagePlanId | null = 'free',

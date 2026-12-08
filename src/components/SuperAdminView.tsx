@@ -109,24 +109,6 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [userSearch, setUserSearch] = useState('');
-  const [codeGrants, setCodeGrants] = useState<{memberExecutionConfigured:boolean;grants:{userId:string;expiresAt:string}[]}>({memberExecutionConfigured:false,grants:[]});
-  const [grantBusy,setGrantBusy]=useState(false);
-  const [grantHours,setGrantHours]=useState(24);
-  useEffect(()=>{
-    const controller=new AbortController();
-    if(tab==='users') void fetch('/api/admin/code-grants',{headers:{Authorization:`Bearer ${authToken}`},signal:controller.signal})
-      .then(async r=>{if(r.ok&&!controller.signal.aborted)setCodeGrants(await r.json());}).catch(()=>{});
-    return ()=>controller.abort();
-  },[tab,authToken]);
-  const changeGrant=async(userId:string,hours:number|null)=>{
-    setGrantBusy(true);setError(null);
-    try{
-      const r=await fetch('/api/admin/code-grants/'+encodeURIComponent(userId),{method:'PUT',headers:{Authorization:`Bearer ${authToken}`,'Content-Type':'application/json','X-Requested-With':'A2U'},body:JSON.stringify({hours})});
-      const body=await r.json();
-      if(!r.ok)throw Error(body.error||'Grant update failed');
-      setCodeGrants(body);setNotice(hours===null?'JavaScript grant revoked.':'Time-limited trusted JavaScript grant issued.');
-    }catch(e){setError(e instanceof Error?e.message:'Grant update failed');}finally{setGrantBusy(false);}
-  };
   const [connectorSearch, setConnectorSearch] = useState('');
   const [banTarget, setBanTarget] = useState<{ id: string; name: string }>();
   const [banType, setBanType] = useState<'timed' | 'permanent'>('timed');
@@ -820,11 +802,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                 {users.length} of {data.users.length} accounts
               </span>
             </div>
-            <div className="p-4 border-b text-xs space-y-2">
-              <p className="font-semibold">Trusted JavaScript access (not public execution)</p>
-              <p>{codeGrants.memberExecutionConfigured?'Operator has enabled isolated trusted staging. Grants expire automatically.':'Member grants disabled by server configuration. Do not enable on shared cgroup-v1 hosts.'}</p>
-              <label>Grant duration (hours) <input aria-label="Grant duration" type="number" min={1} max={168} value={grantHours} onChange={e=>setGrantHours(Number(e.target.value))} className="w-20 border rounded px-2 bg-transparent"/></label>
-            </div>
+            <div className="p-4 border-b text-xs">JavaScript access follows verified paid Usage Plans; no temporary grants. Member execution requires an approved dedicated runner. The global Code module and account suspension remain emergency controls.</div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 dark:bg-[#11151E] text-slate-500 text-[11px]">
@@ -909,11 +887,6 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                           </button>
                           {entry.user.status === 'suspended' && <p className="text-[11px] text-slate-500">{entry.user.suspendedUntil
                             ? `Until ${new Date(entry.user.suspendedUntil).toLocaleString()}` : 'Permanent ban'}</p>}
-                        </td>
-                        <td className="py-3 px-4">
-                          {entry.user.role==='super_admin'?'Admin policy':codeGrants.grants.some(g=>g.userId===entry.user.id)?
-                            <><span>{new Date(codeGrants.grants.find(g=>g.userId===entry.user.id)!.expiresAt).toLocaleString()}</span><button className="block text-red-500 underline" disabled={grantBusy} onClick={()=>void changeGrant(entry.user.id,null)}>Revoke JavaScript</button></>:
-                            <button className="underline disabled:opacity-50" disabled={grantBusy||!codeGrants.memberExecutionConfigured||entry.user.status!=='active'||!Number.isInteger(grantHours)||grantHours<1||grantHours>168} onClick={()=>{if(window.confirm('Grant trusted JavaScript execution to this account?'))void changeGrant(entry.user.id,grantHours)}}>Grant JavaScript</button>}
                         </td>
                         <td className="py-3 px-4 text-right tabular-nums">
                           {entry.workflowCount}/{entry.limits ? formatQuota(entry.limits.maxWorkflows) : '—'} ({entry.publishedCount} live)

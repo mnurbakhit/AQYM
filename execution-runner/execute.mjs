@@ -18,7 +18,7 @@ try {
   try {
     const items = JSON.stringify(input.items);
     const source = 'JSON.stringify((function(items, $input, $now) { "use strict";\n' +
-      input.code + '\n})(' + items + ', {all: () => ' + items + ', first: () => (' + items + ')[0]}, ' +
+      input.code + '\n})(' + items + ', {all: () => ' + items + ', first: () => (' + items + ')[0], item: (' + items + ')[0]}, ' +
       JSON.stringify(new Date().toISOString()) + '))';
     const result = vm.evalCode(source, 'workflow.js');
     if (result.error) {

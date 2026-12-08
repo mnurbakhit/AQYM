@@ -26,6 +26,7 @@ function getPathValue(obj: unknown, pathExpr: string): unknown {
     if (cur === null || cur === undefined || typeof cur !== 'object') {
       return undefined;
     }
+    if (['__proto__','prototype','constructor'].includes(part) || !Object.prototype.hasOwnProperty.call(cur,part)) return undefined;
     cur = (cur as Record<string, unknown>)[part];
   }
   return cur;
@@ -56,25 +57,8 @@ export function resolveExpression(
       const first = items?.[0]?.json;
       return fieldPath ? getPathValue(first, fieldPath) : first;
     }
-    try {
-      const fn = new Function(
-        '$json',
-        '$itemIndex',
-        '$now',
-        '$node',
-        `return (${clean});`
-      );
-      return fn(
-        item.json,
-        itemIndex,
-        new Date().toISOString(),
-        Object.fromEntries(
-          Object.entries(nodeOutputsByName).map(([k, v]) => [k, { json: v[0]?.json ?? {} }])
-        )
-      );
-    } catch {
-      return undefined;
-    }
+    // Unsupported arbitrary expressions are rejected, never evaluated in the browser.
+    throw new Error('Unsupported expression. Use a JSON path or trusted Code Node.');
   };
 
   if (singleExprMatch) {
@@ -1651,14 +1635,11 @@ ${text}`;
 
     case 'code': {
       const codeBody = String(params.jsCode || 'return items;');
-      const itemsClone: DataItem[] = JSON.parse(JSON.stringify(inputItems));
-      const $input = {
-        all: () => itemsClone,
-        first: () => itemsClone[0],
-        item: itemsClone[0],
-      };
-      const fn = new Function('items', '$input', '$now', codeBody);
-      const result = fn(itemsClone, $input, new Date().toISOString());
+      const response = await fetchJsonSafe<{items?:unknown[]}>('/api/code/execute',{
+        method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({code:codeBody,items:inputItems})
+      },{retries:0});
+      const result = response.data.items;
       if (!Array.isArray(result)) {
         throw new Error('Code node must return an array of items: [{ json: { ... } }]');
       }

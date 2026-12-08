@@ -1,3 +1,4 @@
+import { executeTrustedCode, runnerConfigured } from './serverRunner.ts';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -527,6 +528,20 @@ async function startServer() {
     }
     next();
   };
+
+  app.post('/api/code/execute', requireAuth, requireSuperAdmin, apiHandler(async (req,res) => {
+    const settings = await getPlatformSettings();
+    if (!runnerConfigured() || !settings.codeNodeEnabled || settings.maintenanceMode) {
+      res.status(503).json({error:'Trusted staging code execution is disabled.'}); return;
+    }
+    try { res.json({items:await executeTrustedCode(req.body?.code,req.body?.items)}); }
+    catch { res.status(422).json({error:'Runner rejected or failed the execution.'}); }
+  }));
+
+  app.get('/api/admin/runner', requireAuth, requireSuperAdmin, apiHandler(async (_req,res) => {
+    res.json({configured:runnerConfigured(),mode:'trusted-staging',publicExecution:false,
+      enabled:(await getPlatformSettings()).codeNodeEnabled === true});
+  }));
 
   const localPlanRequest = (req: express.Request) =>
     isLocalPlanTesting() &&

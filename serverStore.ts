@@ -1,3 +1,4 @@
+import { executeTrustedCode, runnerConfigured } from './serverRunner.ts';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -438,7 +439,7 @@ function defaultPlatformSettings(): PlatformModuleSettings {
     ssrfProtectionEnabled: true,
     strictWebhookSecretEnabled: false,
     twoFactorAuthEnabled: true,
-    codeNodeEnabled: Boolean(process.env.A2U_ISOLATED_JS_RUNNER_URL?.trim()),
+    codeNodeEnabled: runnerConfigured(),
     realtimeSchedulerEnabled: true,
     webhookIngestionEnabled: true,
     aiErrorFixerEnabled: true,
@@ -491,7 +492,7 @@ function hydratePlatformSettings(raw?: Record<string, unknown> | null): Platform
     ...typed,
     defaultLanguage: migratedDefaultLang,
     // Fail-closed security: never enable un-isolated server-side JS execution without a configured runner
-    codeNodeEnabled: Boolean(process.env.A2U_ISOLATED_JS_RUNNER_URL?.trim()) && typed.codeNodeEnabled === true,
+    codeNodeEnabled: runnerConfigured() && typed.codeNodeEnabled === true,
     disabledConnectorTypes: Array.isArray(typed.disabledConnectorTypes)
       ? typed.disabledConnectorTypes.filter((t): t is string => typeof t === 'string')
       : [],
@@ -2713,7 +2714,7 @@ export async function updatePlatformSettings(
     ...current,
     ...Object.fromEntries(booleanKeys.filter((k) => typeof patch[k] === 'boolean').map((k) => [k, patch[k]])),
     codeNodeEnabled:
-      Boolean(process.env.A2U_ISOLATED_JS_RUNNER_URL?.trim()) &&
+      runnerConfigured() &&
       (typeof patch.codeNodeEnabled === 'boolean' ? patch.codeNodeEnabled : current.codeNodeEnabled === true),
     ...(patch.defaultLanguage && languages.some(({ code }) => code === patch.defaultLanguage)
       ? { defaultLanguage: patch.defaultLanguage }
@@ -3791,44 +3792,15 @@ async function executeServerNode(
     }
 
     case 'code': {
-      // Security hardening: NEVER execute untrusted user JS in-process with vm.Script.
-      // Only delegate to an explicit externally isolated runner URL when configured.
-      const isolatedRunnerUrl = process.env.A2U_ISOLATED_JS_RUNNER_URL?.trim();
-      if (!isolatedRunnerUrl || settings.codeNodeEnabled !== true) {
-        throw new Error(
-          'Server-side JavaScript execution is disabled until an isolated runner (A2U_ISOLATED_JS_RUNNER_URL) is configured.'
-        );
+      const owner = await getStoredUserById(userId);
+      if (owner?.role !== 'super_admin' || !settings.codeNodeEnabled || !runnerConfigured()) {
+        throw new Error('Code execution is available only to an explicitly enabled trusted staging administrator.');
       }
-      const jsCode = String(params.jsCode || 'return items;');
-      const runnerRes = await safeOutboundFetch(
-        isolatedRunnerUrl,
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            ...(process.env.A2U_ISOLATED_JS_RUNNER_TOKEN?.trim()
-              ? { Authorization: `Bearer ${process.env.A2U_ISOLATED_JS_RUNNER_TOKEN.trim()}` }
-              : {}),
-          },
-          body: { code: jsCode, items: inputItems },
-          timeoutMs: 3000,
-        },
-        false
-      );
-      if (runnerRes.status >= 400) {
-        throw new Error(`Isolated JS runner failed (HTTP ${runnerRes.status})`);
-      }
-      const result = JSON.parse(runnerRes.rawText) as { items?: unknown };
-      if (Array.isArray(result?.items)) {
-        return {
-          main: result.items.map((r) =>
-            r && typeof r === 'object' && 'json' in r
-              ? { json: (r as ServerDataItem).json }
-              : { json: (typeof r === 'object' && r !== null ? r : { value: r }) as Record<string, unknown> }
-          ),
-        };
-      }
-      return { main: inputItems };
+      const output = await executeTrustedCode(String(params.jsCode || 'return items;'), inputItems);
+      return { main: output.map(r =>
+        r && typeof r === 'object' && 'json' in r && r.json && typeof r.json === 'object' && !Array.isArray(r.json)
+          ? { json: r.json as Record<string,unknown> }
+          : { json: { value: r } }) };
     }
 
     case 'set_fields': {

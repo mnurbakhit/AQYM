@@ -1,0 +1,21 @@
+# Explicit trusted administrator staging only. Never add to default installer.
+services:
+  a2u-runner:
+    image: localhost/a2u-wasm-runner:staging
+    container_name: a2u-runner
+    restart: "no"
+    networks:
+      - a2u-net
+    environment:
+      A2U_RUNNER_MODE: trusted-staging
+      A2U_ISOLATED_JS_RUNNER_TOKEN: ${A2U_ISOLATED_JS_RUNNER_TOKEN:?Configure runner token}
+      RUNNER_HOST: 0.0.0.0
+      PORT: "3200"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64

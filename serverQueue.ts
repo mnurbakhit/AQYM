@@ -15,6 +15,7 @@ export interface QueuedExecutionJob {
   payload: unknown;
   status: ExecutionJobStatus;
   attempts: number;
+  fencingToken: string;
   maxAttempts: number;
   runAfter: string;
   leasedUntil?: string;
@@ -46,6 +47,7 @@ function mapJobRow(r: Record<string, unknown>): QueuedExecutionJob {
     payload: r.payload ?? {},
     status: String(r.status) as ExecutionJobStatus,
     attempts: Number(r.attempts ?? 0),
+    fencingToken: String(r.fencing_token ?? '0'),
     maxAttempts: Number(r.max_attempts ?? 3),
     runAfter: new Date((r.run_after as string | Date) || Date.now()).toISOString(),
     ...(r.leased_until ? { leasedUntil: new Date(r.leased_until as string | Date).toISOString() } : {}),
@@ -112,6 +114,8 @@ export async function claimExecutionJobs(
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    // Serialize claims so workspace concurrency counts cannot race across workers.
+    await client.query('SELECT pg_advisory_xact_lock(842910422)');
     const safeLimit = Math.max(1, Math.min(50, Math.round(limit)));
     const safeMaxWs = Math.max(1, Math.min(20, Math.round(maxPerWorkspace)));
     const safeLeaseSec = Math.max(15, Math.min(600, Math.round(leaseSeconds)));
@@ -144,6 +148,8 @@ export async function claimExecutionJobs(
        UPDATE a2u_execution_jobs target
        SET status = 'running',
            attempts = target.attempts + 1,
+           fencing_token = target.fencing_token + 1,
+           side_effect_dispatched = TRUE,
            worker_id = $3,
            leased_until = NOW() + ($4 * INTERVAL '1 second'),
            updated_at = NOW()
@@ -162,146 +168,52 @@ export async function claimExecutionJobs(
   }
 }
 
-export async function extendJobLease(jobId: string, workerId: string, leaseSeconds = 90): Promise<void> {
-  if (!hasSqlConfig()) return;
-  await ensureMigrationsApplied();
-  const pool = getPool();
-  const safeLease = Math.max(15, Math.min(600, Math.round(leaseSeconds)));
-  await pool.query(
-    `UPDATE a2u_execution_jobs
-     SET leased_until = NOW() + ($3 * INTERVAL '1 second'),
-         updated_at = NOW()
-     WHERE id = $1 AND worker_id = $2 AND status = 'running'`,
-    [jobId, workerId, safeLease]
+// A lease identifies a single attempt, not merely a worker process.
+export async function extendJobLease(jobId: string, workerId: string, fencingToken: string, leaseSeconds = 90): Promise<boolean> {
+  if (!hasSqlConfig()) return false;
+  const result = await getPool().query(
+    `UPDATE a2u_execution_jobs SET leased_until = NOW() + ($4 * INTERVAL '1 second'), updated_at = NOW()
+     WHERE id = $1 AND worker_id = $2 AND fencing_token = $3::bigint
+       AND status = 'running' AND leased_until > NOW()`,
+    [jobId, workerId, fencingToken, Math.max(15, Math.min(600, Math.round(leaseSeconds)))]
   );
+  return result.rowCount === 1;
 }
 
 export async function reclaimExpiredJobLeases(): Promise<{ requeued: number; failed: number }> {
   if (!hasSqlConfig()) return { requeued: 0, failed: 0 };
   await ensureMigrationsApplied();
-  const pool = getPool();
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    const reqRes = await client.query(
-      `UPDATE a2u_execution_jobs
-       SET status = 'queued',
-           worker_id = NULL,
-           leased_until = NULL,
-           run_after = NOW() + INTERVAL '5 seconds',
-           last_error = COALESCE(last_error, 'Worker execution lease expired; job recovered for retry.'),
-           updated_at = NOW()
-       WHERE status = 'running'
-         AND leased_until IS NOT NULL
-         AND leased_until < NOW()
-         AND attempts < max_attempts`
-    );
-    const failRes = await client.query(
-      `UPDATE a2u_execution_jobs
-       SET status = 'failed',
-           worker_id = NULL,
-           leased_until = NULL,
-           completed_at = NOW(),
-           last_error = COALESCE(last_error, 'Execution exceeded maximum retry attempts after lease expiration.'),
-           updated_at = NOW()
-       WHERE status = 'running'
-         AND leased_until IS NOT NULL
-         AND leased_until < NOW()
-         AND attempts >= max_attempts`
-    );
-    await client.query('COMMIT');
-    return {
-      requeued: reqRes.rowCount ?? 0,
-      failed: failRes.rowCount ?? 0,
-    };
-  } catch (err) {
-    await client.query('ROLLBACK').catch(() => undefined);
-    throw err;
-  } finally {
-    client.release();
-  }
-}
-
-export async function completeExecutionJob(jobId: string, executionId: string): Promise<void> {
-  if (!hasSqlConfig()) return;
-  await ensureMigrationsApplied();
-  const pool = getPool();
-  await pool.query(
-    `UPDATE a2u_execution_jobs
-     SET status = 'completed',
-         execution_id = $2,
-         leased_until = NULL,
-         worker_id = NULL,
-         completed_at = NOW(),
-         updated_at = NOW()
-     WHERE id = $1`,
-    [jobId, executionId]
+  // A crashed workflow might already have sent a message or payment request.
+  // Quarantine all uncertain attempts; never replay arbitrary side effects automatically.
+  const result = await getPool().query(
+    `UPDATE a2u_execution_jobs SET status = 'failed', worker_id = NULL,
+       leased_until = NULL, completed_at = NOW(), updated_at = NOW(),
+       last_error = 'Execution lease expired; outcome uncertain. Review before manual replay.'
+     WHERE status = 'running' AND leased_until < NOW()`
   );
+  return { requeued: 0, failed: result.rowCount ?? 0 };
 }
 
-export async function failExecutionJob(
-  jobId: string,
-  errorMessage: string,
-  overrideRetryDelaySec?: number
-): Promise<{ status: 'queued' | 'failed'; attempts: number }> {
-  if (!hasSqlConfig()) return { status: 'failed', attempts: 1 };
-  await ensureMigrationsApplied();
-  const pool = getPool();
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    const rowRes = await client.query<{ attempts: number; max_attempts: number }>(
-      'SELECT attempts, max_attempts FROM a2u_execution_jobs WHERE id = $1 FOR UPDATE',
-      [jobId]
-    );
-    const row = rowRes.rows[0];
-    if (!row) {
-      await client.query('COMMIT');
-      return { status: 'failed', attempts: 0 };
-    }
-    const attempts = Number(row.attempts ?? 1);
-    const maxAttempts = Number(row.max_attempts ?? 3);
-    const safeError = String(errorMessage || 'Execution failed').slice(0, 1000);
+export async function completeExecutionJob(jobId: string, executionId: string, workerId: string, fencingToken: string): Promise<boolean> {
+  if (!hasSqlConfig()) return false;
+  const result = await getPool().query(
+    `UPDATE a2u_execution_jobs SET status = 'completed', execution_id = $2,
+       leased_until = NULL, worker_id = NULL, completed_at = NOW(), updated_at = NOW()
+     WHERE id = $1 AND worker_id = $3 AND fencing_token = $4::bigint
+       AND status = 'running' AND leased_until > NOW()`, [jobId, executionId, workerId, fencingToken]
+  );
+  return result.rowCount === 1;
+}
 
-    if (attempts < maxAttempts) {
-      const delaySec =
-        overrideRetryDelaySec !== undefined
-          ? Math.max(1, overrideRetryDelaySec)
-          : Math.min(300, 15 * Math.pow(2, Math.max(0, attempts - 1)));
-      await client.query(
-        `UPDATE a2u_execution_jobs
-         SET status = 'queued',
-             run_after = NOW() + ($2 * INTERVAL '1 second'),
-             leased_until = NULL,
-             worker_id = NULL,
-             last_error = $3,
-             updated_at = NOW()
-         WHERE id = $1`,
-        [jobId, delaySec, safeError]
-      );
-      await client.query('COMMIT');
-      return { status: 'queued', attempts };
-    }
-
-    await client.query(
-      `UPDATE a2u_execution_jobs
-       SET status = 'failed',
-           leased_until = NULL,
-           worker_id = NULL,
-           last_error = $2,
-           completed_at = NOW(),
-           updated_at = NOW()
-       WHERE id = $1`,
-      [jobId, safeError]
-    );
-    await client.query('COMMIT');
-    return { status: 'failed', attempts };
-  } catch (err) {
-    await client.query('ROLLBACK').catch(() => undefined);
-    throw err;
-  } finally {
-    client.release();
-  }
+export async function failExecutionJob(jobId: string, workerId: string, fencingToken: string): Promise<boolean> {
+  if (!hasSqlConfig()) return false;
+  const result = await getPool().query(
+    `UPDATE a2u_execution_jobs SET status = 'failed', leased_until = NULL, worker_id = NULL,
+       last_error = 'Execution failed; review history before replay.', completed_at = NOW(), updated_at = NOW()
+     WHERE id = $1 AND worker_id = $2 AND fencing_token = $3::bigint
+       AND status = 'running' AND leased_until > NOW()`, [jobId, workerId, fencingToken]
+  );
+  return result.rowCount === 1;
 }
 
 export async function claimDueSchedules(
@@ -345,6 +257,15 @@ export async function claimDueSchedules(
       const windowSlot = Math.floor(scheduledAtMs / intervalMs);
       const idempotencyKey = `sched:${row.id}:${windowSlot}`;
 
+      // Enqueue and advance schedule in the same transaction. Quota is consumed by the worker.
+      const inserted = await client.query(
+        `INSERT INTO a2u_execution_jobs (id, workspace_user_id, workflow_id, trigger_node_id,
+           mode, idempotency_key, payload, status, attempts, max_attempts, run_after)
+         VALUES ($1,$2,$3,$4,'schedule',$5,$6::jsonb,'queued',0,1,NOW())
+         ON CONFLICT (idempotency_key) DO NOTHING RETURNING id`,
+        [`job_${crypto.randomUUID()}`, row.workspace_user_id, row.workflow_id, row.trigger_node_id,
+          idempotencyKey, JSON.stringify({triggeredAt:new Date().toISOString(),scheduleId:row.id})]
+      );
       await client.query(
         `UPDATE a2u_schedules
          SET last_run_at = NOW(),
@@ -356,7 +277,7 @@ export async function claimDueSchedules(
         [row.id, intervalMs, workerId]
       );
 
-      claimed.push({
+      if (inserted.rowCount === 1) claimed.push({
         id: String(row.id),
         workflowId: String(row.workflow_id),
         workspaceUserId: String(row.workspace_user_id),

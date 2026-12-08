@@ -1773,7 +1773,10 @@ export async function authenticateWithFirebaseToken(
     if (isSuspended(existing)) {
       return { error: 'This account has been suspended by the Super Admin.', status: 403 };
     }
-    const needsUid = !existing.firebaseUid || existing.firebaseUid !== decoded.uid;
+    if (existing.firebaseUid !== decoded.uid || existing.twoFactorEnabled) {
+      return { error: 'Use native sign-in or verified account recovery; automatic identity linking is disabled.', status: 403 };
+    }
+    const needsUid = false;
     const needsAvatar = Boolean(decoded.picture && !existing.avatarUrl);
     if (needsUid || needsAvatar) {
       if (isPostgresActive()) {
@@ -4362,8 +4365,10 @@ export async function runPublishedWorkflowOnServer(args: {
   getAiClient: () => GoogleGenAI | null;
   webhookPayload?: unknown;
   startTriggerId?: string;
+  signal?: AbortSignal;
 }): Promise<ServerExecutionRecord> {
-  const { userId, workflow, mode, getAiClient, webhookPayload, startTriggerId } = args;
+  const { userId, workflow, mode, getAiClient, webhookPayload, startTriggerId, signal } = args;
+  signal?.throwIfAborted();
   const quotaConsume = await checkAndConsumeExecutionQuota(userId, 1);
   if (!quotaConsume.allowed) {
     throw new Error(quotaConsume.reason || 'Daily execution quota reached.');
@@ -4413,6 +4418,7 @@ export async function runPublishedWorkflowOnServer(args: {
   });
 
   while (queue.length > 0) {
+    signal?.throwIfAborted();
     const currentId = queue.shift()!;
     if (visited.has(currentId)) continue;
     const node = nodeMap.get(currentId);
@@ -4467,6 +4473,7 @@ export async function runPublishedWorkflowOnServer(args: {
         getAiClient,
         TRIGGER_TYPES.has(node.type) ? webhookPayload : undefined
       );
+      signal?.throwIfAborted();
       const nDur = Date.now() - nStart;
       nodeResults[node.id] = {
         nodeId: node.id,
@@ -4522,6 +4529,7 @@ export async function runPublishedWorkflowOnServer(args: {
     }
   }
 
+  signal?.throwIfAborted();
   const record: ServerExecutionRecord = {
     id: execId,
     workflowId: workflow.id,
@@ -4557,52 +4565,39 @@ export async function processQueuedExecutionJob(
   getAiClient: () => GoogleGenAI | null,
   timeoutMs = 60_000
 ): Promise<{ status: 'completed' | 'queued' | 'failed'; executionId?: string }> {
+  const controller = new AbortController();
+  const abort = () => controller.abort(new Error('Execution lease lost or deadline exceeded'));
+  const deadline = setTimeout(abort, timeoutMs);
   const leaseTicker = setInterval(() => {
-    void extendJobLease(job.id, workerId, 90).catch(() => undefined);
-  }, 25_000);
+    void extendJobLease(job.id, workerId, job.fencingToken, 90)
+      .then(ok => { if (!ok) abort(); }).catch(abort);
+  }, 20_000);
   leaseTicker.unref();
-
   try {
+    if (!await extendJobLease(job.id, workerId, job.fencingToken, 90)) return { status: 'failed' };
     const workflow = (await repoGetWorkflowForUser(job.workspaceUserId, job.workflowId)) as ServerWorkflow | null;
-    if (!workflow || !workflow.active) {
-      const failRes = await failExecutionJob(job.id, 'Workflow is paused or deleted.', 0);
-      return { status: failRes.status };
-    }
-
     const owner = await getStoredUserById(job.workspaceUserId);
-    if (isSuspended(owner)) {
-      const failRes = await failExecutionJob(job.id, 'Workspace owner account is suspended.');
-      return { status: failRes.status };
-    }
-
-    const executionPromise = runPublishedWorkflowOnServer({
-      userId: job.workspaceUserId,
-      workflow,
-      mode: job.mode,
-      getAiClient,
-      startTriggerId: job.triggerNodeId,
-      webhookPayload: job.payload,
+    if (!workflow || !workflow.active || !owner || isSuspended(owner)) throw new Error('Workflow unavailable');
+    controller.signal.throwIfAborted();
+    // Do not race a detached execution promise against a timeout. Cancellation is
+    // cooperative at node boundaries; an in-flight external action may still finish.
+    const record = await runPublishedWorkflowOnServer({
+      userId: job.workspaceUserId, workflow, mode: job.mode, getAiClient,
+      startTriggerId: job.triggerNodeId, webhookPayload: job.payload, signal: controller.signal,
     });
-
-    const timeoutPromise = new Promise<never>((_resolve, reject) => {
-      const t = setTimeout(() => reject(new Error(`Job timed out after ${timeoutMs}ms`)), timeoutMs);
-      t.unref();
-    });
-
-    const record = await Promise.race([executionPromise, timeoutPromise]);
-    if (record.status === 'error' && /HTTP 5\d\d|ETIMEDOUT|ECONNRESET|fetch failed/i.test(record.errorMessage || '')) {
-      const failRes = await failExecutionJob(job.id, record.errorMessage || 'Transient upstream error');
-      return { status: failRes.status, executionId: record.id };
+    controller.signal.throwIfAborted();
+    if (record.status === 'error') {
+      await failExecutionJob(job.id, workerId, job.fencingToken);
+      return { status: 'failed', executionId: record.id };
     }
-
-    await completeExecutionJob(job.id, record.id);
-    return { status: 'completed', executionId: record.id };
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Job execution error';
-    const failRes = await failExecutionJob(job.id, msg);
-    return { status: failRes.status };
+    const completed = await completeExecutionJob(job.id, record.id, workerId, job.fencingToken);
+    return { status: completed ? 'completed' : 'failed', executionId: record.id };
+  } catch {
+    await failExecutionJob(job.id, workerId, job.fencingToken);
+    return { status: 'failed' };
   } finally {
     clearInterval(leaseTicker);
+    clearTimeout(deadline);
   }
 }
 
@@ -4615,7 +4610,7 @@ export async function processExecutionQueueBatch(
   await reclaimExpiredJobLeases();
   const jobs = await claimExecutionJobs(
     workerId,
-    options?.limit ?? 5,
+    1, // claim only the job about to execute; no idle leased batch
     options?.maxPerWorkspace ?? 2,
     90
   );
@@ -4717,25 +4712,7 @@ export async function runSchedulerTickNow(
   }
 
   if (isPostgresActive()) {
-    let enqueuedCount = 0;
-    const claimed = await claimDueSchedules(workerId, 25);
-    for (const sch of claimed) {
-      const quota = await checkExecutionQuota(sch.workspaceUserId);
-      if (!quota.allowed) continue;
-      const res = await enqueueExecutionJob({
-        workspaceUserId: sch.workspaceUserId,
-        workflowId: sch.workflowId,
-        triggerNodeId: sch.triggerNodeId,
-        mode: 'schedule',
-        idempotencyKey: sch.idempotencyKey,
-        payload: {
-          triggeredAt: new Date().toISOString(),
-          runtime: 'postgres-queue',
-          scheduleId: sch.id,
-        },
-      });
-      if (res.enqueued) enqueuedCount++;
-    }
+    const enqueuedCount = (await claimDueSchedules(workerId, 25)).length;
 
     await dispatchVerifiedPayments(getAiClient);
 

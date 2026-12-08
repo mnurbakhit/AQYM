@@ -39,6 +39,7 @@ const LEGACY_SEVEN_TABLES = [
   'a2u_users',
   'a2u_workspaces',
   'a2u_platform_settings',
+  'a2u_kv_state',
   'a2u_billing_orders',
   'a2u_payment_connections',
   'a2u_support_tickets',
@@ -969,6 +970,7 @@ async function detectAndUpgradeLegacySevenTableSchema(client: PoolClient): Promi
     return false;
   }
 
+  if (!explicitPgMigrate) throw new Error('Legacy database detected. Back up and test isolated migration before setting A2U_MIGRATE_LEGACY_PG=true.');
   const stamp = new Date().toISOString().replace(/[-:TZ.]/g, '').slice(0, 14);
   const keyVersion = getActiveKeyVersion();
 
@@ -1409,6 +1411,21 @@ async function detectAndUpgradeLegacySevenTableSchema(client: PoolClient): Promi
     await MIGRATIONS[0].up(client);
     await MIGRATIONS[2].up(client);
     await MIGRATIONS[3].up(client);
+    if (colMap.has('a2u_kv_state')) {
+      const kv = await client.query<{key:string;value:unknown}>('SELECT key,value FROM a2u_kv_state');
+      const values = new Map(kv.rows.map(r => [r.key,r.value]));
+      await client.query(`INSERT INTO a2u_platform_settings (id,data,billing_settings,translation_cache)
+        VALUES ('default',$1::jsonb,$2::jsonb,$3::jsonb) ON CONFLICT (id) DO UPDATE SET
+        data=EXCLUDED.data,billing_settings=EXCLUDED.billing_settings,translation_cache=EXCLUDED.translation_cache`,
+        ['platform_settings','billing_settings','translation_cache'].map(k => JSON.stringify(values.get(k) ?? {})));
+    }
+    // Old payload columns must not block new relational inserts. Preserve their values in place and in backups.
+    for (const table of ['a2u_users','a2u_audit_logs']) {
+      if (colMap.get(table)?.has('data')) await client.query(`ALTER TABLE "${table}" ALTER COLUMN data SET DEFAULT '{}'::jsonb`);
+    }
+    for (const table of ['a2u_support_tickets','a2u_payment_connections']) {
+      if (colMap.get(table)?.has('owner_id')) await client.query(`ALTER TABLE "${table}" ALTER COLUMN owner_id DROP NOT NULL`);
+    }
 
     // 10. Backfill relational tables from legacy workspaces & support tickets
     for (const { userId, data: ws } of legacyWorkspaces) {

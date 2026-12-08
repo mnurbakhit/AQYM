@@ -1397,7 +1397,7 @@ export default function App() {
   }
 
   return (
-    <div className="h-screen w-screen flex overflow-hidden bg-slate-50 dark:bg-[#0D1017] text-slate-900 dark:text-slate-100">
+    <div data-testid="workspace-shell" data-user-id={currentUser.id} className="h-screen w-screen flex overflow-hidden bg-slate-50 dark:bg-[#0D1017] text-slate-900 dark:text-slate-100">
       {/* Left Navigation Sidebar */}
       <aside
         className={`${
@@ -1533,6 +1533,7 @@ export default function App() {
                 <button
                   type="button"
                   onClick={handleSignOut}
+                  data-testid="workspace-signout"
                   aria-label={t('auth.signout')}
                   title={t('auth.signout')}
                   className="inline-flex shrink-0 items-center gap-1 rounded-md p-1.5 text-[11px] text-slate-500 hover:bg-slate-100 hover:text-red-600 dark:hover:bg-slate-800 cursor-pointer"
@@ -1578,6 +1579,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleSignOut}
+                  data-testid="workspace-signout"
                 aria-label={t('auth.signout')}
                 title={t('auth.signout')}
                 className="w-full flex items-center justify-center px-3 py-2 rounded-lg text-xs font-medium text-slate-500 hover:text-red-600 hover:bg-slate-100 dark:hover:bg-[#191F2C] transition-colors cursor-pointer"
@@ -1599,6 +1601,7 @@ export default function App() {
               <div className="flex items-center gap-3 min-w-0 flex-1">
                 <input
                   type="text"
+                  data-testid="workflow-name"
                   value={activeWorkflow.name}
                   onChange={(e) =>
                     updateActiveWorkflow((wf) => ({ ...wf, name: e.target.value }))
@@ -1742,6 +1745,7 @@ export default function App() {
                 )}
 
                 <button
+                  data-testid="workflow-save"
                   onClick={handleSaveWorkflow}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-[#283042] text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-600 transition-colors cursor-pointer whitespace-nowrap"
                 >

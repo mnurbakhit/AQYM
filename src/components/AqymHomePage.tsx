@@ -323,6 +323,7 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
           <div className="flex items-center shrink-0">
             <button
               type="button"
+              data-testid="home-signin"
               onClick={() => (currentUser ? onEnterWorkspace() : onOpenAuth('login'))}
               className="px-4 py-2 rounded-lg text-xs font-semibold text-white bg-[#EA4B2B] hover:bg-[#D43F21] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >

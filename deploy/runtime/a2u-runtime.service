@@ -1,0 +1,17 @@
+[Unit]
+Description=A2U managed rootful Podman runtime
+Wants=network-online.target
+After=network-online.target podman-restart.service
+Conflicts=a2u.service podman-compose@a2u.service a2u-autostart.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/a2u
+ExecStart=/bin/bash /opt/a2u/runtime-service/lifecycle.sh start
+ExecStop=/bin/bash /opt/a2u/runtime-service/lifecycle.sh stop
+TimeoutStartSec=600
+TimeoutStopSec=600
+
+[Install]
+WantedBy=multi-user.target

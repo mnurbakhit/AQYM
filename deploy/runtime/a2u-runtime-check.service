@@ -1,0 +1,8 @@
+[Unit]
+Description=A2U runtime health check
+After=a2u-runtime.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/a2u/runtime-service/lifecycle.sh check
+TimeoutStartSec=300

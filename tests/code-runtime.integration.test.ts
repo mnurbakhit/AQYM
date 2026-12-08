@@ -1,0 +1,50 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+if(process.env.A2U_TEST_DATABASE!=='disposable'||!process.env.DATABASE_URL)throw Error('Disposable database required');
+const url=new URL(process.env.DATABASE_URL);
+if(url.hostname!=='127.0.0.1'||url.pathname!=='/a2u_test'||process.env.SQL_HOST)throw Error('Refuse non-test database');
+const {getPool,closePool}=await import('../src/db/index.ts');
+const {ensureMigrationsApplied,runMigrations,getMigrationStatus}=await import('../src/db/migrations.ts');
+const {registerUser}=await import('../serverStore.ts');
+const {changeCodeGrant,hasCodeGrant,acquireCodeLease,releaseCodeLease,listCodeGrants}=await import('../serverCodeRuntime.ts');
+test('v5 additive migration preserves account; grant, revoke, expiry, atomic shared rate and fencing',async()=>{
+ await ensureMigrationsApplied();
+ const pool=getPool();
+ try{
+  const r=await registerUser('Runtime Test','runtime-'+crypto.randomUUID()+'@example.invalid','TestPassword-1234!');
+  assert.ok('user' in r); const id=r.user.id;
+  // Reconstruct a v5 state in the disposable database before any runtime rows exist.
+  await pool.query('DROP TABLE a2u_code_runtime; DELETE FROM a2u_schema_migrations WHERE version=6');
+  await runMigrations();assert.equal((await getMigrationStatus()).latestVersion,6);
+  assert.equal((await pool.query('SELECT id FROM a2u_users WHERE id=$1',[id])).rowCount,1);
+  process.env.A2U_ALLOW_TRUSTED_MEMBER_JS='true';
+  process.env.A2U_TRUSTED_JS_ISOLATION_ATTESTED='false';
+  await assert.rejects(changeCodeGrant('ci-admin@example.invalid',id,24));
+  process.env.A2U_TRUSTED_JS_ISOLATION_ATTESTED='true';
+  assert.equal(await acquireCodeLease(id,true),null);
+  assert.equal(await changeCodeGrant('ci-admin@example.invalid',id,24),true);
+  assert.equal(await hasCodeGrant(id),true);
+  assert.ok((await listCodeGrants()).some(g=>g.userId===id));
+  const race=await Promise.all(Array.from({length:8},()=>acquireCodeLease(id,true)));
+  const tokens=race.filter((t):t is string=>t!==null);assert.equal(tokens.length,1);
+  await releaseCodeLease(id,'wrong-token');assert.equal(await acquireCodeLease(id,true),null);
+  await releaseCodeLease(id,tokens[0]);const next=await acquireCodeLease(id,true);assert.ok(next);
+  await releaseCodeLease(id,tokens[0]);assert.equal(await acquireCodeLease(id,true),null);
+  await releaseCodeLease(id,next);
+  await pool.query('UPDATE a2u_code_runtime SET attempts=30 WHERE user_id=$1',[id]);assert.equal(await acquireCodeLease(id,true),null);
+  await pool.query("UPDATE a2u_code_runtime SET window_started_at=NOW()-INTERVAL '61 seconds' WHERE user_id=$1",[id]);
+  const recovered=await acquireCodeLease(id,true);assert.ok(recovered);
+  await pool.query("UPDATE a2u_code_runtime SET lease_until=NOW()-INTERVAL '1 second' WHERE user_id=$1",[id]);
+  const replacement=await acquireCodeLease(id,true);assert.ok(replacement);
+  await releaseCodeLease(id,recovered);assert.equal(await acquireCodeLease(id,true),null);
+  await releaseCodeLease(id,replacement);
+  await pool.query("UPDATE a2u_code_runtime SET grant_until=NOW()-INTERVAL '1 second' WHERE user_id=$1",[id]);
+  assert.equal(await hasCodeGrant(id),false);assert.equal(await acquireCodeLease(id,true),null);
+  await changeCodeGrant('ci-admin@example.invalid',id,1);
+  await pool.query("UPDATE a2u_users SET status='suspended' WHERE id=$1",[id]);assert.equal(await acquireCodeLease(id,true),null);
+  await changeCodeGrant('ci-admin@example.invalid',id,null);
+  assert.equal(await hasCodeGrant(id),false);
+  assert.equal((await pool.query("SELECT count(*)::int n FROM a2u_audit_logs WHERE target=$1 AND action IN ('CODE_GRANT_ISSUED','CODE_GRANT_REVOKED')",[id])).rows[0].n,3);
+ }finally{await closePool()}
+});

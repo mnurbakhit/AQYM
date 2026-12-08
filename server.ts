@@ -1,6 +1,7 @@
 import { googleConfigured, beginGoogleOAuth, finishGoogleOAuth } from './serverGoogleOAuth.ts';
 import { runnerConfigured } from './serverRunner.ts';
-import { codePermission, executeWorkspaceCode, CodeRateLimitError } from './serverCodePolicy.ts';
+import { resolveCodePermission, executeWorkspaceCode, CodeRateLimitError } from './serverCodePolicy.ts';
+import { changeCodeGrant, listCodeGrants, memberExecutionConfigured } from './serverCodeRuntime.ts';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -534,13 +535,13 @@ async function startServer() {
 
   app.get('/api/code/permission', requireAuth, apiHandler(async (req,res) => {
     const user = (req as AuthenticatedRequest).authUser!;
-    res.json(codePermission(user, await getPlatformSettings(), true));
+    res.json(await resolveCodePermission(user, await getPlatformSettings(), true));
   }));
 
   app.post('/api/code/execute', requireAuth, apiHandler(async (req,res) => {
     const user = (req as AuthenticatedRequest).authUser!;
     const settings = await getPlatformSettings();
-    const permission = codePermission(user, settings, true);
+    const permission = await resolveCodePermission(user, settings, true);
     if (!permission.allowed) { res.status(permission.status).json({error:permission.reason}); return; }
     const controller = new AbortController();
     res.on('close', () => controller.abort());
@@ -555,6 +556,19 @@ async function startServer() {
   app.get('/api/admin/runner', requireAuth, requireSuperAdmin, apiHandler(async (_req,res) => {
     res.json({configured:runnerConfigured(),mode:'trusted-staging',publicExecution:false,
       enabled:(await getPlatformSettings()).codeNodeEnabled === true});
+  }));
+
+  app.get('/api/admin/code-grants', requireAuth, requireSuperAdmin, apiHandler(async (_req,res) => {
+    res.json({ memberExecutionConfigured: memberExecutionConfigured(), grants: await listCodeGrants() });
+  }));
+  app.put('/api/admin/code-grants/:userId', requireAuth, requireSuperAdmin, apiHandler(async (req,res) => {
+    const actor = (req as AuthenticatedRequest).authUser!;
+    const hours = req.body?.hours;
+    if (hours !== null && (!Number.isInteger(hours) || hours < 1 || hours > 168 || !memberExecutionConfigured())) {
+      res.status(400).json({error:'Trusted isolated staging must be configured; grant duration must be 1–168 hours.'});return;
+    }
+    if (!await changeCodeGrant(actor.email, req.params.userId, hours)) { res.status(404).json({error:'Eligible account not found.'});return; }
+    res.json({memberExecutionConfigured:memberExecutionConfigured(),grants:await listCodeGrants()});
   }));
 
   const localPlanRequest = (req: express.Request) =>
@@ -1918,7 +1932,7 @@ async function startServer() {
         usage: quota.usage,
         limits: quota.limits,
         plan: quota.plan,
-        codePermission: codePermission(user, await getPlatformSettings(), true),
+        codePermission: await resolveCodePermission(user, await getPlatformSettings(), true),
         serverTime: new Date().toISOString(),
       });
     })
@@ -2379,7 +2393,7 @@ async function startServer() {
         }
 
         const disabledSet = new Set(settings.disabledConnectorTypes ?? []);
-        if (!codePermission(user, settings, true).allowed) disabledSet.add('code');
+        if (!(await resolveCodePermission(user, settings, true)).allowed) disabledSet.add('code');
 
         const catalogSummary = NODE_CATALOG.filter(
           (n) =>

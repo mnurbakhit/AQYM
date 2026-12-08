@@ -1,0 +1,10 @@
+[Unit]
+Description=Check A2U runtime periodically
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+Unit=a2u-runtime-check.service
+
+[Install]
+WantedBy=timers.target

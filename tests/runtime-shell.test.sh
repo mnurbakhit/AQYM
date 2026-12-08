@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source deploy/runtime/common.sh
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+ROOT="$tmp";ENV_FILE="$tmp/.env"
+printf 'A2U_DB_PASSWORD=%048d\nA2U_SOURCE_COMMIT=old\nA2U_IMAGE_TAG=old\nA2U_ALLOW_TRUSTED_MEMBER_JS=true\nA2U_TRUSTED_JS_ISOLATION_ATTESTED=true\nA2U_TRUSTED_JS_USER_IDS=test\nSESSION_SECRET=unchanged-test-value\n' 1 > "$tmp/source"
+sha=0123456789abcdef0123456789abcdef01234567
+write_app_env "$tmp/source" "$tmp/new" git-0123456789ab "$sha"
+[[ "$(env_value A2U_SOURCE_COMMIT "$tmp/new")" == "$sha" ]]
+[[ "$(env_value A2U_ALLOW_TRUSTED_MEMBER_JS "$tmp/new")" == false ]]
+[[ "$(env_value A2U_TRUSTED_JS_ISOLATION_ATTESTED "$tmp/new")" == false ]]
+[[ "$(env_value SESSION_SECRET "$tmp/new")" == unchanged-test-value ]]
+printf 'previous' > "$ENV_FILE"
+activate_env "$tmp/new"
+cmp -s "$tmp/new" "$ENV_FILE"
+[[ "$(stat -c %a "$ENV_FILE")" == 600 ]]
+printf 'DUP=a\nDUP=b\n' > "$tmp/duplicate"
+if env_value DUP "$tmp/duplicate"; then exit 1; fi
+# Invalid invocation must fail before any Podman call.
+if bash deploy/runtime/upgrade.sh --candidate invalid --apply --approve-additive-v6; then exit 1; fi
+if bash deploy/runtime/rollback.sh --restore-live; then exit 1; fi
+echo 'Runtime shell environment and explicit invocation checks: PASS'

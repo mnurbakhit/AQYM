@@ -1,41 +1,53 @@
-import crypto from 'node:crypto';
-import * as fs from 'node:fs';
-import path from 'node:path';
-import dotenv from 'dotenv';
+import { getPool, hasSqlConfig } from './src/db/index.ts';
+import { ensureMigrationsApplied } from './src/db/migrations.ts';
+import { decryptSecret, encryptSecret, isEncryptedSecret } from './serverCrypto.ts';
+import { GATEWAYS, paymentCredentialFields } from './src/data/billing.ts';
 import { BillingError } from './serverPaymentHttp.ts';
 
-const envFile = path.resolve('.env');
-
-// Callers validate and allowlist keys and values before persisting them.
-export function saveServerEnvironment(updates: ReadonlyMap<string, string>) {
-  const tempFile = `${envFile}.${crypto.randomUUID()}.tmp`;
-  try {
-    const existing = fs.lstatSync(envFile, { throwIfNoEntry: false });
-    if (existing && !existing.isFile()) throw new Error('Unsupported environment file');
-    const previous = existing ? fs.readFileSync(envFile, 'utf8') : '';
-    const newline = previous.includes('\r\n') ? '\r\n' : '\n';
-    let next = previous;
-    for (const [key, value] of updates) {
-      // Keep the rest of the environment file verbatim, including comments and multiline values.
-      const assignment = new RegExp(
-        `^[ \\t]*(?:export[ \\t]+)?${key}[ \\t]*(?:=|:[ \\t]+)[ \\t]*(?:"(?:\\\\"|[^"])*"|'(?:\\\\'|[^'])*'|\`(?:\\\\\`|[^\`])*\`|[^#\\r\\n]*)[ \\t]*`, 'gm'
-      );
-      const line = `${key}=${value}`;
-      if (assignment.test(next)) next = next.replace(assignment, () => line + ' ');
-      else next += `${next && !next.endsWith('\n') ? newline : ''}${line}${newline}`;
+// Administrator-managed integrations only. Infrastructure secrets stay in deployment configuration.
+const allowed = new Set(['GEMINI_API_KEY','VERIFY_MN_API_KEY','TWILIO_ACCOUNT_SID','TWILIO_AUTH_TOKEN',
+  'TWILIO_FROM_PHONE','TWILIO_VERIFY_SERVICE_SID','SUPPORT_SMTP_PASS',
+  ...GATEWAYS.flatMap(g => (['test','live'] as const).flatMap(m => paymentCredentialFields(g,m).map(f=>f.key)))]);
+let refreshedAt = 0;
+let loading: Promise<void> | undefined;
+export async function loadServerEnvironment(force = false): Promise<void> {
+  if (!hasSqlConfig()) return;
+  if (!force && Date.now()-refreshedAt < 5000) return;
+  if (loading) { await loading; if (!force) return; }
+  const work = (async () => {
+    await ensureMigrationsApplied();
+    const rows = await getPool().query<{name:string;encrypted_value:string}>('SELECT name,encrypted_value FROM a2u_server_secrets');
+    const values = new Map<string,string>();
+    for (const row of rows.rows) {
+      if (!allowed.has(row.name) || !isEncryptedSecret(row.encrypted_value)) throw new Error('Invalid encrypted server setting.');
+      const value = decryptSecret(row.encrypted_value,'a2u:server-setting:'+row.name);
+      if (!value) throw new Error('Server setting decryption failed; verify encryption keys.');
+      values.set(row.name,value);
     }
-    const parsed = dotenv.parse(next);
-    const previousValues = dotenv.parse(previous);
-    if ([...updates].some(([key, value]) => parsed[key] !== value) ||
-        Object.entries(previousValues).some(([key, value]) => !updates.has(key) && parsed[key] !== value)) {
-      throw new Error('Could not preserve environment settings');
-    }
-    fs.writeFileSync(tempFile, next, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
-    fs.renameSync(tempFile, envFile);
-  } catch {
-    try { fs.unlinkSync(tempFile); } catch { /* missing or already renamed */ }
-    throw new BillingError(503, 'Could not update the server .env file. Check that the A2U server can write to it.');
+    for (const [key,value] of values) process.env[key]=value;
+    refreshedAt=Date.now();
+  })();
+  loading=work;
+  try { await work; } finally { if (loading===work) loading=undefined; }
+}
+export async function saveServerEnvironment(updates: ReadonlyMap<string,string>): Promise<void> {
+  for (const [key,value] of updates) {
+    if (!allowed.has(key) || !value || value.length>4096 || /[\r\n]/.test(value)) throw new BillingError(400,'Invalid integration setting.');
   }
-
-  for (const [key, value] of updates) process.env[key] = value;
+  if (!hasSqlConfig()) {
+    throw new BillingError(503,'Persistent PostgreSQL storage is required to update integration settings.');
+  }
+  await ensureMigrationsApplied();
+  const client = await getPool().connect();
+  try {
+    await client.query('BEGIN');
+    for (const [key,value] of updates) {
+      await client.query(`INSERT INTO a2u_server_secrets(name,encrypted_value) VALUES($1,$2)
+        ON CONFLICT(name) DO UPDATE SET encrypted_value=EXCLUDED.encrypted_value,updated_at=NOW()`,
+        [key,encryptSecret(value,'a2u:server-setting:'+key)]);
+    }
+    await client.query('COMMIT');
+  } catch(err) { await client.query('ROLLBACK').catch(()=>undefined); throw err; }
+  finally { client.release(); }
+  await loadServerEnvironment(true);
 }

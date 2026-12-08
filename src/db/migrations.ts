@@ -10,10 +10,11 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const LEGACY_STORE_FILE = path.resolve(__dirname, '../../.flowcraft-data/store.json');
 
-export const EXPECTED_SCHEMA_VERSION = 4;
+export const EXPECTED_SCHEMA_VERSION = 5;
 
 const REQUIRED_TABLES = [
   'a2u_schema_migrations',
+  'a2u_server_secrets',
   'a2u_users',
   'a2u_sessions',
   'a2u_workspaces',
@@ -900,6 +901,16 @@ const MIGRATIONS: MigrationDef[] = [
       `);
     },
   },
+  {
+    version: 5,
+    name: '005_encrypted_server_settings',
+    up: async (client) => {
+      await client.query(`CREATE TABLE IF NOT EXISTS a2u_server_secrets (
+        name TEXT PRIMARY KEY, encrypted_value TEXT NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )`);
+    },
+  },
 ];
 
 let migrationPromise: Promise<void> | null = null;
@@ -1411,6 +1422,7 @@ async function detectAndUpgradeLegacySevenTableSchema(client: PoolClient): Promi
     await MIGRATIONS[0].up(client);
     await MIGRATIONS[2].up(client);
     await MIGRATIONS[3].up(client);
+    await MIGRATIONS[4].up(client);
     if (colMap.has('a2u_kv_state')) {
       const kv = await client.query<{key:string;value:unknown}>('SELECT key,value FROM a2u_kv_state');
       const values = new Map(kv.rows.map(r => [r.key,r.value]));

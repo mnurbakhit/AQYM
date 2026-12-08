@@ -1,3 +1,4 @@
+import { loadServerEnvironment } from './serverEnvironment.ts';
 import { executeTrustedCode, runnerConfigured } from './serverRunner.ts';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -613,6 +614,7 @@ export async function initPersistenceStore(): Promise<void> {
     if (!status.ready) {
       throw new Error(`Database migrations are incomplete (current v${status.latestVersion}, expected v${status.expectedVersion}).`);
     }
+    await loadServerEnvironment(true);
     console.log(`[A2U Store] PostgreSQL connected and verified at schema v${status.latestVersion}`);
     return;
   }
@@ -3584,6 +3586,7 @@ function getPathVal(obj: unknown, expr: string): unknown {
   let cur: unknown = obj;
   for (const part of parts) {
     if (cur === null || cur === undefined || typeof cur !== 'object') return undefined;
+    if (['__proto__','prototype','constructor'].includes(part) || !Object.prototype.hasOwnProperty.call(cur,part)) return undefined;
     cur = (cur as Record<string, unknown>)[part];
   }
   return cur;
@@ -4579,6 +4582,7 @@ export async function processExecutionQueueBatch(
   options?: { limit?: number; maxPerWorkspace?: number; timeoutMs?: number }
 ): Promise<number> {
   if (!isPostgresActive()) return 0;
+  await loadServerEnvironment();
   await reclaimExpiredJobLeases();
   const jobs = await claimExecutionJobs(
     workerId,
@@ -4684,6 +4688,7 @@ export async function runSchedulerTickNow(
   }
 
   if (isPostgresActive()) {
+    await loadServerEnvironment();
     const enqueuedCount = (await claimDueSchedules(workerId, 25)).length;
 
     await dispatchVerifiedPayments(getAiClient);

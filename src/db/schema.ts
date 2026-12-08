@@ -437,3 +437,9 @@ export const workflowsRelations = relations(a2uWorkflows, ({ one, many }) => ({
 export const ticketsRelations = relations(a2uSupportTickets, ({ many }) => ({
   messages: many(a2uSupportMessages),
 }));
+
+export const a2uServerSecrets = pgTable('a2u_server_secrets', {
+  name: text('name').primaryKey(),
+  encryptedValue: text('encrypted_value').notNull(),
+  updatedAt: timestamp('updated_at',{withTimezone:true}).defaultNow().notNull()
+});

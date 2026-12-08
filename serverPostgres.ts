@@ -1190,7 +1190,7 @@ async function upsertCredentialInTx(
       const parsed = JSON.parse(dec) as CredEncryptedEnvelope;
       preservedValue = typeof parsed.value === 'string' ? parsed.value : '';
     } catch {
-      preservedValue = '';
+      throw new Error('Existing credential cannot be decrypted; preserve original encryption keys.');
     }
   }
 
@@ -1219,6 +1219,7 @@ async function upsertCredentialInTx(
        key_version = EXCLUDED.key_version,
        version = a2u_credentials.version + 1,
        updated_at = NOW()
+     WHERE a2u_credentials.workspace_user_id = EXCLUDED.workspace_user_id
      RETURNING *`,
     [
       cred.id,
@@ -1231,6 +1232,7 @@ async function upsertCredentialInTx(
     ]
   );
 
+  if (!res.rows[0]) throw new UnauthorizedResourceError();
   return decodeCredentialRow(res.rows[0], false);
 }
 
@@ -2047,6 +2049,11 @@ export async function repoRotateAllEncryptedSecrets(actorEmail: string): Promise
       }
     }
 
+    const serverSecrets = await client.query<{name:string;encrypted_value:string}>('SELECT name,encrypted_value FROM a2u_server_secrets FOR UPDATE');
+    for (const row of serverSecrets.rows) {
+      const rotated = rotateEncryptedPayload(row.encrypted_value,'a2u:server-setting:'+row.name);
+      if (rotated.rotated) await client.query('UPDATE a2u_server_secrets SET encrypted_value=$2,updated_at=NOW() WHERE name=$1',[row.name,rotated.encrypted]);
+    }
     await insertAuditTx(client, {
       id: `aud_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
       timestamp: new Date().toISOString(),

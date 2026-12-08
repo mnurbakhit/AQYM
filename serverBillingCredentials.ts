@@ -110,7 +110,7 @@ export function paymentCredentialUpdates(gateway: WorkspaceGateway, modeId: Paym
   return updates;
 }
 
-export function updatePaymentCredentials(gatewayId: string, modeId: string, input: unknown, allowEmpty = false): { gateway: Gateway; mode: PaymentMode } {
+export async function updatePaymentCredentials(gatewayId: string, modeId: string, input: unknown, allowEmpty = false): Promise<{ gateway: Gateway; mode: PaymentMode }> {
   const gateway = GATEWAYS.find((id) => id === gatewayId);
   if (!gateway || (modeId !== 'test' && modeId !== 'live')) throw new BillingError(404, 'Payment connection not found.');
   const updates = paymentCredentialUpdates(gateway, modeId, input);
@@ -119,6 +119,6 @@ export function updatePaymentCredentials(gatewayId: string, modeId: string, inpu
     throw new BillingError(400, 'Enter at least one new credential value.');
   }
 
-  saveServerEnvironment(updates);
+  await saveServerEnvironment(updates);
   return { gateway, mode: modeId };
 }

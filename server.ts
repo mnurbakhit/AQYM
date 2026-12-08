@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import { getPlanExchangeRate, startAutoExchangeRateRefresh } from './serverExchangeRate.ts';
 import { convertPlanPrice } from './src/data/planExchangeRate.ts';
-import { saveServerEnvironment } from './serverEnvironment.ts';
+import { saveServerEnvironment, loadServerEnvironment } from './serverEnvironment.ts';
 import { updatePaymentCredentials } from './serverBillingCredentials.ts';
 import {
   billingConfiguration,
@@ -337,7 +337,7 @@ async function startServer() {
     (handler: (req: express.Request, res: express.Response) => unknown): express.RequestHandler =>
     (req, res, next) => {
       Promise.resolve()
-        .then(() => handler(req, res))
+        .then(async () => { await loadServerEnvironment(); return handler(req, res); })
         .catch(next);
     };
 
@@ -660,7 +660,7 @@ async function startServer() {
     '/api/admin/gemini',
     requireAuth,
     requireSuperAdmin,
-    apiHandler((req, res) => {
+    apiHandler(async (req, res) => {
       if (!req.is('application/json')) {
         res.status(415).json({ error: 'Send credential updates as JSON.' });
         return;
@@ -670,7 +670,7 @@ async function startServer() {
         res.status(400).json({ error: 'Enter a Gemini API key from Google AI Studio.' });
         return;
       }
-      saveServerEnvironment(new Map([['GEMINI_API_KEY', key]]));
+      await saveServerEnvironment(new Map([['GEMINI_API_KEY', key]]));
       res.json({ configured: true });
     })
   );
@@ -712,7 +712,7 @@ async function startServer() {
       const origin = req.get('X-A2U-Site-Origin') ?? req.get('X-AQYM-Site-Origin');
       const makeActive = req.body?.makeActive === true;
       const values = makeActive ? req.body.values : req.body;
-      const saved = updatePaymentCredentials(gateway, mode, values, makeActive);
+      const saved = await updatePaymentCredentials(gateway, mode, values, makeActive);
       const modeWarning = makeActive ? await saveGatewayCredentialMode(actor, saved.gateway, saved.mode, origin) : undefined;
       res.json({ ...(await billingConfiguration(origin)), modeWarning });
     })
@@ -772,7 +772,7 @@ async function startServer() {
       }
 
       if (envUpdates.size > 0) {
-        saveServerEnvironment(envUpdates);
+        await saveServerEnvironment(envUpdates);
       }
 
       const prevSms = await getSmsVerificationAdminState();
@@ -825,7 +825,7 @@ async function startServer() {
         envUpdates.set('SUPPORT_SMTP_PASS', pw);
       }
       if (envUpdates.size > 0) {
-        saveServerEnvironment(envUpdates);
+        await saveServerEnvironment(envUpdates);
       }
       const prev = await getSupportEmailAdminState();
       const updated = await updatePlatformSettings(actor.email, {

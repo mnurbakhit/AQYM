@@ -5,14 +5,16 @@
 # Located in deploy/Containerfile so it never interferes with Cloud Run Buildpacks.
 # ==============================================================================
 
+FROM oven/bun:1-alpine AS bun
 FROM node:24-alpine AS builder
 
 WORKDIR /app
 
 RUN apk add --no-cache python3 make g++
 
-COPY package.json package-lock.json* ./
-RUN npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile
 
 COPY . .
 
@@ -45,6 +47,7 @@ COPY --from=builder --chown=a2u:a2u /app/src ./src
 COPY --from=builder --chown=a2u:a2u /app/deploy/worker.ts ./deploy/worker.ts
 COPY --from=builder --chown=a2u:a2u /app/deploy/scheduler.ts ./deploy/scheduler.ts
 COPY --from=builder --chown=a2u:a2u /app/tsconfig.json ./tsconfig.json
+COPY --from=builder --chown=a2u:a2u /app/firebase-applet-config.json ./firebase-applet-config.json
 
 USER a2u
 
@@ -53,4 +56,4 @@ EXPOSE 3100
 HEALTHCHECK --interval=30s --timeout=5s --start-period=25s --retries=3 \
   CMD wget -qO- "http://127.0.0.1:${PORT}/api/health" >/dev/null 2>&1 || exit 1
 
-CMD ["node", "server.ts"]
+CMD ["node", "--experimental-transform-types", "server.ts"]

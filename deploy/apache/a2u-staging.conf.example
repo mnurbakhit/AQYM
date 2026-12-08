@@ -6,8 +6,11 @@
 
 <VirtualHost *:80>
     ServerName staging.a2u.mn
-    # Redirect all HTTP traffic to HTTPS
+    DocumentRoot /var/www/html
+    # Serve ACME challenge without redirect; verify this webroot before requesting cert.
     RewriteEngine On
+    RewriteRule ^/\.well-known/acme-challenge/ - [L]
+    # Redirect all other HTTP traffic to HTTPS
     RewriteRule ^ https://%{SERVER_NAME}%{REQUEST_URI} [END,NE,R=permanent]
 </VirtualHost>
 
@@ -34,6 +37,11 @@
 
     # Request size limit (10 MB)
     LimitRequestBody 10485760
+
+    # PRIVATE staging by default. Replace with explicitly approved access policy only after tests.
+    <Location "/">
+        Require ip 127.0.0.1 ::1
+    </Location>
 
     # Reverse Proxy to localhost-only A2U container on port 3100
     ProxyPreserveHost On

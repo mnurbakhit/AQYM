@@ -1,5 +1,5 @@
 [Unit]
-Description=A2U AI Workflow Automation Platform (Podman Compose Stack)
+Description=A2U private staging stack (rootful Podman)
 After=network-online.target
 Wants=network-online.target
 
@@ -7,11 +7,10 @@ Wants=network-online.target
 Type=oneshot
 RemainAfterExit=yes
 WorkingDirectory=/opt/a2u
-ExecStart=/usr/bin/podman-compose -f /opt/a2u/deploy/podman-compose.yml up -d
-ExecStop=/usr/bin/podman-compose -f /opt/a2u/deploy/podman-compose.yml down
-ExecReload=/usr/bin/podman-compose -f /opt/a2u/deploy/podman-compose.yml restart
-TimeoutStartSec=180
-TimeoutStopSec=60
+ExecStart=/usr/bin/bash /opt/a2u/deploy/scripts/start.sh
+ExecStop=/usr/bin/bash /opt/a2u/deploy/scripts/stop.sh
+TimeoutStartSec=360
+TimeoutStopSec=120
 
 [Install]
 WantedBy=multi-user.target

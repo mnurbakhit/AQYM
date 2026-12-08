@@ -1,0 +1,15 @@
+# Only use after preflight confirms cgroup v2 and controllers.
+services:
+  a2u-app:
+    mem_limit: 1536m
+    cpus: 2.0
+  a2u-postgres:
+    mem_limit: 1536m
+    cpus: 1.5
+    pids_limit: 256
+  a2u-worker:
+    mem_limit: 768m
+    cpus: 1.0
+  a2u-scheduler:
+    mem_limit: 384m
+    cpus: 0.5

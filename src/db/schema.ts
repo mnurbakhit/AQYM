@@ -1,5 +1,6 @@
 import { relations } from 'drizzle-orm';
 import {
+  bigint,
   boolean,
   doublePrecision,
   index,
@@ -281,6 +282,8 @@ export const a2uExecutionJobs = pgTable(
     runAfter: timestamp('run_after', { withTimezone: true }).defaultNow().notNull(),
     leasedUntil: timestamp('leased_until', { withTimezone: true }),
     workerId: text('worker_id'),
+    fencingToken: bigint('fencing_token', { mode: 'number' }).default(0).notNull(),
+    sideEffectDispatched: boolean('side_effect_dispatched').default(false).notNull(),
     lastError: text('last_error'),
     executionId: text('execution_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),

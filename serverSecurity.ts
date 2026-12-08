@@ -261,6 +261,97 @@ export function verifyAuthChallengeToken(token: string): AuthChallengePayload | 
   }
 }
 
+export interface FirebaseLinkTokenPayload {
+  uid: string;
+  email: string;
+  provider: string;
+  name?: string;
+  picture?: string;
+  exp: number;
+}
+
+export function createFirebaseLinkToken(payload: Omit<FirebaseLinkTokenPayload, 'exp'>): string {
+  const body: FirebaseLinkTokenPayload = { ...payload, exp: Date.now() + 10 * 60 * 1000 };
+  const encoded = Buffer.from(JSON.stringify(body), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', deriveAesKey('firebase_link_v1')).update(encoded).digest('base64url');
+  return `${encoded}.${sig}`;
+}
+
+export function verifyFirebaseLinkToken(token: string): FirebaseLinkTokenPayload | null {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [encoded, sig] = parts;
+  const expected = crypto.createHmac('sha256', deriveAesKey('firebase_link_v1')).update(encoded).digest('base64url');
+  const a = Buffer.from(sig);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as FirebaseLinkTokenPayload;
+    if (!parsed.uid || !parsed.email || !parsed.exp || Date.now() > parsed.exp) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+const SENSITIVE_KEY_RE =
+  /^(password|pass|secret|token|apiKey|api_key|authorization|x-api-key|clientSecret|client_secret|accessToken|access_token|refreshToken|refresh_token|privateKey|private_key|totpSecret|totp_secret|encryptionKey|sessionSecret|webhookSecret|paymentWebhookSecret)$/i;
+
+export function redactSensitiveText(input: string, extraSecrets: string[] = []): string {
+  if (!input || typeof input !== 'string') return input;
+  let out = input;
+
+  for (const rawSecret of extraSecrets) {
+    if (typeof rawSecret !== 'string') continue;
+    const trimmed = rawSecret.trim();
+    if (trimmed.length >= 6) {
+      out = out.replaceAll(trimmed, '[REDACTED]');
+      const encoded = encodeURIComponent(trimmed);
+      if (encoded !== trimmed && encoded.length >= 8) {
+        out = out.replaceAll(encoded, '[REDACTED]');
+      }
+    }
+  }
+
+  out = out
+    .replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1[REDACTED]')
+    .replace(/(Basic\s+)[A-Za-z0-9+/=]{8,}/gi, '$1[REDACTED]')
+    .replace(/(\/bot)\d{5,}:[A-Za-z0-9_-]{12,}/g, '$1[REDACTED]')
+    .replace(/([?&](?:key|token|api_key|apikey|secret|password|access_token|auth|signature)=)[^&\s"'`]+/gi, '$1[REDACTED]')
+    .replace(
+      /\b(sk_live_[A-Za-z0-9]{10,}|sk_test_[A-Za-z0-9]{10,}|pk_live_[A-Za-z0-9]{10,}|whsec_[A-Za-z0-9]{10,}|sk-[A-Za-z0-9_-]{16,}|AIza[0-9A-Za-z_-]{20,}|ghp_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{12,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b/g,
+      '[REDACTED]'
+    )
+    .replace(/((?:postgres(?:ql)?|redis):\/\/[^:\s/@]+:)([^@\s/]+)(@)/gi, '$1[REDACTED]$3')
+    .replace(
+      /("(?:password|secret|token|apiKey|api_key|authorization|x-api-key|client_secret|clientSecret|access_token|accessToken|privateKey)":\s*")([^"]+)(")/gi,
+      '$1[REDACTED]$3'
+    );
+
+  return out;
+}
+
+export function redactSensitiveData<T>(value: T, extraSecrets: string[] = [], depth = 0): T {
+  if (depth > 8 || value === null || value === undefined) return value;
+  if (typeof value === 'string') {
+    return redactSensitiveText(value, extraSecrets) as T;
+  }
+  if (typeof value !== 'object') return value;
+  if (Array.isArray(value)) {
+    return value.map((item) => redactSensitiveData(item, extraSecrets, depth + 1)) as T;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (SENSITIVE_KEY_RE.test(k) && v !== undefined && v !== null && v !== '') {
+      out[k] = '[REDACTED]';
+    } else {
+      out[k] = redactSensitiveData(v, extraSecrets, depth + 1);
+    }
+  }
+  return out as T;
+}
+
 // ---------- SMS Verification (Verify.mn & Twilio) ----------
 
 export function normalizePhoneNumber(raw: string): string {

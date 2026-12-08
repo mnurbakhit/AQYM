@@ -13,6 +13,7 @@ export interface SafeOutboundInit {
   headers?: Record<string, string>;
   body?: unknown;
   timeoutMs?: number;
+  signal?: AbortSignal;
 }
 
 export interface SafeOutboundResponse {
@@ -164,13 +165,22 @@ export async function safeOutboundFetch(
 
   let currentUrl = rawUrl;
   for (let hop = 0; hop <= maxRedirects; hop++) {
+    if (init.signal?.aborted) {
+      throw init.signal.reason instanceof Error
+        ? init.signal.reason
+        : new Error('Outbound request aborted.');
+    }
     const validated = await validateOutboundUrl(currentUrl, ssrfProtectionEnabled);
+    const timeoutSignal = AbortSignal.timeout(init.timeoutMs ?? 15000);
+    const combinedSignal = init.signal
+      ? AbortSignal.any([init.signal, timeoutSignal])
+      : timeoutSignal;
     const response = await fetch(validated.toString(), {
       method,
       headers,
       ...(bodyToSend !== undefined ? { body: bodyToSend } : {}),
       redirect: 'manual',
-      signal: AbortSignal.timeout(init.timeoutMs ?? 15000),
+      signal: combinedSignal,
     });
     if (
       response.status >= 300 &&

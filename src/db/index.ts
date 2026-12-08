@@ -20,11 +20,21 @@ export function hasSqlConfig(): boolean {
   return hasCloudSql || hasDatabaseUrl;
 }
 
+function getSafeSchemaSearchPathOption(): string | undefined {
+  const raw = process.env.A2U_DB_SCHEMA?.trim();
+  if (!raw || raw === 'public') return undefined;
+  if (!/^[a-zA-Z0-9_]{1,63}$/.test(raw)) {
+    throw new Error(`Invalid A2U_DB_SCHEMA identifier: ${raw}`);
+  }
+  return `-c search_path=${raw}`;
+}
+
 function buildPoolConfig(): PoolConfig {
   const sqlHost = process.env.SQL_HOST?.trim();
   const sqlUser = process.env.SQL_USER?.trim();
   const sqlPassword = process.env.SQL_PASSWORD;
   const sqlDbName = process.env.SQL_DB_NAME?.trim();
+  const options = getSafeSchemaSearchPathOption();
 
   if (sqlHost && sqlUser && sqlPassword !== undefined && sqlDbName) {
     return {
@@ -36,6 +46,7 @@ function buildPoolConfig(): PoolConfig {
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 15_000,
       ssl: false,
+      ...(options ? { options } : {}),
     };
   }
 
@@ -60,6 +71,7 @@ function buildPoolConfig(): PoolConfig {
     max: Math.max(4, Number(process.env.DATABASE_POOL_MAX) || 12),
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 15_000,
+    ...(options ? { options } : {}),
     ...(useSsl
       ? {
           ssl: {
@@ -92,6 +104,7 @@ export function createAdminPool(): PgPool | null {
   if (!sqlHost || !sqlDbName || !adminUser || adminPassword === undefined) {
     return null;
   }
+  const options = getSafeSchemaSearchPathOption();
   return new Pool({
     host: sqlHost,
     user: adminUser,
@@ -101,6 +114,7 @@ export function createAdminPool(): PgPool | null {
     idleTimeoutMillis: 10_000,
     connectionTimeoutMillis: 15_000,
     ssl: false,
+    ...(options ? { options } : {}),
   });
 }
 

@@ -4604,6 +4604,7 @@ export async function processExecutionQueueBatch(
   if (!isPostgresActive()) return 0;
   await loadServerEnvironment();
   await reclaimExpiredJobLeases();
+  if ((await getPlatformSettings()).maintenanceMode) return 0;
   const jobs = await claimExecutionJobs(
     workerId,
     1, // claim only the job about to execute; no idle leased batch

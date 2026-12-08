@@ -105,8 +105,9 @@ export const CredentialsView: React.FC<CredentialsViewProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const secret = value.trim() || editing?.value;
-    if (!name.trim() || !secret) return;
+    const enteredSecret = value.trim();
+    const hasExistingSecret = Boolean(editing?.hasValue || editing?.value);
+    if (!name.trim() || (!enteredSecret && !hasExistingSecret)) return;
     onSaveCredential({
       id: editing?.id ?? `cred_${crypto.randomUUID()}`,
       name: name.trim(),
@@ -114,7 +115,12 @@ export const CredentialsView: React.FC<CredentialsViewProps> = ({
       type,
       headerName: type === 'api_key_header' ? headerName.trim() || 'X-API-Key' : undefined,
       username: type === 'basic_auth' ? username.trim() : undefined,
-      value: secret,
+      value: enteredSecret || editing?.value || '',
+      hasValue: Boolean(enteredSecret || hasExistingSecret),
+      maskedValue: enteredSecret
+        ? `••••••••${enteredSecret.length > 4 ? enteredSecret.slice(-4) : ''}`
+        : editing?.maskedValue,
+      version: editing?.version,
       createdAt: editing?.createdAt ?? new Date().toISOString(),
     });
     handleSelectPreset(activePreset);
@@ -286,7 +292,7 @@ export const CredentialsView: React.FC<CredentialsViewProps> = ({
                     className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 font-mono"
                   >
                     {cred.provider ? `${cred.provider} · ` : ''}
-                    {cred.type} · ••••••••{cred.value.length > 4 ? cred.value.slice(-4) : ''}
+                    {cred.type} · {cred.maskedValue || `••••••••${cred.value.length > 4 ? cred.value.slice(-4) : ''}`}
                   </p>
                 </div>
                 <div className="flex items-center gap-1">

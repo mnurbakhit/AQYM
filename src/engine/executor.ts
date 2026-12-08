@@ -139,6 +139,8 @@ async function callProxyHttp(args: {
   method?: string;
   headers?: Record<string, string>;
   body?: unknown;
+  credentialId?: string;
+  credentialQueryParam?: 'trello';
 }) {
   const { data: payload } = await fetchJsonSafe<{
     status: number;
@@ -157,9 +159,11 @@ async function callProxyHttp(args: {
         method: args.method || 'GET',
         headers: args.headers || {},
         body: args.body,
+        ...(args.credentialId ? { credentialId: args.credentialId } : {}),
+        ...(args.credentialQueryParam ? { credentialQueryParam: args.credentialQueryParam } : {}),
       }),
     },
-    { attachAuth: false }
+    { attachAuth: Boolean(args.credentialId) }
   );
   if (payload.status >= 400) {
     const detail =
@@ -175,7 +179,7 @@ function applyCredentialToHeaders(
   cred: Credential | undefined,
   headers: Record<string, string>
 ) {
-  if (!cred) return;
+  if (!cred || !cred.value) return;
   if (cred.type === 'bearer_token') {
     headers['Authorization'] = `Bearer ${cred.value}`;
   } else if (cred.type === 'api_key_header') {
@@ -222,19 +226,23 @@ async function callAiModel(args: {
     };
   }
 
-  if (!credential) {
+  if (!credential || (!credential.value && !credential.hasValue)) {
     throw new Error(`Select a saved ${provider.toUpperCase()} credential in this node to run ${model}.`);
   }
 
   if (provider === 'anthropic') {
+    const anthropicHeaders: Record<string, string> = {
+      'anthropic-version': '2023-06-01',
+      'Content-Type': 'application/json',
+    };
+    if (credential.value) {
+      anthropicHeaders['x-api-key'] = credential.value;
+    }
     const res = await callProxyHttp({
       url: 'https://api.anthropic.com/v1/messages',
       method: 'POST',
-      headers: {
-        'x-api-key': credential.value,
-        'anthropic-version': '2023-06-01',
-        'Content-Type': 'application/json',
-      },
+      headers: anthropicHeaders,
+      credentialId: credential.id,
       body: {
         model: model || 'claude-sonnet-4-20250514',
         max_tokens: 1024,
@@ -279,9 +287,11 @@ async function callAiModel(args: {
   }
 
   const headers: Record<string, string> = {
-    Authorization: `Bearer ${credential.value}`,
     'Content-Type': 'application/json',
   };
+  if (credential.value) {
+    headers['Authorization'] = `Bearer ${credential.value}`;
+  }
   if (provider === 'openrouter') {
     headers['HTTP-Referer'] = window.location.origin;
     headers['X-Title'] = 'A2U Automation';
@@ -291,6 +301,7 @@ async function callAiModel(args: {
     url: endpoint,
     method: 'POST',
     headers,
+    credentialId: credential.id,
     body,
   });
 
@@ -614,6 +625,7 @@ ${text}`;
             url: `https://api.github.com/repos/${owner}/${repo}`,
             method: 'GET',
             headers,
+            credentialId: cred?.id,
           });
           outItems.push({ json: res.data as Record<string, unknown> });
         } else if (action === 'list_issues') {
@@ -621,6 +633,7 @@ ${text}`;
             url: `https://api.github.com/repos/${owner}/${repo}/issues?per_page=10`,
             method: 'GET',
             headers,
+            credentialId: cred?.id,
           });
           const list: unknown[] = Array.isArray(res.data) ? res.data : [res.data];
           list.forEach((entry) => outItems.push({ json: entry as Record<string, unknown> }));
@@ -629,17 +642,19 @@ ${text}`;
             url: `https://api.github.com/repos/${owner}/${repo}/pulls?per_page=10`,
             method: 'GET',
             headers,
+            credentialId: cred?.id,
           });
           const list: unknown[] = Array.isArray(res.data) ? res.data : [res.data];
           list.forEach((entry) => outItems.push({ json: entry as Record<string, unknown> }));
         } else if (action === 'create_issue') {
-          if (!cred) throw new Error('Creating a GitHub issue requires a GitHub Personal Access Token credential.');
+          if (!cred || (!cred.value && !cred.hasValue)) throw new Error('Creating a GitHub issue requires a GitHub Personal Access Token credential.');
           const title = String(resolveExpression(String(params.title || ''), item, i, nodeOutputsByName));
           const body = String(resolveExpression(String(params.body || ''), item, i, nodeOutputsByName));
           const res = await callProxyHttp({
             url: `https://api.github.com/repos/${owner}/${repo}/issues`,
             method: 'POST',
             headers,
+            credentialId: cred.id,
             body: { title, body },
           });
           outItems.push({ json: res.data as Record<string, unknown> });
@@ -658,14 +673,14 @@ ${text}`;
       for (let i = 0; i < itemsToProcess.length; i++) {
         const item = itemsToProcess[i];
         const msg = String(resolveExpression(String(params.message || ''), item, i, nodeOutputsByName));
-        if (cred) {
+        if (cred && (cred.value || cred.hasValue)) {
+          const slackHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+          if (cred.value) slackHeaders['Authorization'] = `Bearer ${cred.value}`;
           const res = await callProxyHttp({
             url: 'https://slack.com/api/chat.postMessage',
             method: 'POST',
-            headers: {
-              Authorization: `Bearer ${cred.value}`,
-              'Content-Type': 'application/json',
-            },
+            headers: slackHeaders,
+            credentialId: cred.id,
             body: { channel, text: msg },
           });
           outItems.push({ json: { ...item.json, slackResponse: res.data } });
@@ -709,13 +724,13 @@ ${text}`;
 
     case 'notion': {
       const cred = findCred();
-      if (!cred) throw new Error('Select a Notion Integration Token credential.');
+      if (!cred || (!cred.value && !cred.hasValue)) throw new Error('Select a Notion Integration Token credential.');
       const action = String(params.action || 'search');
-      const headers = {
-        Authorization: `Bearer ${cred.value}`,
+      const headers: Record<string, string> = {
         'Notion-Version': '2022-06-28',
         'Content-Type': 'application/json',
       };
+      if (cred.value) headers['Authorization'] = `Bearer ${cred.value}`;
       const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
       const outItems: DataItem[] = [];
 
@@ -727,6 +742,7 @@ ${text}`;
             url: `https://api.notion.com/v1/databases/${dbId}/query`,
             method: 'POST',
             headers,
+            credentialId: cred.id,
             body: {},
           });
           const results = (res.data as { results?: unknown[] })?.results || [res.data];
@@ -738,6 +754,7 @@ ${text}`;
             url: 'https://api.notion.com/v1/pages',
             method: 'POST',
             headers,
+            credentialId: cred.id,
             body: {
               parent: { database_id: dbId },
               properties: {
@@ -752,6 +769,7 @@ ${text}`;
             url: 'https://api.notion.com/v1/search',
             method: 'POST',
             headers,
+            credentialId: cred.id,
             body: query ? { query } : {},
           });
           const results = (res.data as { results?: unknown[] })?.results || [res.data];
@@ -763,15 +781,15 @@ ${text}`;
 
     case 'airtable': {
       const cred = findCred();
-      if (!cred) throw new Error('Select an Airtable Personal Access Token credential.');
+      if (!cred || (!cred.value && !cred.hasValue)) throw new Error('Select an Airtable Personal Access Token credential.');
       const action = String(params.action || 'list_records');
       const baseId = String(params.baseId || '').trim();
       const tableName = encodeURIComponent(String(params.tableName || 'Leads').trim());
       if (!baseId) throw new Error('Airtable Base ID is required.');
-      const headers = {
-        Authorization: `Bearer ${cred.value}`,
+      const headers: Record<string, string> = {
         'Content-Type': 'application/json',
       };
+      if (cred.value) headers['Authorization'] = `Bearer ${cred.value}`;
       const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
       const outItems: DataItem[] = [];
 
@@ -780,6 +798,7 @@ ${text}`;
           url: `https://api.airtable.com/v0/${baseId}/${tableName}?maxRecords=20`,
           method: 'GET',
           headers,
+          credentialId: cred.id,
         });
         const records = (res.data as { records?: unknown[] })?.records || [res.data];
         records.forEach((r) => outItems.push({ json: r as Record<string, unknown> }));
@@ -794,6 +813,7 @@ ${text}`;
             url: `https://api.airtable.com/v0/${baseId}/${tableName}`,
             method: 'POST',
             headers,
+            credentialId: cred.id,
             body: { fields },
           });
           outItems.push({ json: res.data as Record<string, unknown> });
@@ -804,17 +824,17 @@ ${text}`;
 
     case 'stripe': {
       const cred = findCred();
-      if (!cred) throw new Error('Select a Stripe Secret Key credential.');
+      if (!cred || (!cred.value && !cred.hasValue)) throw new Error('Select a Stripe Secret Key credential.');
       const action = String(params.action || 'list_customers');
       const limit = Number(params.limit || 10);
-      const headers = { Authorization: `Bearer ${cred.value}` };
+      const headers: Record<string, string> = cred.value ? { Authorization: `Bearer ${cred.value}` } : {};
       const endpointMap: Record<string, string> = {
         list_customers: `https://api.stripe.com/v1/customers?limit=${limit}`,
         list_payment_intents: `https://api.stripe.com/v1/payment_intents?limit=${limit}`,
         list_invoices: `https://api.stripe.com/v1/invoices?limit=${limit}`,
       };
       const url = endpointMap[action] || endpointMap.list_customers;
-      const res = await callProxyHttp({ url, method: 'GET', headers });
+      const res = await callProxyHttp({ url, method: 'GET', headers, credentialId: cred.id });
       const rows = (res.data as { data?: unknown[] })?.data || [res.data];
       return {
         main: rows.map((r) => ({ json: r as Record<string, unknown> })),
@@ -823,12 +843,12 @@ ${text}`;
 
     case 'hubspot': {
       const cred = findCred();
-      if (!cred) throw new Error('Select a HubSpot Private App Token credential.');
+      if (!cred || (!cred.value && !cred.hasValue)) throw new Error('Select a HubSpot Private App Token credential.');
       const action = String(params.action || 'list_contacts');
-      const headers = {
-        Authorization: `Bearer ${cred.value}`,
+      const headers: Record<string, string> = {
         'Content-Type': 'application/json',
       };
+      if (cred.value) headers['Authorization'] = `Bearer ${cred.value}`;
       const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
       const outItems: DataItem[] = [];
 
@@ -841,6 +861,7 @@ ${text}`;
             url: 'https://api.hubapi.com/crm/v3/objects/contacts',
             method: 'POST',
             headers,
+            credentialId: cred.id,
             body: { properties: { email, firstname } },
           });
           outItems.push({ json: res.data as Record<string, unknown> });
@@ -851,6 +872,7 @@ ${text}`;
           url: `https://api.hubapi.com/crm/v3/objects/${objType}?limit=10`,
           method: 'GET',
           headers,
+          credentialId: cred.id,
         });
         const results = (res.data as { results?: unknown[] })?.results || [res.data];
         results.forEach((r) => outItems.push({ json: r as Record<string, unknown> }));
@@ -860,12 +882,12 @@ ${text}`;
 
     case 'linear': {
       const cred = findCred();
-      if (!cred) throw new Error('Select a Linear API Key credential.');
+      if (!cred || (!cred.value && !cred.hasValue)) throw new Error('Select a Linear API Key credential.');
       const action = String(params.action || 'list_issues');
-      const headers = {
-        Authorization: cred.value,
+      const headers: Record<string, string> = {
         'Content-Type': 'application/json',
       };
+      if (cred.value) headers['Authorization'] = cred.value;
       if (action === 'create_issue') {
         const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
         const outItems: DataItem[] = [];
@@ -878,6 +900,7 @@ ${text}`;
             url: 'https://api.linear.app/graphql',
             method: 'POST',
             headers,
+            credentialId: cred.id,
             body: {
               query: `mutation IssueCreate($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { id identifier title url } } }`,
               variables: { input: { teamId, title, description } },
@@ -891,6 +914,7 @@ ${text}`;
           url: 'https://api.linear.app/graphql',
           method: 'POST',
           headers,
+          credentialId: cred.id,
           body: {
             query: `query { issues(first: 10) { nodes { id identifier title priorityLabel state { name } url } } }`,
           },
@@ -905,14 +929,18 @@ ${text}`;
 
     case 'telegram': {
       const cred = findCred();
-      if (!cred) throw new Error('Select a Telegram Bot Token credential.');
+      if (!cred || (!cred.value && !cred.hasValue)) throw new Error('Select a Telegram Bot Token credential.');
       const action = String(params.action || 'send_message');
-      const token = cred.value.trim();
+      const token = (cred.value || '').trim();
+      const botSegment = token || '__BOT_TOKEN__';
+      const telegramHeaders: Record<string, string> = token ? {} : { '__A2U_TELEGRAM_BOT__': '1' };
 
       if (action === 'get_updates') {
         const res = await callProxyHttp({
-          url: `https://api.telegram.org/bot${token}/getUpdates`,
+          url: `https://api.telegram.org/bot${botSegment}/getUpdates`,
           method: 'GET',
+          headers: telegramHeaders,
+          credentialId: cred.id,
         });
         const updates = (res.data as { result?: unknown[] })?.result || [res.data];
         return { main: updates.map((u) => ({ json: u as Record<string, unknown> })) };
@@ -928,8 +956,10 @@ ${text}`;
 
       if (targetMode === 'bot_dm_latest' || targetMode === 'bot_dm_all') {
         const updatesRes = await callProxyHttp({
-          url: `https://api.telegram.org/bot${token}/getUpdates`,
+          url: `https://api.telegram.org/bot${botSegment}/getUpdates`,
           method: 'GET',
+          headers: telegramHeaders,
+          credentialId: cred.id,
         });
         const updates = ((updatesRes.data as { result?: Record<string, unknown>[] })?.result || []);
         const privateChats: { id: string; date: number }[] = [];
@@ -978,9 +1008,10 @@ ${text}`;
             ...(parseMode === 'Markdown' || parseMode === 'HTML' ? { parse_mode: parseMode } : {}),
           };
           const res = await callProxyHttp({
-            url: `https://api.telegram.org/bot${token}/sendMessage`,
+            url: `https://api.telegram.org/bot${botSegment}/sendMessage`,
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: { 'Content-Type': 'application/json', ...telegramHeaders },
+            credentialId: cred.id,
             body: bodyPayload,
           });
           outItems.push({ json: res.data as Record<string, unknown> });
@@ -991,7 +1022,7 @@ ${text}`;
 
     case 'sendgrid': {
       const cred = findCred();
-      if (!cred) throw new Error('Select a SendGrid API Key credential.');
+      if (!cred || (!cred.value && !cred.hasValue)) throw new Error('Select a SendGrid API Key credential.');
       const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
       const outItems: DataItem[] = [];
       for (let i = 0; i < itemsToProcess.length; i++) {
@@ -1000,13 +1031,13 @@ ${text}`;
         const toEmail = String(resolveExpression(String(params.toEmail || ''), item, i, nodeOutputsByName));
         const subject = String(resolveExpression(String(params.subject || ''), item, i, nodeOutputsByName));
         const bodyText = String(resolveExpression(String(params.bodyText || ''), item, i, nodeOutputsByName));
+        const sgHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (cred.value) sgHeaders['Authorization'] = `Bearer ${cred.value}`;
         await callProxyHttp({
           url: 'https://api.sendgrid.com/v3/mail/send',
           method: 'POST',
-          headers: {
-            Authorization: `Bearer ${cred.value}`,
-            'Content-Type': 'application/json',
-          },
+          headers: sgHeaders,
+          credentialId: cred.id,
           body: {
             personalizations: [{ to: [{ email: toEmail }] }],
             from: { email: fromEmail },
@@ -1021,14 +1052,14 @@ ${text}`;
 
     case 'google_sheets': {
       const cred = findCred();
-      if (!cred) throw new Error('Select a Google OAuth Bearer Token credential.');
+      if (!cred || (!cred.value && !cred.hasValue)) throw new Error('Select a Google OAuth Bearer Token credential.');
       const spreadsheetId = String(params.spreadsheetId || '').trim();
       const range = encodeURIComponent(String(params.range || 'Sheet1!A1:E20'));
       if (!spreadsheetId) throw new Error('Spreadsheet ID is required.');
-      const headers = {
-        Authorization: `Bearer ${cred.value}`,
+      const headers: Record<string, string> = {
         'Content-Type': 'application/json',
       };
+      if (cred.value) headers['Authorization'] = `Bearer ${cred.value}`;
       if (params.action === 'append_rows') {
         const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
         const outItems: DataItem[] = [];
@@ -1041,6 +1072,7 @@ ${text}`;
             url: `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${range}:append?valueInputOption=USER_ENTERED`,
             method: 'POST',
             headers,
+            credentialId: cred.id,
             body: { values },
           });
           outItems.push({ json: res.data as Record<string, unknown> });
@@ -1051,6 +1083,7 @@ ${text}`;
           url: `https://sheets.googleapis.com/v4/spreadsheets/${spreadsheetId}/values/${range}`,
           method: 'GET',
           headers,
+          credentialId: cred.id,
         });
         return { main: [{ json: res.data as Record<string, unknown> }] };
       }
@@ -1058,17 +1091,18 @@ ${text}`;
 
     case 'shopify': {
       const cred = findCred();
-      if (!cred) throw new Error('Select a Shopify Admin Access Token credential.');
+      if (!cred || (!cred.value && !cred.hasValue)) throw new Error('Select a Shopify Admin Access Token credential.');
       const storeDomain = String(params.storeDomain || '').trim();
       if (!storeDomain) throw new Error('Shopify store domain is required.');
       const limit = Number(params.limit || 10);
       const resource = params.action === 'list_products' ? 'products' : 'orders';
+      const shopifyHeaders: Record<string, string> = {};
+      if (cred.value) shopifyHeaders['X-Shopify-Access-Token'] = cred.value;
       const res = await callProxyHttp({
         url: `https://${storeDomain}/admin/api/2024-10/${resource}.json?limit=${limit}`,
         method: 'GET',
-        headers: {
-          'X-Shopify-Access-Token': cred.value,
-        },
+        headers: shopifyHeaders,
+        credentialId: cred.id,
       });
       const arr = (res.data as Record<string, unknown[]>)?.[resource] || [res.data];
       return { main: arr.map((entry) => ({ json: entry as Record<string, unknown> })) };
@@ -1076,12 +1110,14 @@ ${text}`;
 
     case 'whatsapp': {
       const cred = findCred();
-      if (!cred) throw new Error('Select a WhatsApp Cloud API Bearer Token credential.');
+      if (!cred || (!cred.value && !cred.hasValue)) throw new Error('Select a WhatsApp Cloud API Bearer Token credential.');
       const phoneNumberId = String(params.phoneNumberId || '').trim();
       if (!phoneNumberId) throw new Error('WhatsApp Phone Number ID is required.');
       const action = String(params.action || 'send_text');
       const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
       const outItems: DataItem[] = [];
+      const waHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (cred.value) waHeaders['Authorization'] = `Bearer ${cred.value}`;
 
       for (let i = 0; i < itemsToProcess.length; i++) {
         const item = itemsToProcess[i];
@@ -1109,10 +1145,8 @@ ${text}`;
         const res = await callProxyHttp({
           url: `https://graph.facebook.com/v21.0/${encodeURIComponent(phoneNumberId)}/messages`,
           method: 'POST',
-          headers: {
-            Authorization: `Bearer ${cred.value}`,
-            'Content-Type': 'application/json',
-          },
+          headers: waHeaders,
+          credentialId: cred.id,
           body: payload,
         });
         outItems.push({ json: { ...item.json, whatsappResponse: res.data } });
@@ -1150,9 +1184,11 @@ ${text}`;
 
     case 'resend': {
       const cred = findCred();
-      if (!cred) throw new Error('Select a Resend API Key credential.');
+      if (!cred || (!cred.value && !cred.hasValue)) throw new Error('Select a Resend API Key credential.');
       const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
       const outItems: DataItem[] = [];
+      const resendHeaders: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (cred.value) resendHeaders['Authorization'] = `Bearer ${cred.value}`;
       for (let i = 0; i < itemsToProcess.length; i++) {
         const item = itemsToProcess[i];
         const from = String(resolveExpression(String(params.fromEmail || ''), item, i, nodeOutputsByName)).trim();
@@ -1163,10 +1199,8 @@ ${text}`;
         const res = await callProxyHttp({
           url: 'https://api.resend.com/emails',
           method: 'POST',
-          headers: {
-            Authorization: `Bearer ${cred.value}`,
-            'Content-Type': 'application/json',
-          },
+          headers: resendHeaders,
+          credentialId: cred.id,
           body: { from, to: [to], subject, html },
         });
         outItems.push({ json: { ...item.json, resendResult: res.data, to, subject } });
@@ -1176,7 +1210,7 @@ ${text}`;
 
     case 'twilio': {
       const cred = findCred();
-      if (!cred) throw new Error('Select a Twilio Basic Auth credential (Account SID + Auth Token).');
+      if (!cred || (!cred.value && !cred.hasValue)) throw new Error('Select a Twilio Basic Auth credential (Account SID + Auth Token).');
       const accountSid = String(params.accountSid || cred.username || '').trim();
       if (!accountSid) throw new Error('Twilio Account SID is required (either in node or credential username).');
       const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
@@ -1184,10 +1218,8 @@ ${text}`;
       const headers: Record<string, string> = {
         'Content-Type': 'application/x-www-form-urlencoded',
       };
-      if (cred.type === 'basic_auth') {
+      if (cred.value) {
         headers['Authorization'] = `Basic ${btoa(`${cred.username || accountSid}:${cred.value}`)}`;
-      } else {
-        headers['Authorization'] = `Basic ${btoa(`${accountSid}:${cred.value}`)}`;
       }
       for (let i = 0; i < itemsToProcess.length; i++) {
         const item = itemsToProcess[i];
@@ -1200,6 +1232,7 @@ ${text}`;
           url: `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(accountSid)}/Messages.json`,
           method: 'POST',
           headers,
+          credentialId: cred.id,
           body: formBody,
         });
         outItems.push({ json: res.data as Record<string, unknown> });
@@ -1214,7 +1247,7 @@ ${text}`;
       const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
       const outItems: DataItem[] = [];
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (cred) {
+      if (cred && cred.value) {
         if (cred.type === 'api_key_header') {
           headers[cred.headerName || 'PRIVATE-TOKEN'] = cred.value;
         } else {
@@ -1235,6 +1268,7 @@ ${text}`;
             url: `${baseUrl}/api/v4/projects/${encodedProject}`,
             method: 'GET',
             headers,
+            credentialId: cred?.id,
           });
           outItems.push({ json: res.data as Record<string, unknown> });
         } else if (action === 'list_issues') {
@@ -1242,6 +1276,7 @@ ${text}`;
             url: `${baseUrl}/api/v4/projects/${encodedProject}/issues?per_page=10`,
             method: 'GET',
             headers,
+            credentialId: cred?.id,
           });
           const list = Array.isArray(res.data) ? res.data : [res.data];
           list.forEach((entry) => outItems.push({ json: entry as Record<string, unknown> }));
@@ -1250,17 +1285,19 @@ ${text}`;
             url: `${baseUrl}/api/v4/projects/${encodedProject}/merge_requests?per_page=10`,
             method: 'GET',
             headers,
+            credentialId: cred?.id,
           });
           const list = Array.isArray(res.data) ? res.data : [res.data];
           list.forEach((entry) => outItems.push({ json: entry as Record<string, unknown> }));
         } else if (action === 'create_issue') {
-          if (!cred) throw new Error('Creating a GitLab issue requires a GitLab Access Token credential.');
+          if (!cred || (!cred.value && !cred.hasValue)) throw new Error('Creating a GitLab issue requires a GitLab Access Token credential.');
           const title = String(resolveExpression(String(params.title || ''), item, i, nodeOutputsByName));
           const description = String(resolveExpression(String(params.description || ''), item, i, nodeOutputsByName));
           const res = await callProxyHttp({
             url: `${baseUrl}/api/v4/projects/${encodedProject}/issues`,
             method: 'POST',
             headers,
+            credentialId: cred.id,
             body: { title, description },
           });
           outItems.push({ json: res.data as Record<string, unknown> });
@@ -1271,7 +1308,7 @@ ${text}`;
 
     case 'jira': {
       const cred = findCred();
-      if (!cred) throw new Error('Select a Jira Cloud Basic Auth credential (Email + API Token).');
+      if (!cred || (!cred.value && !cred.hasValue)) throw new Error('Select a Jira Cloud Basic Auth credential (Email + API Token).');
       const domain = String(params.domain || '').replace(/^https?:\/\//i, '').replace(/\/+$/, '').trim();
       if (!domain) throw new Error('Jira Cloud domain (e.g. team.atlassian.net) is required.');
       const action = String(params.action || 'search_issues');
@@ -1289,6 +1326,7 @@ ${text}`;
           url: `https://${domain}/rest/api/3/search/jql?jql=${jql}&maxResults=15`,
           method: 'GET',
           headers,
+          credentialId: cred.id,
         });
         const issues = (res.data as { issues?: unknown[] })?.issues || [res.data];
         issues.forEach((iss) => outItems.push({ json: iss as Record<string, unknown> }));
@@ -1303,6 +1341,7 @@ ${text}`;
             url: `https://${domain}/rest/api/3/issue`,
             method: 'POST',
             headers,
+            credentialId: cred.id,
             body: {
               fields: {
                 project: { key: projectKey },
@@ -1329,19 +1368,20 @@ ${text}`;
 
     case 'asana': {
       const cred = findCred();
-      if (!cred) throw new Error('Select an Asana Personal Access Token credential.');
+      if (!cred || (!cred.value && !cred.hasValue)) throw new Error('Select an Asana Personal Access Token credential.');
       const action = String(params.action || 'list_tasks');
       const projectId = String(params.projectId || '').trim();
       if (!projectId) throw new Error('Asana Project ID is required.');
-      const headers = {
-        Authorization: `Bearer ${cred.value}`,
+      const headers: Record<string, string> = {
         'Content-Type': 'application/json',
       };
+      if (cred.value) headers['Authorization'] = `Bearer ${cred.value}`;
       if (action === 'list_tasks') {
         const res = await callProxyHttp({
           url: `https://app.asana.com/api/1.0/projects/${encodeURIComponent(projectId)}/tasks?limit=20&opt_fields=name,completed,due_on,assignee.name`,
           method: 'GET',
           headers,
+          credentialId: cred.id,
         });
         const list = (res.data as { data?: unknown[] })?.data || [res.data];
         return { main: list.map((t) => ({ json: t as Record<string, unknown> })) };
@@ -1356,6 +1396,7 @@ ${text}`;
             url: 'https://app.asana.com/api/1.0/tasks',
             method: 'POST',
             headers,
+            credentialId: cred.id,
             body: { data: { projects: [projectId], name, notes } },
           });
           outItems.push({ json: ((res.data as { data?: unknown })?.data || res.data) as Record<string, unknown> });
@@ -1366,7 +1407,7 @@ ${text}`;
 
     case 'trello': {
       const cred = findCred();
-      if (!cred) throw new Error('Select a Trello credential (API Key as Username + Token as Secret).');
+      if (!cred || (!cred.value && !cred.hasValue)) throw new Error('Select a Trello credential (API Key as Username + Token as Secret).');
       let apiKey = String(cred.username || '').trim();
       let token = String(cred.value || '').trim();
       if (!apiKey && token.includes(':')) {
@@ -1374,18 +1415,21 @@ ${text}`;
         apiKey = k.trim();
         token = t.trim();
       }
-      if (!apiKey || !token) {
+      const useServerQuery = !token;
+      if (!useServerQuery && (!apiKey || !token)) {
         throw new Error('Trello requires both API Key (Username) and API Token (Secret Value).');
       }
       const action = String(params.action || 'list_cards');
       const listId = String(params.listId || '').trim();
       if (!listId) throw new Error('Trello List ID is required.');
-      const authQuery = `key=${encodeURIComponent(apiKey)}&token=${encodeURIComponent(token)}`;
+      const authQuery = useServerQuery ? '' : `key=${encodeURIComponent(apiKey)}&token=${encodeURIComponent(token)}`;
 
       if (action === 'list_cards') {
         const res = await callProxyHttp({
-          url: `https://api.trello.com/1/lists/${encodeURIComponent(listId)}/cards?${authQuery}`,
+          url: `https://api.trello.com/1/lists/${encodeURIComponent(listId)}/cards${authQuery ? `?${authQuery}` : ''}`,
           method: 'GET',
+          credentialId: cred.id,
+          credentialQueryParam: useServerQuery ? 'trello' : undefined,
         });
         const cards = Array.isArray(res.data) ? res.data : [res.data];
         return { main: cards.map((c) => ({ json: c as Record<string, unknown> })) };
@@ -1397,9 +1441,11 @@ ${text}`;
           const name = String(resolveExpression(String(params.name || 'New Card'), item, i, nodeOutputsByName));
           const desc = String(resolveExpression(String(params.desc || ''), item, i, nodeOutputsByName));
           const res = await callProxyHttp({
-            url: `https://api.trello.com/1/cards?${authQuery}`,
+            url: `https://api.trello.com/1/cards${authQuery ? `?${authQuery}` : ''}`,
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
+            credentialId: cred.id,
+            credentialQueryParam: useServerQuery ? 'trello' : undefined,
             body: { idList: listId, name, desc },
           });
           outItems.push({ json: res.data as Record<string, unknown> });
@@ -1410,7 +1456,7 @@ ${text}`;
 
     case 'zendesk': {
       const cred = findCred();
-      if (!cred) throw new Error('Select a Zendesk credential (email/token Basic Auth or Bearer token).');
+      if (!cred || (!cred.value && !cred.hasValue)) throw new Error('Select a Zendesk credential (email/token Basic Auth or Bearer token).');
       const subdomain = String(params.subdomain || '').trim();
       if (!subdomain) throw new Error('Zendesk subdomain is required.');
       const action = String(params.action || 'list_tickets');
@@ -1422,6 +1468,7 @@ ${text}`;
           url: `https://${encodeURIComponent(subdomain)}.zendesk.com/api/v2/tickets.json?per_page=15`,
           method: 'GET',
           headers,
+          credentialId: cred.id,
         });
         const tickets = (res.data as { tickets?: unknown[] })?.tickets || [res.data];
         return { main: tickets.map((t) => ({ json: t as Record<string, unknown> })) };
@@ -1437,6 +1484,7 @@ ${text}`;
             url: `https://${encodeURIComponent(subdomain)}.zendesk.com/api/v2/tickets.json`,
             method: 'POST',
             headers,
+            credentialId: cred.id,
             body: {
               ticket: {
                 subject,
@@ -1504,6 +1552,7 @@ ${text}`;
           method: String(params.method || 'GET'),
           headers: headerMap,
           body: resolvedBody,
+          credentialId: cred?.id,
         });
 
         const data = payload.data;

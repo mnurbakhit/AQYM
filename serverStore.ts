@@ -1,11 +1,26 @@
-import crypto from 'crypto';
-import fs from 'fs';
-import path from 'path';
-import vm from 'vm';
-import { fileURLToPath } from 'url';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { LANGUAGE_OPTIONS, STATIC_TRANSLATIONS } from './src/i18n/translations.ts';
-import { BILLING_ACCESS_DAYS, GATEWAYS, GATEWAY_NAMES, MAX_YEARLY_DISCOUNT, paymentTriggerMode, requiresPaymentWebhookSecret, standaloneNodeGateway } from './src/data/billing.ts';
-import type { BillingOrder, BillingReceipt, BillingSettings, Gateway, PaymentMode, PaymentWorkflow, WorkspaceGateway } from './src/data/billing.ts';
+import {
+  BILLING_ACCESS_DAYS,
+  GATEWAYS,
+  GATEWAY_NAMES,
+  MAX_YEARLY_DISCOUNT,
+  paymentTriggerMode,
+  requiresPaymentWebhookSecret,
+  standaloneNodeGateway,
+} from './src/data/billing.ts';
+import type {
+  BillingOrder,
+  BillingReceipt,
+  BillingSettings,
+  Gateway,
+  PaymentMode,
+  PaymentWorkflow,
+  WorkspaceGateway,
+} from './src/data/billing.ts';
 import type { SupportTicket, TicketMessage } from './src/data/support.ts';
 import type {
   SmsVerificationConfig,
@@ -16,15 +31,83 @@ import type {
   WorkspaceLanguage,
 } from './src/types/workflow.ts';
 import { defaultSupportEmailConfig } from './serverSupportMailer.ts';
-import { getMasterEncryptionKey } from './serverCrypto.ts';
+import {
+  decryptSecret,
+  encryptSecret,
+  getMasterEncryptionKey,
+  getSessionSigningSecret,
+  isEncryptedSecret,
+} from './serverCrypto.ts';
+import { ensureMigrationsApplied, getMigrationStatus } from './src/db/migrations.ts';
+import { safeOutboundFetch } from './serverSsrf.ts';
+import {
+  claimDueSchedules,
+  claimExecutionJobs,
+  completeExecutionJob,
+  enqueueExecutionJob,
+  extendJobLease,
+  failExecutionJob,
+  type QueuedExecutionJob,
+  reclaimExpiredJobLeases,
+} from './serverQueue.ts';
 import {
   closePostgresPool,
-  getPostgresStoreVersion,
-  initPostgresAndLoad,
+  ConcurrencyConflictError,
+  DatabaseUnavailableError,
   isPostgresConfigured,
-  loadStoreFromPostgres,
-  saveStoreToPostgres,
-  type PostgresStoreSnapshot,
+  isPostgresRequired,
+  repoAppendAuditLog,
+  repoBootstrapSuperAdmin,
+  repoCheckAndIncrementExecution,
+  repoCheckDuplicatePaymentId,
+  repoClaimPendingPaymentOrders,
+  repoClearLogs,
+  repoCountSuperAdmins,
+  repoCreateSession,
+  repoCreateSupportTicket,
+  repoCreateUserTx,
+  repoDeleteCredentialExplicit,
+  repoDeleteUserExplicit,
+  repoDeleteWorkflowExplicit,
+  repoFindPaymentConnection,
+  repoGetActiveWebhookTargets,
+  repoGetAdminAggregateStats,
+  repoGetBillingOrderById,
+  repoGetDecryptedCredentialById,
+  repoGetPlatformState,
+  repoGetSuperAdminEmails,
+  repoGetSupportTicket,
+  repoGetUsageCounters,
+  repoGetUserByEmail,
+  repoGetUserByFirebaseUid,
+  repoGetUserById,
+  repoGetValidSessionUserByTokenHash,
+  repoGetWebhookOwners,
+  repoGetWorkflowForUser,
+  repoGetWorkspaceState,
+  repoListAuditLogs,
+  repoListBillingOrders,
+  repoListPaymentConnections,
+  repoListSupportTickets,
+  repoListUserSessions,
+  repoListUsers,
+  repoReassignLanguageUsers,
+  repoReassignPlanUsers,
+  repoRecordAiUsage,
+  repoRecordExecutionWithSteps,
+  repoRevokeAllUserSessions,
+  repoRevokeSessionById,
+  repoRevokeSessionByTokenHash,
+  repoSavePlatformState,
+  repoSaveWorkflowVersioned,
+  repoSyncWorkspaceUpserts,
+  repoUpdateSupportTicket,
+  repoUpdateUserVersioned,
+  repoUpsertBillingOrder,
+  repoUpsertCredentialVersioned,
+  repoUpsertPaymentConnection,
+  type RepoUser,
+  UnauthorizedResourceError,
 } from './serverPostgres.ts';
 import { NODE_CATALOG_MAP } from './src/data/nodeCatalog.ts';
 import {
@@ -60,10 +143,7 @@ if (!STORE_FILE.startsWith(DATA_DIR + path.sep)) {
   throw new Error('Invalid persistence path configuration');
 }
 
-const SESSION_SECRET =
-  process.env.SESSION_SECRET?.trim() ||
-  process.env.A2U_SESSION_SECRET?.trim() ||
-  crypto.createHmac('sha256', getMasterEncryptionKey()).update('a2u:session-secret:v1').digest('hex');
+export { ConcurrencyConflictError, DatabaseUnavailableError, UnauthorizedResourceError };
 
 export type UserRole = 'super_admin' | 'admin' | 'member';
 export type UserStatus = 'active' | 'suspended';
@@ -81,6 +161,7 @@ export interface UserUsageCounters {
 
 export interface StoredUser {
   id: string;
+  firebaseUid?: string;
   name: string;
   email: string;
   role: UserRole;
@@ -100,6 +181,7 @@ export interface StoredUser {
   recoveryCodeHashes?: string[];
   passwordHash: string;
   salt: string;
+  version?: number;
   createdAt: string;
 }
 
@@ -192,6 +274,7 @@ export interface ServerWorkflow {
   active: boolean;
   publishedVersion?: number;
   publishedAt?: string;
+  version?: number;
   updatedAt: string;
   createdAt: string;
   createdByUserId?: string;
@@ -209,6 +292,9 @@ export interface ServerCredential {
   type: 'bearer_token' | 'api_key_header' | 'basic_auth';
   headerName?: string;
   value: string;
+  hasValue?: boolean;
+  maskedValue?: string;
+  version?: number;
   username?: string;
   createdAt: string;
 }
@@ -277,7 +363,7 @@ export interface StoredPaymentConnection {
 
 type EncryptedPaymentConnection = Omit<StoredPaymentConnection, 'values'> & { encryptedValues: string };
 
-interface PersistedStore {
+interface DevPersistedStore {
   paymentConnections: EncryptedPaymentConnection[];
   users: StoredUser[];
   workspaces: Record<string, UserWorkspaceData>;
@@ -287,21 +373,37 @@ interface PersistedStore {
   supportTickets: SupportTicket[];
   billingOrders: BillingOrder[];
   billingSettings: BillingSettings;
+  devSessions: Array<{ id: string; userId: string; tokenHash: string; userAgent?: string; ipAddress?: string; expiresAt: string; revokedAt?: string; createdAt: string; lastSeenAt: string }>;
 }
 
 const defaultBillingSettings: BillingSettings = {
   siteOrigin: 'http://localhost:3000',
-  workflows: Object.fromEntries(GATEWAYS.map((gateway, index) => [gateway, {
-    enabled: false, mode: 'test', label: GATEWAY_NAMES[gateway], instructions: '',
-    displayOrder: (index + 1) * 10, autoCheck: gateway === 'qpay',
-  }])) as BillingSettings['workflows'],
+  workflows: Object.fromEntries(
+    GATEWAYS.map((gateway, index) => [
+      gateway,
+      {
+        enabled: false,
+        mode: 'test',
+        label: GATEWAY_NAMES[gateway],
+        instructions: '',
+        displayOrder: (index + 1) * 10,
+        autoCheck: gateway === 'qpay',
+      },
+    ])
+  ) as BillingSettings['workflows'],
 };
 
-function hydrateBillingSettings(saved?: Partial<BillingSettings> & Partial<Record<Gateway, Pick<PaymentWorkflow, 'enabled' | 'mode'>>>) {
+function hydrateBillingSettings(
+  saved?: Partial<BillingSettings> & Partial<Record<Gateway, Pick<PaymentWorkflow, 'enabled' | 'mode'>>>
+): BillingSettings {
   const result = structuredClone(defaultBillingSettings);
   if (saved?.siteOrigin) result.siteOrigin = saved.siteOrigin;
   for (const gateway of GATEWAYS) {
-    result.workflows[gateway] = { ...result.workflows[gateway], ...saved?.[gateway], ...saved?.workflows?.[gateway] };
+    result.workflows[gateway] = {
+      ...result.workflows[gateway],
+      ...saved?.[gateway],
+      ...saved?.workflows?.[gateway],
+    };
   }
   return result;
 }
@@ -336,7 +438,7 @@ function defaultPlatformSettings(): PlatformModuleSettings {
     ssrfProtectionEnabled: true,
     strictWebhookSecretEnabled: false,
     twoFactorAuthEnabled: true,
-    codeNodeEnabled: true,
+    codeNodeEnabled: Boolean(process.env.A2U_ISOLATED_JS_RUNNER_URL?.trim()),
     realtimeSchedulerEnabled: true,
     webhookIngestionEnabled: true,
     aiErrorFixerEnabled: true,
@@ -360,23 +462,66 @@ function defaultPlatformSettings(): PlatformModuleSettings {
   };
 }
 
-let storeCache: PersistedStore | null = null;
-let knownPostgresVersion = 0;
-let pendingPgWrites = 0;
-let pgWriteChain: Promise<void> = Promise.resolve();
+function hydratePlatformSettings(raw?: Record<string, unknown> | null): PlatformModuleSettings {
+  const defSettings = defaultPlatformSettings();
+  if (!raw || typeof raw !== 'object') return defSettings;
+  const typed = raw as Partial<PlatformModuleSettings>;
+  const migrateBrandText = (val: unknown) => (typeof val === 'string' ? val.replace(/\bAQYM\b/g, 'A2U') : val);
+  const rawWebsite = (typed.websiteSettings || {}) as Partial<WebsitePlatformSettings>;
+  const migratedWebsite: WebsitePlatformSettings = {
+    ...defaultWebsiteSettings(),
+    ...rawWebsite,
+    platformName: (migrateBrandText(rawWebsite.platformName) as string) || 'A2U',
+    siteTitle: (migrateBrandText(rawWebsite.siteTitle) as string) || 'A2U — Visual Workflow Automation',
+    seoDescription:
+      (migrateBrandText(rawWebsite.seoDescription) as string) || defaultWebsiteSettings().seoDescription,
+    footerText: (migrateBrandText(rawWebsite.footerText) as string) || defaultWebsiteSettings().footerText,
+    aboutSubtitle: (migrateBrandText(rawWebsite.aboutSubtitle) as string) || defaultWebsiteSettings().aboutSubtitle,
+    aboutStory: (migrateBrandText(rawWebsite.aboutStory) as string) || defaultWebsiteSettings().aboutStory,
+  };
+  const rawSms = (typed.smsVerification || {}) as Partial<SmsVerificationConfig>;
+  const migratedSms: SmsVerificationConfig = {
+    ...defaultSmsVerificationConfig(),
+    ...rawSms,
+    senderName: (migrateBrandText(rawSms.senderName) as string) || 'A2U',
+  };
+  const migratedDefaultLang = typed.defaultLanguage || 'mn';
+  return {
+    ...defSettings,
+    ...typed,
+    defaultLanguage: migratedDefaultLang,
+    // Fail-closed security: never enable un-isolated server-side JS execution without a configured runner
+    codeNodeEnabled: Boolean(process.env.A2U_ISOLATED_JS_RUNNER_URL?.trim()) && typed.codeNodeEnabled === true,
+    disabledConnectorTypes: Array.isArray(typed.disabledConnectorTypes)
+      ? typed.disabledConnectorTypes.filter((t): t is string => typeof t === 'string')
+      : [],
+    enabledCategories: {
+      ...defSettings.enabledCategories,
+      ...(typed.enabledCategories || {}),
+    },
+    websiteSettings: migratedWebsite,
+    smsVerification: migratedSms,
+  };
+}
+
+let devStoreCache: DevPersistedStore | null = null;
 const localTestPlans = new Map<string, UsagePlanId>();
+
+export function isPostgresActive(): boolean {
+  return isPostgresConfigured() || isPostgresRequired();
+}
 
 export function isLocalPlanTesting(): boolean {
   return process.env.NODE_ENV !== 'production' && process.argv.includes('--local-plan-test');
 }
 
-function getLocalTestPlan(userId?: string): UsagePlanDefinition | undefined {
-  if (!userId || !isLocalPlanTesting()) return undefined;
-  const id = localTestPlans.get(userId);
-  return id ? getUsagePlans().find((plan) => plan.id === id) : undefined;
+function assertDevStoreAllowed(op: string): void {
+  if (isPostgresActive()) {
+    throw new Error(`Unsafe dev JSON fallback invoked during Postgres operation: ${op}`);
+  }
 }
 
-function hydratePersistedStore(parsed?: Partial<PersistedStore> | null): PersistedStore {
+function hydrateDevStore(parsed?: Partial<DevPersistedStore> | null): DevPersistedStore {
   if (!parsed || typeof parsed !== 'object') {
     return {
       users: [],
@@ -388,162 +533,196 @@ function hydratePersistedStore(parsed?: Partial<PersistedStore> | null): Persist
       paymentConnections: [],
       billingSettings: structuredClone(defaultBillingSettings),
       translationCache: {},
+      devSessions: [],
     };
   }
-  const migrateBrandText = (val: unknown) =>
-    typeof val === 'string' ? val.replace(/\bAQYM\b/g, 'A2U') : val;
-  const defSettings = defaultPlatformSettings();
-  const rawWebsite = (parsed.platformSettings?.websiteSettings || {}) as Partial<WebsitePlatformSettings>;
-  const migratedWebsite: WebsitePlatformSettings = {
-    ...defaultWebsiteSettings(),
-    ...rawWebsite,
-    platformName: (migrateBrandText(rawWebsite.platformName) as string) || 'A2U',
-    siteTitle: (migrateBrandText(rawWebsite.siteTitle) as string) || 'A2U — Visual Workflow Automation',
-    seoDescription: (migrateBrandText(rawWebsite.seoDescription) as string) || defaultWebsiteSettings().seoDescription,
-    footerText: (migrateBrandText(rawWebsite.footerText) as string) || defaultWebsiteSettings().footerText,
-    aboutSubtitle: (migrateBrandText(rawWebsite.aboutSubtitle) as string) || defaultWebsiteSettings().aboutSubtitle,
-    aboutStory: (migrateBrandText(rawWebsite.aboutStory) as string) || defaultWebsiteSettings().aboutStory,
-  };
-  const rawSms = (parsed.platformSettings?.smsVerification || {}) as Partial<SmsVerificationConfig>;
-  const migratedSms: SmsVerificationConfig = {
-    ...defaultSmsVerificationConfig(),
-    ...rawSms,
-    senderName: (migrateBrandText(rawSms.senderName) as string) || 'A2U',
-  };
-  const migratedDefaultLang = parsed.platformSettings?.defaultLanguage || 'mn';
-  const migratedCustomLanguages = Array.isArray(parsed.platformSettings?.customLanguages)
-    ? parsed.platformSettings!.customLanguages.map((lang) => {
-        if (!lang.translations) return lang;
-        const nextTranslations: Record<string, string> = {};
-        for (const [k, v] of Object.entries(lang.translations)) {
-          nextTranslations[k] = typeof v === 'string' ? v.replace(/\bAQYM\b/g, 'A2U') : v;
-        }
-        return { ...lang, translations: nextTranslations };
-      })
-    : undefined;
+  const platformSettings = hydratePlatformSettings(parsed.platformSettings as unknown as Record<string, unknown>);
   const rawUsers = Array.isArray(parsed.users) ? parsed.users : [];
-  const hydratedUsers: StoredUser[] = rawUsers.map((u, idx) => ({
+  const hydratedUsers: StoredUser[] = rawUsers.map((u) => ({
     ...u,
-    role: u.role || (idx === 0 ? 'super_admin' : 'member'),
+    role: u.role || 'member',
     status: u.status || 'active',
-    plan: (u.role || (idx === 0 ? 'super_admin' : 'member')) === 'super_admin' ? undefined : u.plan,
-    preferredLocale: u.preferredLocale || migratedDefaultLang,
+    plan: u.role === 'super_admin' ? undefined : u.plan,
+    preferredLocale: u.preferredLocale || platformSettings.defaultLanguage,
   }));
   return {
     users: hydratedUsers,
-    workspaces:
-      parsed.workspaces && typeof parsed.workspaces === 'object'
-        ? parsed.workspaces
-        : {},
-    platformSettings: {
-      ...defSettings,
-      ...(parsed.platformSettings || {}),
-      defaultLanguage: migratedDefaultLang,
-      ...(migratedCustomLanguages ? { customLanguages: migratedCustomLanguages } : {}),
-      disabledConnectorTypes: Array.isArray(parsed.platformSettings?.disabledConnectorTypes)
-        ? parsed.platformSettings!.disabledConnectorTypes.filter((t): t is string => typeof t === 'string')
-        : [],
-      enabledCategories: {
-        ...defSettings.enabledCategories,
-        ...(parsed.platformSettings?.enabledCategories || {}),
-      },
-      websiteSettings: migratedWebsite,
-      smsVerification: migratedSms,
-    },
+    workspaces: parsed.workspaces && typeof parsed.workspaces === 'object' ? parsed.workspaces : {},
+    platformSettings,
     adminAuditLogs: Array.isArray(parsed.adminAuditLogs) ? parsed.adminAuditLogs : [],
     supportTickets: Array.isArray(parsed.supportTickets) ? parsed.supportTickets : [],
     billingOrders: Array.isArray(parsed.billingOrders) ? parsed.billingOrders : [],
     paymentConnections: Array.isArray(parsed.paymentConnections) ? parsed.paymentConnections : [],
     billingSettings: hydrateBillingSettings(parsed.billingSettings),
-    translationCache:
-      parsed.translationCache && typeof parsed.translationCache === 'object'
-        ? parsed.translationCache
-        : {},
+    translationCache: parsed.translationCache && typeof parsed.translationCache === 'object' ? parsed.translationCache : {},
+    devSessions: Array.isArray(parsed.devSessions) ? parsed.devSessions : [],
   };
 }
 
-function readJsonStoreFromDisk(): Partial<PersistedStore> | null {
+function readDevJsonFromDisk(): Partial<DevPersistedStore> | null {
   try {
     if (!fs.existsSync(STORE_FILE)) return null;
     const raw = fs.readFileSync(STORE_FILE, 'utf-8');
-    return JSON.parse(raw) as Partial<PersistedStore>;
+    return JSON.parse(raw) as Partial<DevPersistedStore>;
   } catch {
     return null;
   }
 }
 
-function toPostgresSnapshot(store: PersistedStore): PostgresStoreSnapshot {
-  return structuredClone(store) as unknown as PostgresStoreSnapshot;
+function ensureDevStoreLoaded(): DevPersistedStore {
+  assertDevStoreAllowed('ensureDevStoreLoaded');
+  if (devStoreCache) return devStoreCache;
+  devStoreCache = hydrateDevStore(readDevJsonFromDisk());
+  return devStoreCache;
+}
+
+function saveDevStore(): boolean {
+  assertDevStoreAllowed('saveDevStore');
+  const store = ensureDevStoreLoaded();
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    const tmpFile = path.resolve(DATA_DIR, `store.${process.pid}.tmp.json`);
+    if (!tmpFile.startsWith(DATA_DIR + path.sep)) return false;
+    fs.writeFileSync(tmpFile, JSON.stringify(store, null, 2), { encoding: 'utf-8', mode: 0o600 });
+    fs.renameSync(tmpFile, STORE_FILE);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function initPersistenceStore(): Promise<void> {
-  if (!isPostgresConfigured()) {
-    ensureStoreLoaded();
-    console.log('[A2U Store] Using local JSON file persistence (.flowcraft-data/store.json)');
-    return;
-  }
-  const loaded = await initPostgresAndLoad();
-  if (loaded.empty) {
-    const diskData = readJsonStoreFromDisk();
-    storeCache = hydratePersistedStore(diskData);
-    knownPostgresVersion = await saveStoreToPostgres(toPostgresSnapshot(storeCache));
-    console.log(
-      `[A2U Store] PostgreSQL initialized${diskData ? ' (migrated existing store.json)' : ''} · users: ${storeCache.users.length}`
+  if (isPostgresRequired() && !isPostgresConfigured()) {
+    throw new Error(
+      'PostgreSQL database configuration (SQL_* or DATABASE_URL) is required in production. Refusing to start without persistent storage.'
     );
+  }
+
+  if (process.env.NODE_ENV === 'production') {
+    // Enforce fail-closed production cryptography and session signing secrets on startup
+    getMasterEncryptionKey();
+    getSessionSigningSecret();
+  }
+
+  if (isPostgresConfigured()) {
+    await ensureMigrationsApplied();
+    const status = await getMigrationStatus();
+    if (!status.ready) {
+      throw new Error(`Database migrations are incomplete (current v${status.latestVersion}, expected v${status.expectedVersion}).`);
+    }
+    console.log(`[A2U Store] PostgreSQL connected and verified at schema v${status.latestVersion}`);
     return;
   }
-  storeCache = hydratePersistedStore(loaded.snapshot as Partial<PersistedStore>);
-  knownPostgresVersion = loaded.version;
-  console.log(
-    `[A2U Store] PostgreSQL connected (v${knownPostgresVersion}) · users: ${storeCache.users.length}`
-  );
-}
 
-export async function syncStoreFromPostgresIfUpdated(): Promise<void> {
-  if (!isPostgresConfigured() || pendingPgWrites > 0) return;
-  try {
-    const remoteVer = await getPostgresStoreVersion();
-    if (remoteVer > knownPostgresVersion && pendingPgWrites === 0) {
-      const loaded = await loadStoreFromPostgres();
-      if (pendingPgWrites === 0) {
-        storeCache = hydratePersistedStore(loaded.snapshot as Partial<PersistedStore>);
-        knownPostgresVersion = loaded.version;
-      }
-    }
-  } catch (err) {
-    console.error('[A2U Postgres] Version sync warning:', err instanceof Error ? err.message : err);
-  }
+  ensureDevStoreLoaded();
+  console.log('[A2U Store] Development fallback: local JSON persistence (.flowcraft-data/store.json)');
 }
 
 export async function flushPersistenceStore(): Promise<void> {
-  await pgWriteChain.catch(() => undefined);
   await closePostgresPool();
 }
 
-export function getStorageBackendStatus(): {
+export async function getStorageBackendStatus(): Promise<{
   backend: 'postgresql' | 'json-file';
   pendingWrites: number;
   version: number;
-} {
+}> {
+  if (isPostgresConfigured()) {
+    const mig = await getMigrationStatus().catch(() => ({ latestVersion: 0 }));
+    return {
+      backend: 'postgresql',
+      pendingWrites: 0,
+      version: mig.latestVersion,
+    };
+  }
   return {
-    backend: isPostgresConfigured() ? 'postgresql' : 'json-file',
-    pendingWrites: pendingPgWrites,
-    version: knownPostgresVersion,
+    backend: 'json-file',
+    pendingWrites: 0,
+    version: 0,
   };
 }
 
-function ensureStoreLoaded(): PersistedStore {
-  if (storeCache) return storeCache;
-  storeCache = hydratePersistedStore(readJsonStoreFromDisk());
-  return storeCache;
+// ---------------- Helper Conversions & Access Rules ----------------
+
+function isSuspended(user?: Pick<StoredUser, 'status' | 'suspendedUntil'> | null): boolean {
+  return (
+    user?.status === 'suspended' &&
+    (!user.suspendedUntil || !(Date.parse(user.suspendedUntil) <= Date.now()))
+  );
 }
 
-function isSuspended(user?: StoredUser): boolean {
-  return user?.status === 'suspended' && (!user.suspendedUntil || !(Date.parse(user.suspendedUntil) <= Date.now()));
+function getLocalTestPlan(userId?: string, plans: UsagePlanDefinition[] = USAGE_PLAN_CATALOG): UsagePlanDefinition | undefined {
+  if (!userId || !isLocalPlanTesting()) return undefined;
+  const id = localTestPlans.get(userId);
+  return id ? plans.find((plan) => plan.id === id) : undefined;
 }
 
-function toPublicUser(user: StoredUser): PublicUser {
-  const { plan } = getUserEffectiveLimits(user);
+function mergeCatalog<T>(builtIn: T[], overrides: T[] = [], removed: string[] = [], getId: (item: T) => string): T[] {
+  const items = new Map(builtIn.map((item) => [getId(item), item]));
+  overrides.forEach((item) => items.set(getId(item), item));
+  return [...items.values()].filter((item) => !removed.includes(getId(item)));
+}
+
+function resolvePlansFromSettings(settings: PlatformModuleSettings): UsagePlanDefinition[] {
+  return mergeCatalog(USAGE_PLAN_CATALOG, settings.customPlans, settings.removedPlanIds, ({ id }) => id);
+}
+
+function resolveDefaultPlan(plans: UsagePlanDefinition[]): UsagePlanDefinition {
+  return (
+    plans.find(({ id, monthlyPriceUsd }) => id === 'free' && monthlyPriceUsd === 0) ??
+    plans.find(({ monthlyPriceUsd }) => monthlyPriceUsd === 0) ??
+    USAGE_PLAN_CATALOG[0]
+  );
+}
+
+function findPaidAccessOrder(orders: BillingOrder[]): BillingOrder | undefined {
+  const now = Date.now();
+  return orders.find(
+    (order) =>
+      order.plan &&
+      order.mode === 'live' &&
+      order.paidAt &&
+      Date.parse(order.accessStartsAt ?? '') <= now &&
+      Date.parse(order.accessExpiresAt ?? '') > now
+  );
+}
+
+function computeEffectivePlanAndLimits(
+  user:
+    | { id?: string; role?: UserRole; plan?: string | null; customLimits?: Partial<PlanLimits> }
+    | undefined,
+  plans: UsagePlanDefinition[],
+  userOrders: BillingOrder[]
+): { plan: UsagePlanId | null; planDef?: UsagePlanDefinition; limits: PlanLimits } {
+  if (user?.role === 'super_admin') {
+    return { plan: null, limits: resolvePlanLimits(null, undefined, undefined, true) };
+  }
+  const paidOrder = findPaidAccessOrder(userOrders);
+  const localTest = getLocalTestPlan(user?.id, plans);
+  const planDef =
+    localTest ??
+    paidOrder?.plan ??
+    plans.find(({ id }) => id === user?.plan) ??
+    resolveDefaultPlan(plans);
+  return {
+    plan: planDef.id,
+    planDef,
+    limits: resolvePlanLimits(
+      planDef.id,
+      paidOrder || localTest ? undefined : user?.customLimits,
+      [planDef]
+    ),
+  };
+}
+
+function toPublicUserWithPlan(
+  user: StoredUser,
+  plans: UsagePlanDefinition[],
+  userOrders: BillingOrder[]
+): PublicUser {
+  const { plan } = computeEffectivePlanAndLimits(user, plans, userOrders);
   return {
     id: user.id,
     name: user.name,
@@ -564,193 +743,471 @@ function toPublicUser(user: StoredUser): PublicUser {
   };
 }
 
-function recordAudit(actorEmail: string, action: string, details: string, target?: string): void {
-  const store = ensureStoreLoaded();
-  store.adminAuditLogs.unshift({
+function maskCredentialForClient(cred: ServerCredential): ServerCredential {
+  const hasSecret = Boolean(cred.value || cred.hasValue);
+  const masked =
+    cred.maskedValue ||
+    (cred.value
+      ? cred.value.length >= 4
+        ? `••••••••${cred.value.slice(-4)}`
+        : '••••••••'
+      : hasSecret
+        ? '••••••••'
+        : '');
+  return {
+    id: cred.id,
+    name: cred.name,
+    ...(cred.provider ? { provider: cred.provider } : {}),
+    type: cred.type,
+    ...(cred.headerName ? { headerName: cred.headerName } : {}),
+    value: '',
+    hasValue: hasSecret,
+    maskedValue: masked,
+    ...(cred.version !== undefined ? { version: cred.version } : {}),
+    ...(cred.username ? { username: cred.username } : {}),
+    createdAt: cred.createdAt,
+  };
+}
+
+async function appendAudit(actorEmail: string, action: string, details: string, target?: string): Promise<void> {
+  const entry: AdminAuditEntry = {
     id: `aud_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
     timestamp: new Date().toISOString(),
     actorEmail,
     action,
     ...(target ? { target } : {}),
     details,
-  });
+  };
+  if (isPostgresActive()) {
+    await repoAppendAuditLog(entry);
+    return;
+  }
+  const store = ensureDevStoreLoaded();
+  store.adminAuditLogs.unshift(entry);
   store.adminAuditLogs = store.adminAuditLogs.slice(0, 150);
+  saveDevStore();
 }
 
-function saveStore(): boolean {
-  const store = ensureStoreLoaded();
-  if (isPostgresConfigured()) {
-    const snapshot = toPostgresSnapshot(store);
-    pendingPgWrites++;
-    pgWriteChain = pgWriteChain
-      .then(async () => {
-        const newVer = await saveStoreToPostgres(snapshot);
-        knownPostgresVersion = newVer;
-      })
-      .catch((err) => {
-        console.error('[A2U Postgres] Failed to persist store transaction:', err instanceof Error ? err.message : err);
-      })
-      .finally(() => {
-        pendingPgWrites = Math.max(0, pendingPgWrites - 1);
-      });
+function devCredAad(userId: string, credId: string): string {
+  return `a2u:cred:${userId}:${credId}`;
+}
+
+function encodeDevCredential(userId: string, cred: ServerCredential, prev?: ServerCredential): ServerCredential {
+  const incoming = typeof cred.value === 'string' ? cred.value : '';
+  const isMasked = !incoming || incoming.startsWith('••••••••');
+  let rawSecret = incoming;
+  if (isMasked && prev) {
+    rawSecret = isEncryptedSecret(prev.value) ? decryptSecret(prev.value, devCredAad(userId, cred.id)) : prev.value;
+  } else if (isEncryptedSecret(incoming)) {
+    rawSecret = decryptSecret(incoming, devCredAad(userId, cred.id));
+  }
+  const encrypted = rawSecret ? encryptSecret(rawSecret, devCredAad(userId, cred.id)) : '';
+  const last4 = rawSecret.length >= 4 ? rawSecret.slice(-4) : '';
+  return {
+    ...cred,
+    value: encrypted,
+    hasValue: Boolean(rawSecret),
+    maskedValue: rawSecret ? (last4 ? `••••••••${last4}` : '••••••••') : '',
+  };
+}
+
+function decodeDevCredential(userId: string, cred: ServerCredential, decryptSecrets: boolean): ServerCredential {
+  const raw = isEncryptedSecret(cred.value)
+    ? decryptSecret(cred.value, devCredAad(userId, cred.id))
+    : cred.value;
+  if (decryptSecrets) {
+    return {
+      ...cred,
+      value: raw,
+      hasValue: Boolean(raw),
+      maskedValue: raw ? (raw.length >= 4 ? `••••••••${raw.slice(-4)}` : '••••••••') : '',
+    };
+  }
+  return maskCredentialForClient({ ...cred, value: raw, hasValue: Boolean(raw) });
+}
+
+// ---------------- Platform Settings, Plans, Languages ----------------
+
+export async function getPlatformSettings(): Promise<PlatformModuleSettings> {
+  if (isPostgresActive()) {
+    const state = await repoGetPlatformState();
+    return hydratePlatformSettings(state.platformSettings);
+  }
+  return ensureDevStoreLoaded().platformSettings;
+}
+
+export async function getUsagePlans(): Promise<UsagePlanDefinition[]> {
+  const settings = await getPlatformSettings();
+  return resolvePlansFromSettings(settings);
+}
+
+export async function getWorkspaceLanguages(): Promise<WorkspaceLanguage[]> {
+  const settings = await getPlatformSettings();
+  return mergeCatalog(LANGUAGE_OPTIONS, settings.customLanguages, settings.removedLanguageCodes, ({ code }) => code);
+}
+
+export async function getSmsVerificationAdminState(): Promise<SmsVerificationConfig> {
+  const settings = await getPlatformSettings();
+  const base = settings.smsVerification ?? defaultSmsVerificationConfig();
+  return {
+    ...base,
+    hasVerifyMnKey: Boolean(process.env.VERIFY_MN_API_KEY?.trim()),
+    hasTwilioCredentials: Boolean(
+      process.env.TWILIO_ACCOUNT_SID?.trim() &&
+        process.env.TWILIO_AUTH_TOKEN?.trim() &&
+        (base.twilioVerifyServiceSid?.trim() ||
+          process.env.TWILIO_VERIFY_SERVICE_SID?.trim() ||
+          process.env.TWILIO_FROM_PHONE?.trim())
+    ),
+  };
+}
+
+export async function getSupportEmailAdminState(): Promise<SupportEmailNotificationConfig> {
+  const settings = await getPlatformSettings();
+  const base = settings.supportEmailNotification ?? defaultSupportEmailConfig();
+  return {
+    ...defaultSupportEmailConfig(),
+    ...base,
+    hasSmtpPassword: Boolean(process.env.SUPPORT_SMTP_PASS?.trim()),
+  };
+}
+
+export async function getSuperAdminEmails(): Promise<string[]> {
+  if (isPostgresActive()) {
+    return repoGetSuperAdminEmails();
+  }
+  return ensureDevStoreLoaded()
+    .users.filter((u) => u.role === 'super_admin' && !isSuspended(u) && u.email)
+    .map((u) => u.email.trim().toLowerCase());
+}
+
+export async function getPublicPlatformConfig() {
+  const [s, superAdminCount, languages] = await Promise.all([
+    getPlatformSettings(),
+    isPostgresActive()
+      ? repoCountSuperAdmins()
+      : Promise.resolve(ensureDevStoreLoaded().users.filter((u) => u.role === 'super_admin').length),
+    getWorkspaceLanguages(),
+  ]);
+  const sms = s.smsVerification ?? defaultSmsVerificationConfig();
+  return {
+    hasSuperAdmin: superAdminCount > 0,
+    settings: {
+      registrationEnabled: s.registrationEnabled,
+      defaultLanguage: s.defaultLanguage,
+      supportedLanguages: languages,
+      enabledCategories: s.enabledCategories,
+      disabledConnectorTypes: s.disabledConnectorTypes ?? [],
+      aiErrorFixerEnabled: s.aiErrorFixerEnabled,
+      aiWorkflowBuilderEnabled: s.aiWorkflowBuilderEnabled !== false,
+      twoFactorAuthEnabled: s.twoFactorAuthEnabled !== false,
+      codeNodeEnabled: s.codeNodeEnabled === true,
+      ssrfProtectionEnabled: s.ssrfProtectionEnabled !== false,
+      strictWebhookSecretEnabled: Boolean(s.strictWebhookSecretEnabled),
+      manualRunsEnabled: s.manualRunsEnabled,
+      httpProxyEnabled: s.httpProxyEnabled,
+      insightsCsvEnabled: s.insightsCsvEnabled,
+      websiteSettings: s.websiteSettings ?? defaultWebsiteSettings(),
+      smsVerification: {
+        enabled: sms.enabled,
+        provider: sms.provider,
+        requireOnRegister: sms.requireOnRegister,
+        requireOnLogin: sms.requireOnLogin,
+      },
+    },
+  };
+}
+
+// ---------------- Billing & Payment Connections ----------------
+
+export async function getBillingSettings(): Promise<BillingSettings> {
+  if (isPostgresActive()) {
+    const state = await repoGetPlatformState();
+    return hydrateBillingSettings(state.billingSettings);
+  }
+  return ensureDevStoreLoaded().billingSettings;
+}
+
+export async function updateBillingSettings(actor: PublicUser, settings: BillingSettings): Promise<boolean> {
+  if (isPostgresActive()) {
+    await repoSavePlatformState(
+      { billingSettings: settings },
+      {
+        id: `aud_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        timestamp: new Date().toISOString(),
+        actorEmail: actor.email,
+        action: 'BILLING_SETTINGS_UPDATED',
+        details: 'Updated payment gateway settings',
+      }
+    );
     return true;
   }
-  try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    const tmpFile = path.resolve(DATA_DIR, `store.${process.pid}.tmp.json`);
-    if (!tmpFile.startsWith(DATA_DIR + path.sep)) return false;
-    fs.writeFileSync(tmpFile, JSON.stringify(store, null, 2), { encoding: 'utf-8', mode: 0o600 });
-    fs.renameSync(tmpFile, STORE_FILE);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function getPaidAccess(user?: StoredUser) {
-  if (!user) return undefined;
-  const now = Date.now();
-  return getBillingOrders(user.id).find((order) => order.plan && order.mode === 'live' && order.paidAt &&
-    Date.parse(order.accessStartsAt ?? '') <= now && Date.parse(order.accessExpiresAt ?? '') > now);
-}
-
-export function getBillingSettings(): BillingSettings {
-  return ensureStoreLoaded().billingSettings;
-}
-
-export function updateBillingSettings(actor: PublicUser, settings: BillingSettings): boolean {
-  const store = ensureStoreLoaded();
+  const store = ensureDevStoreLoaded();
   const previous = store.billingSettings;
-  const previousAudit = [...store.adminAuditLogs];
   store.billingSettings = settings;
-  recordAudit(actor.email, 'BILLING_SETTINGS_UPDATED', 'Updated payment gateway settings');
-  if (saveStore()) return true;
+  await appendAudit(actor.email, 'BILLING_SETTINGS_UPDATED', 'Updated payment gateway settings');
+  if (saveDevStore()) return true;
   store.billingSettings = previous;
-  store.adminAuditLogs = previousAudit;
   return false;
 }
 
-function readPaymentConnection({ encryptedValues, ...connection }: EncryptedPaymentConnection): StoredPaymentConnection {
-  return { ...connection, values: openPaymentConnection(connection.id, connection.ownerId, encryptedValues) };
+export async function getWorkspacePaymentConnections(ownerId: string): Promise<StoredPaymentConnection[]> {
+  if (isPostgresActive()) {
+    const rows = await repoListPaymentConnections(ownerId);
+    return rows.map((r) => ({
+      id: r.id,
+      ownerId: r.ownerId,
+      name: r.name,
+      gateway: r.gateway as WorkspaceGateway,
+      mode: r.mode as PaymentMode,
+      values: openPaymentConnection(r.id, r.ownerId, r.encryptedValues),
+    }));
+  }
+  return ensureDevStoreLoaded()
+    .paymentConnections.filter((c) => c.ownerId === ownerId)
+    .map(({ encryptedValues, ...rest }) => ({
+      ...rest,
+      values: openPaymentConnection(rest.id, rest.ownerId, encryptedValues),
+    }));
 }
 
-export function getWorkspacePaymentConnections(ownerId: string): StoredPaymentConnection[] {
-  return ensureStoreLoaded().paymentConnections.filter((connection) => connection.ownerId === ownerId).map(readPaymentConnection);
+export async function findWorkspacePaymentConnection(
+  id: string,
+  ownerId?: string
+): Promise<StoredPaymentConnection | undefined> {
+  if (isPostgresActive()) {
+    const r = await repoFindPaymentConnection(id, ownerId);
+    if (!r) return undefined;
+    return {
+      id: r.id,
+      ownerId: r.ownerId,
+      name: r.name,
+      gateway: r.gateway as WorkspaceGateway,
+      mode: r.mode as PaymentMode,
+      values: openPaymentConnection(r.id, r.ownerId, r.encryptedValues),
+    };
+  }
+  const c = ensureDevStoreLoaded().paymentConnections.find(
+    (entry) => entry.id === id && (!ownerId || entry.ownerId === ownerId)
+  );
+  if (!c) return undefined;
+  const { encryptedValues, ...rest } = c;
+  return { ...rest, values: openPaymentConnection(rest.id, rest.ownerId, encryptedValues) };
 }
 
-export function findWorkspacePaymentConnection(id: string, ownerId?: string): StoredPaymentConnection | undefined {
-  const connection = ensureStoreLoaded().paymentConnections.find((entry) => entry.id === id && (!ownerId || entry.ownerId === ownerId));
-  return connection && readPaymentConnection(connection);
-}
-
-export function saveWorkspacePaymentConnection(connection: StoredPaymentConnection): boolean {
-  const store = ensureStoreLoaded();
+export async function saveWorkspacePaymentConnection(connection: StoredPaymentConnection): Promise<boolean> {
+  const encryptedValues = sealPaymentConnection(connection.id, connection.ownerId, connection.values);
+  if (isPostgresActive()) {
+    await repoUpsertPaymentConnection({
+      id: connection.id,
+      ownerId: connection.ownerId,
+      name: connection.name,
+      gateway: connection.gateway,
+      mode: connection.mode,
+      encryptedValues,
+    });
+    return true;
+  }
+  const store = ensureDevStoreLoaded();
   const previous = store.paymentConnections;
-  const { values, ...entry } = connection;
-  const encryptedValues = sealPaymentConnection(connection.id, connection.ownerId, values);
+  const { values: _ignored, ...entry } = connection;
   store.paymentConnections = [...previous.filter(({ id }) => id !== connection.id), { ...entry, encryptedValues }];
-  if (saveStore()) return true;
+  if (saveDevStore()) return true;
   store.paymentConnections = previous;
   return false;
 }
 
-export function getBillingOrders(userId?: string): BillingOrder[] {
-  return ensureStoreLoaded().billingOrders.filter((order) => !userId || order.userId === userId);
+export async function getBillingOrders(userId?: string): Promise<BillingOrder[]> {
+  if (isPostgresActive()) {
+    return repoListBillingOrders(userId);
+  }
+  return ensureDevStoreLoaded().billingOrders.filter((order) => !userId || order.userId === userId);
 }
 
 export function billingReceipt(order: BillingOrder): BillingReceipt {
-  return { id: order.id, gateway: order.gateway, mode: order.mode,
-    purpose: order.plan ? 'plan' : 'standalone', planName: order.plan?.name, description: order.description,
-    period: order.plan ? order.period ?? 'monthly' : undefined, reference: order.reference, amountCents: order.amountCents, currency: order.currency ?? 'USD',
-    createdAt: order.createdAt, paidAt: order.paidAt, accessStartsAt: order.accessStartsAt, accessExpiresAt: order.accessExpiresAt,
-    receiptMessage: order.paidAt ? order.receiptMessage : undefined };
+  return {
+    id: order.id,
+    gateway: order.gateway,
+    mode: order.mode,
+    purpose: order.plan ? 'plan' : 'standalone',
+    planName: order.plan?.name,
+    description: order.description,
+    period: order.plan ? order.period ?? 'monthly' : undefined,
+    reference: order.reference,
+    amountCents: order.amountCents,
+    currency: order.currency ?? 'USD',
+    createdAt: order.createdAt,
+    paidAt: order.paidAt,
+    accessStartsAt: order.accessStartsAt,
+    accessExpiresAt: order.accessExpiresAt,
+    receiptMessage: order.paidAt ? order.receiptMessage : undefined,
+  };
 }
 
-export function getBillingReceiptForUser(userId: string, orderId: string): BillingReceipt | undefined {
-  const order = ensureStoreLoaded().billingOrders.find((entry) => entry.userId === userId && entry.id === orderId);
-  return order && billingReceipt(order);
+export async function getBillingReceiptForUser(userId: string, orderId: string): Promise<BillingReceipt | undefined> {
+  if (isPostgresActive()) {
+    const order = await repoGetBillingOrderById(orderId, userId);
+    return order ? billingReceipt(order) : undefined;
+  }
+  const order = ensureDevStoreLoaded().billingOrders.find(
+    (entry) => entry.userId === userId && entry.id === orderId
+  );
+  return order ? billingReceipt(order) : undefined;
 }
 
-export function persistBillingOrder(order: BillingOrder): boolean {
-  const records = ensureStoreLoaded().billingOrders;
+export async function persistBillingOrder(order: BillingOrder): Promise<boolean> {
+  if (isPostgresActive()) {
+    await repoUpsertBillingOrder(order);
+    return true;
+  }
+  const records = ensureDevStoreLoaded().billingOrders;
   const index = records.findIndex(({ id }) => id === order.id);
   const previous = records[index];
   if (index >= 0) records[index] = order;
   else records.push(order);
-  if (saveStore()) return true;
+  if (saveDevStore()) return true;
   if (index >= 0) records[index] = previous;
   else records.pop();
   return false;
 }
 
-export function settleBillingOrder(id: string, paymentId: string): BillingOrder {
-  const store = ensureStoreLoaded();
-  const order = store.billingOrders.find((entry) => entry.id === id);
+export async function settleBillingOrder(id: string, paymentId: string): Promise<BillingOrder> {
+  const order = isPostgresActive()
+    ? await repoGetBillingOrderById(id)
+    : ensureDevStoreLoaded().billingOrders.find((entry) => entry.id === id) ?? null;
+
   if (!order) throw new Error('Checkout not found.');
   if (order.paidAt) return order;
-  if (store.billingOrders.some((entry) => entry.gateway === order.gateway && entry.mode === order.mode && entry.connectionId === order.connectionId && entry.paymentId === paymentId)) {
+
+  const duplicate = isPostgresActive()
+    ? await repoCheckDuplicatePaymentId(order.gateway, order.mode, order.connectionId, paymentId)
+    : ensureDevStoreLoaded().billingOrders.some(
+        (entry) =>
+          entry.gateway === order.gateway &&
+          entry.mode === order.mode &&
+          entry.connectionId === order.connectionId &&
+          entry.paymentId === paymentId
+      );
+
+  if (duplicate) {
     throw new Error('This payment already belongs to another checkout.');
   }
-  const user = store.users.find(({ id }) => id === order.userId);
-  if (order.plan && (!user || user.role === 'super_admin')) throw new Error('The purchasing account is unavailable.');
+
+  const user = await getStoredUserById(order.userId);
+  if (order.plan && (!user || user.role === 'super_admin')) {
+    throw new Error('The purchasing account is unavailable.');
+  }
+
   if (!order.plan || order.mode === 'test') {
-    const pendingPaymentWorkflowIds = order.plan || !user ? undefined
-      : getOrCreateWorkspace(user.id).workflows
-        .filter((workflow) => workflow.active && workflow.nodes.some((node) => matchesPaymentTrigger(node, order)))
-        .map((workflow) => workflow.id);
-    const completed = { ...order, paymentId, paidAt: new Date().toISOString(), pendingPaymentWorkflowIds };
-    if (!persistBillingOrder(completed)) throw new Error('Could not save the verified payment. Try verifying the checkout again.');
+    const ws = user ? await getOrCreateWorkspace(user.id, false) : null;
+    const pendingPaymentWorkflowIds =
+      order.plan || !user || !ws
+        ? undefined
+        : ws.workflows
+            .filter((workflow) => workflow.active && workflow.nodes.some((node) => matchesPaymentTrigger(node, order)))
+            .map((workflow) => workflow.id);
+    const completed: BillingOrder = {
+      ...order,
+      paymentId,
+      paidAt: new Date().toISOString(),
+      pendingPaymentWorkflowIds,
+    };
+    if (!(await persistBillingOrder(completed))) {
+      throw new Error('Could not save the verified payment. Try verifying the checkout again.');
+    }
     return completed;
   }
-  const start = getBillingOrders(order.userId).reduce((latest, entry) =>
-    entry.mode === 'live' && entry.accessExpiresAt ? Math.max(latest, Date.parse(entry.accessExpiresAt)) : latest, Date.now());
-  const completed = { ...order, paymentId, paidAt: new Date().toISOString(),
-    accessStartsAt: new Date(start).toISOString(), accessExpiresAt: new Date(start + BILLING_ACCESS_DAYS[order.period ?? 'monthly'] * 86400000).toISOString() };
-  if (!persistBillingOrder(completed)) throw new Error('Could not save the verified payment. Try verifying the checkout again.');
+
+  const userOrders = await getBillingOrders(order.userId);
+  const start = userOrders.reduce(
+    (latest, entry) =>
+      entry.mode === 'live' && entry.accessExpiresAt
+        ? Math.max(latest, Date.parse(entry.accessExpiresAt))
+        : latest,
+    Date.now()
+  );
+  const completed: BillingOrder = {
+    ...order,
+    paymentId,
+    paidAt: new Date().toISOString(),
+    accessStartsAt: new Date(start).toISOString(),
+    accessExpiresAt: new Date(start + BILLING_ACCESS_DAYS[order.period ?? 'monthly'] * 86400000).toISOString(),
+  };
+  if (!(await persistBillingOrder(completed))) {
+    throw new Error('Could not save the verified payment. Try verifying the checkout again.');
+  }
   return completed;
 }
 
-function getSupportTier(user: PublicUser): SupportTier {
+// ---------------- Support Tickets ----------------
+
+async function getSupportTier(user: PublicUser): Promise<SupportTier> {
   if (user.role === 'super_admin') return 'priority';
-  const stored = ensureStoreLoaded().users.find(({ id }) => id === user.id);
-  return getAccountPlan(stored).supportTier ?? 'standard';
+  const [stored, plans, orders] = await Promise.all([
+    getStoredUserById(user.id),
+    getUsagePlans(),
+    getBillingOrders(user.id),
+  ]);
+  return computeEffectivePlanAndLimits(stored ?? user, plans, orders).planDef?.supportTier ?? 'standard';
 }
 
 function isNewSupportTicket(ticket: SupportTicket): boolean {
   return ticket.status === 'open' && !ticket.messages.some((message) => message.fromSupport);
 }
 
-export function getNewSupportTicketCount(): number {
-  return ensureStoreLoaded().supportTickets.filter(isNewSupportTicket).length;
+export async function getNewSupportTicketCount(): Promise<number> {
+  const tickets = isPostgresActive()
+    ? await repoListSupportTickets()
+    : ensureDevStoreLoaded().supportTickets;
+  return tickets.filter(isNewSupportTicket).length;
 }
 
-export function listSupportTickets(user: PublicUser) {
-  const tickets = ensureStoreLoaded().supportTickets.filter((ticket) => user.role === 'super_admin' || ticket.ownerId === user.id);
+export async function listSupportTickets(user: PublicUser) {
+  const [supportTier, rawTickets] = await Promise.all([
+    getSupportTier(user),
+    isPostgresActive()
+      ? repoListSupportTickets(user.role === 'super_admin' ? undefined : user.id)
+      : Promise.resolve(
+          ensureDevStoreLoaded().supportTickets.filter(
+            (ticket) => user.role === 'super_admin' || ticket.ownerId === user.id
+          )
+        ),
+  ]);
   return {
-    supportTier: getSupportTier(user),
-    tickets: tickets.map((ticket) => {
-      const { messages, ...summary } = ticket;
-      return { ...summary, ...(user.role === 'super_admin' ? { isNew: isNewSupportTicket(ticket) } : {}) };
-    }).sort((a, b) =>
-      Number(a.status !== 'open') - Number(b.status !== 'open') ||
-      Number(b.priority === 'priority') - Number(a.priority === 'priority') ||
-      b.updatedAt.localeCompare(a.updatedAt)),
+    supportTier,
+    tickets: rawTickets
+      .map((ticket) => {
+        const { messages: _messages, ...summary } = ticket;
+        return {
+          ...summary,
+          ...(user.role === 'super_admin' ? { isNew: isNewSupportTicket(ticket) } : {}),
+        };
+      })
+      .sort(
+        (a, b) =>
+          Number(a.status !== 'open') - Number(b.status !== 'open') ||
+          Number(b.priority === 'priority') - Number(a.priority === 'priority') ||
+          b.updatedAt.localeCompare(a.updatedAt)
+      ),
   };
 }
 
-export function findSupportTicket(user: PublicUser, id: string): SupportTicket | undefined {
-  return ensureStoreLoaded().supportTickets.find((ticket) =>
-    ticket.id === id && (user.role === 'super_admin' || ticket.ownerId === user.id));
+export async function findSupportTicket(user: PublicUser, id: string): Promise<SupportTicket | undefined> {
+  if (isPostgresActive()) {
+    const ticket = await repoGetSupportTicket(id, user.role === 'super_admin' ? undefined : user.id);
+    return ticket ?? undefined;
+  }
+  return ensureDevStoreLoaded().supportTickets.find(
+    (ticket) => ticket.id === id && (user.role === 'super_admin' || ticket.ownerId === user.id)
+  );
 }
 
 function supportMessage(user: PublicUser, text: string, fromSupport = false): TicketMessage {
   return { id: crypto.randomUUID(), author: user.name, fromSupport, text, createdAt: new Date().toISOString() };
 }
 
-export function createSupportTicket(user: PublicUser, subject: unknown, body: unknown) {
-  const priority = getSupportTier(user);
+export async function createSupportTicket(user: PublicUser, subject: unknown, body: unknown) {
+  const priority = await getSupportTier(user);
   if (priority === 'none') return { error: 'Your usage plan does not include new support tickets.', status: 403 };
   const title = typeof subject === 'string' ? subject.trim() : '';
   const text = typeof body === 'string' ? body.trim() : '';
@@ -759,34 +1216,60 @@ export function createSupportTicket(user: PublicUser, subject: unknown, body: un
   }
   const message = supportMessage(user, text);
   const ticket: SupportTicket = {
-    id: crypto.randomUUID(), ownerId: user.id, requester: user.name, subject: title, status: 'open', priority,
-    createdAt: message.createdAt, updatedAt: message.createdAt, messages: [message],
+    id: crypto.randomUUID(),
+    ownerId: user.id,
+    requester: user.name,
+    subject: title,
+    status: 'open',
+    priority,
+    createdAt: message.createdAt,
+    updatedAt: message.createdAt,
+    messages: [message],
   };
-  const tickets = ensureStoreLoaded().supportTickets;
+
+  if (isPostgresActive()) {
+    await repoCreateSupportTicket(ticket, user.email, message, user.id);
+    return { ticket };
+  }
+
+  const tickets = ensureDevStoreLoaded().supportTickets;
   tickets.push(ticket);
-  if (!saveStore()) {
+  if (!saveDevStore()) {
     tickets.pop();
     return { error: 'Could not save the ticket. Try again.', status: 503 };
   }
   return { ticket };
 }
 
-export function updateSupportTicket(user: PublicUser, id: string, change: { message?: unknown; status?: unknown }) {
-  const ticket = findSupportTicket(user, id);
+export async function updateSupportTicket(
+  user: PublicUser,
+  id: string,
+  change: { message?: unknown; status?: unknown }
+) {
+  const ticket = await findSupportTicket(user, id);
   if (!ticket) return { error: 'Ticket not found.', status: 404 };
   const previous = { status: ticket.status, updatedAt: ticket.updatedAt, messageCount: ticket.messages.length };
+  let addedMsg: TicketMessage | undefined;
+
   if (change.message !== undefined) {
     const text = typeof change.message === 'string' ? change.message.trim() : '';
     if (!text || text.length > 4000) return { error: 'Enter a reply of up to 4,000 characters.', status: 400 };
     if (ticket.status !== 'open') return { error: 'Reopen this ticket before replying.', status: 409 };
-    ticket.messages.push(supportMessage(user, text, user.role === 'super_admin'));
+    addedMsg = supportMessage(user, text, user.role === 'super_admin');
+    ticket.messages.push(addedMsg);
   } else if (change.status === 'open' || change.status === 'resolved') {
     ticket.status = change.status;
   } else {
     return { error: 'Choose a valid ticket update.', status: 400 };
   }
   ticket.updatedAt = new Date().toISOString();
-  if (!saveStore()) {
+
+  if (isPostgresActive()) {
+    await repoUpdateSupportTicket(ticket, addedMsg ? { msg: addedMsg, senderId: user.id } : undefined);
+    return { ticket };
+  }
+
+  if (!saveDevStore()) {
     ticket.status = previous.status;
     ticket.updatedAt = previous.updatedAt;
     ticket.messages.length = previous.messageCount;
@@ -794,6 +1277,8 @@ export function updateSupportTicket(user: PublicUser, id: string, change: { mess
   }
   return { ticket };
 }
+
+// ---------------- Usage Counters & Workspaces ----------------
 
 export function ensureUserUsage(ws: UserWorkspaceData): UserUsageCounters {
   const today = todayDateKey();
@@ -816,17 +1301,32 @@ export function ensureUserUsage(ws: UserWorkspaceData): UserUsageCounters {
   return ws.usage;
 }
 
-export function getUserEffectiveLimits(user: StoredUser): {
+export async function getUserEffectiveLimits(user: StoredUser): Promise<{
   plan: UsagePlanId | null;
   limits: PlanLimits;
-} {
-  if (user.role === 'super_admin') return { plan: null, limits: resolvePlanLimits(null, undefined, undefined, true) };
-  const definition = getAccountPlan(user);
-  return { plan: definition.id, limits: resolvePlanLimits(definition.id, getPaidAccess(user) || getLocalTestPlan(user.id) ? undefined : user.customLimits, [definition]) };
+}> {
+  const [plans, orders] = await Promise.all([getUsagePlans(), getBillingOrders(user.id)]);
+  const res = computeEffectivePlanAndLimits(user, plans, orders);
+  return { plan: res.plan, limits: res.limits };
 }
 
-export function getOrCreateWorkspace(userId: string): UserWorkspaceData {
-  const store = ensureStoreLoaded();
+export async function getOrCreateWorkspace(
+  userId: string,
+  decryptSecrets = false
+): Promise<UserWorkspaceData> {
+  if (isPostgresActive()) {
+    const state = await repoGetWorkspaceState(userId, decryptSecrets);
+    return {
+      workflows: state.workflows as ServerWorkflow[],
+      credentials: state.credentials as ServerCredential[],
+      executions: state.executions as unknown as ServerExecutionRecord[],
+      logs: state.logs as ServerLogEntry[],
+      lastScheduleRunAt: {},
+      usage: state.usage,
+    };
+  }
+
+  const store = ensureDevStoreLoaded();
   if (!store.workspaces[userId]) {
     store.workspaces[userId] = {
       workflows: [],
@@ -844,22 +1344,32 @@ export function getOrCreateWorkspace(userId: string): UserWorkspaceData {
   if (!ws.credentials) ws.credentials = [];
   if (!ws.workflows) ws.workflows = [];
   ensureUserUsage(ws);
-  return ws;
+  return {
+    ...ws,
+    credentials: ws.credentials.map((c) => decodeDevCredential(userId, c, decryptSecrets)),
+  };
 }
 
-export function checkExecutionQuota(userId: string): {
+export async function checkExecutionQuota(userId: string): Promise<{
   allowed: boolean;
   reason?: string;
   usage: UserUsageCounters;
   limits: PlanLimits;
   plan: UsagePlanId | null;
-} {
-  const store = ensureStoreLoaded();
-  const user = store.users.find((u) => u.id === userId);
-  const ws = getOrCreateWorkspace(userId);
-  const usage = ensureUserUsage(ws);
+}> {
+  const [user, usage, plans, orders] = await Promise.all([
+    getStoredUserById(userId),
+    isPostgresActive()
+      ? repoGetUsageCounters(userId)
+      : Promise.resolve(ensureUserUsage(ensureDevStoreLoaded().workspaces[userId] ?? {
+          workflows: [], credentials: [], executions: [], logs: [], lastScheduleRunAt: {},
+        })),
+    getUsagePlans(),
+    getBillingOrders(userId),
+  ]);
+
   const { plan, limits } = user
-    ? getUserEffectiveLimits(user)
+    ? computeEffectivePlanAndLimits(user, plans, orders)
     : { plan: 'free' as UsagePlanId, limits: resolvePlanLimits('free') };
 
   if (limits.dailyExecutionsLimit > 0 && usage.dailyExecutions >= limits.dailyExecutionsLimit) {
@@ -874,28 +1384,71 @@ export function checkExecutionQuota(userId: string): {
   return { allowed: true, usage, limits, plan };
 }
 
-export function recordExecutionUsage(userId: string, count = 1): UserUsageCounters {
-  const ws = getOrCreateWorkspace(userId);
+export async function recordExecutionUsage(userId: string, count = 1): Promise<UserUsageCounters> {
+  if (isPostgresActive()) {
+    const quota = await checkExecutionQuota(userId);
+    const res = await repoCheckAndIncrementExecution(userId, quota.limits.dailyExecutionsLimit, count);
+    return res.usage;
+  }
+  const ws = ensureDevStoreLoaded().workspaces[userId] ?? {
+    workflows: [], credentials: [], executions: [], logs: [], lastScheduleRunAt: {}, usage: emptyUsageCounters(),
+  };
+  ensureDevStoreLoaded().workspaces[userId] = ws;
   const usage = ensureUserUsage(ws);
   usage.dailyExecutions += count;
   usage.monthlyExecutions += count;
-  saveStore();
+  saveDevStore();
   return usage;
 }
 
-export function checkAiQuota(userId: string): {
+export async function checkAndConsumeExecutionQuota(userId: string, count = 1): Promise<{
   allowed: boolean;
   reason?: string;
   usage: UserUsageCounters;
   limits: PlanLimits;
   plan: UsagePlanId | null;
-} {
-  const store = ensureStoreLoaded();
-  const user = store.users.find((u) => u.id === userId);
-  const ws = getOrCreateWorkspace(userId);
-  const usage = ensureUserUsage(ws);
+}> {
+  const quota = await checkExecutionQuota(userId);
+  if (!quota.allowed) return quota;
+
+  if (isPostgresActive()) {
+    const res = await repoCheckAndIncrementExecution(userId, quota.limits.dailyExecutionsLimit, count);
+    if (!res.allowed) {
+      return {
+        allowed: false,
+        reason: `Daily execution quota reached (${res.usage.dailyExecutions}/${quota.limits.dailyExecutionsLimit} on ${quota.plan?.toUpperCase() ?? 'FREE'} plan). Upgrade plan in Insights to continue.`,
+        usage: res.usage,
+        limits: quota.limits,
+        plan: quota.plan,
+      };
+    }
+    return { allowed: true, usage: res.usage, limits: quota.limits, plan: quota.plan };
+  }
+
+  const updated = await recordExecutionUsage(userId, count);
+  return { allowed: true, usage: updated, limits: quota.limits, plan: quota.plan };
+}
+
+export async function checkAiQuota(userId: string): Promise<{
+  allowed: boolean;
+  reason?: string;
+  usage: UserUsageCounters;
+  limits: PlanLimits;
+  plan: UsagePlanId | null;
+}> {
+  const [user, usage, plans, orders] = await Promise.all([
+    getStoredUserById(userId),
+    isPostgresActive()
+      ? repoGetUsageCounters(userId)
+      : Promise.resolve(ensureUserUsage(ensureDevStoreLoaded().workspaces[userId] ?? {
+          workflows: [], credentials: [], executions: [], logs: [], lastScheduleRunAt: {},
+        })),
+    getUsagePlans(),
+    getBillingOrders(userId),
+  ]);
+
   const { plan, limits } = user
-    ? getUserEffectiveLimits(user)
+    ? computeEffectivePlanAndLimits(user, plans, orders)
     : { plan: 'free' as UsagePlanId, limits: resolvePlanLimits('free') };
 
   if (limits.dailyAiRequestsLimit > 0 && usage.dailyAiRequests >= limits.dailyAiRequestsLimit) {
@@ -919,16 +1472,26 @@ export function checkAiQuota(userId: string): {
   return { allowed: true, usage, limits, plan };
 }
 
-export function recordServerAiUsage(userId: string, totalTokens: number): UserUsageCounters {
-  const ws = getOrCreateWorkspace(userId);
-  const usage = ensureUserUsage(ws);
+export async function recordServerAiUsage(userId: string, totalTokens: number): Promise<UserUsageCounters> {
+  if (isPostgresActive()) {
+    return repoRecordAiUsage(userId, totalTokens);
+  }
+  const store = ensureDevStoreLoaded();
+  if (!store.workspaces[userId]) {
+    store.workspaces[userId] = {
+      workflows: [], credentials: [], executions: [], logs: [], lastScheduleRunAt: {}, usage: emptyUsageCounters(),
+    };
+  }
+  const usage = ensureUserUsage(store.workspaces[userId]);
   const safeTokens = Math.max(0, Math.round(Number(totalTokens) || 0));
   usage.dailyAiRequests += 1;
   usage.dailyAiTokens += safeTokens;
   usage.monthlyAiTokens += safeTokens;
-  saveStore();
+  saveDevStore();
   return usage;
 }
+
+// ---------------- Auth, Persistent Sessions, & Explicit Admin Bootstrap ----------------
 
 export function hashPassword(password: string, existingSalt?: string): { hash: string; salt: string } {
   const salt = existingSalt || crypto.randomBytes(16).toString('hex');
@@ -937,32 +1500,76 @@ export function hashPassword(password: string, existingSalt?: string): { hash: s
 }
 
 export function verifyPassword(password: string, salt: string, storedHash: string): boolean {
-  const computed = crypto.scryptSync(password, salt, 64);
-  const storedBuf = Buffer.from(storedHash, 'hex');
-  if (computed.length !== storedBuf.length) return false;
-  return crypto.timingSafeEqual(computed, storedBuf);
+  if (!salt || !storedHash) return false;
+  try {
+    const computed = crypto.scryptSync(password, salt, 64);
+    const storedBuf = Buffer.from(storedHash, 'hex');
+    if (computed.length !== storedBuf.length) return false;
+    return crypto.timingSafeEqual(computed, storedBuf);
+  } catch {
+    return false;
+  }
 }
 
-export function createSessionToken(user: PublicUser): string {
+function hashSessionToken(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+export async function createSessionToken(
+  user: PublicUser,
+  meta?: { userAgent?: string; ipAddress?: string }
+): Promise<string> {
+  const sid = `ses_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
+  const exp = Date.now() + 7 * 24 * 60 * 60 * 1000;
   const payload = {
+    sid,
     sub: user.id,
     email: user.email,
-    exp: Date.now() + 7 * 24 * 60 * 60 * 1000,
+    exp,
   };
   const encoded = Buffer.from(JSON.stringify(payload)).toString('base64url');
-  const sig = crypto.createHmac('sha256', SESSION_SECRET).update(encoded).digest('base64url');
-  return `${encoded}.${sig}`;
+  const sig = crypto.createHmac('sha256', getSessionSigningSecret()).update(encoded).digest('base64url');
+  const token = `${encoded}.${sig}`;
+  const tokenHash = hashSessionToken(token);
+
+  if (isPostgresActive()) {
+    await repoCreateSession({
+      id: sid,
+      userId: user.id,
+      tokenHash,
+      userAgent: meta?.userAgent,
+      ipAddress: meta?.ipAddress,
+      expiresAt: new Date(exp),
+    });
+  } else {
+    const store = ensureDevStoreLoaded();
+    store.devSessions.unshift({
+      id: sid,
+      userId: user.id,
+      tokenHash,
+      userAgent: meta?.userAgent,
+      ipAddress: meta?.ipAddress,
+      expiresAt: new Date(exp).toISOString(),
+      createdAt: new Date().toISOString(),
+      lastSeenAt: new Date().toISOString(),
+    });
+    store.devSessions = store.devSessions.slice(0, 200);
+    saveDevStore();
+  }
+  return token;
 }
 
-export function verifySessionToken(token: string): PublicUser | null {
+export async function verifySessionToken(token: string): Promise<PublicUser | null> {
   if (!token || typeof token !== 'string') return null;
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [encoded, sig] = parts;
-  const expectedSig = crypto
-    .createHmac('sha256', SESSION_SECRET)
-    .update(encoded)
-    .digest('base64url');
+  let expectedSig: string;
+  try {
+    expectedSig = crypto.createHmac('sha256', getSessionSigningSecret()).update(encoded).digest('base64url');
+  } catch {
+    return null;
+  }
   const sigBuf = Buffer.from(sig);
   const expBuf = Buffer.from(expectedSig);
   if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
@@ -970,30 +1577,101 @@ export function verifySessionToken(token: string): PublicUser | null {
   }
   try {
     const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf-8')) as {
+      sid?: string;
       sub?: string;
       exp?: number;
     };
     if (!parsed.sub || !parsed.exp || Date.now() > parsed.exp) return null;
-    const store = ensureStoreLoaded();
+
+    const tokenHash = hashSessionToken(token);
+
+    if (isPostgresActive()) {
+      const session = await repoGetValidSessionUserByTokenHash(tokenHash);
+      if (!session || isSuspended(session.user)) return null;
+      const [plans, orders] = await Promise.all([getUsagePlans(), getBillingOrders(session.user.id)]);
+      return toPublicUserWithPlan(session.user, plans, orders);
+    }
+
+    const store = ensureDevStoreLoaded();
+    const ses = store.devSessions.find((s) => s.tokenHash === tokenHash);
+    if (!ses || ses.revokedAt || Date.parse(ses.expiresAt) <= Date.now()) return null;
     const user = store.users.find((u) => u.id === parsed.sub);
     if (!user || isSuspended(user)) return null;
-    return toPublicUser(user);
+    const [plans, orders] = await Promise.all([getUsagePlans(), getBillingOrders(user.id)]);
+    return toPublicUserWithPlan(user, plans, orders);
   } catch {
     return null;
   }
 }
 
-export function registerUser(
+export async function revokeSessionToken(token: string): Promise<void> {
+  if (!token) return;
+  const tokenHash = hashSessionToken(token);
+  if (isPostgresActive()) {
+    await repoRevokeSessionByTokenHash(tokenHash);
+    return;
+  }
+  const store = ensureDevStoreLoaded();
+  const ses = store.devSessions.find((s) => s.tokenHash === tokenHash);
+  if (ses) {
+    ses.revokedAt = new Date().toISOString();
+    saveDevStore();
+  }
+}
+
+export async function revokeAllUserSessions(userId: string): Promise<void> {
+  if (isPostgresActive()) {
+    await repoRevokeAllUserSessions(userId);
+    return;
+  }
+  const store = ensureDevStoreLoaded();
+  const nowIso = new Date().toISOString();
+  for (const s of store.devSessions) {
+    if (s.userId === userId && !s.revokedAt) s.revokedAt = nowIso;
+  }
+  saveDevStore();
+}
+
+export async function listUserSessions(userId: string) {
+  if (isPostgresActive()) {
+    return repoListUserSessions(userId);
+  }
+  return ensureDevStoreLoaded()
+    .devSessions.filter((s) => s.userId === userId)
+    .map(({ tokenHash: _th, ...rest }) => rest);
+}
+
+export async function revokeSessionById(userId: string, sessionId: string): Promise<boolean> {
+  if (isPostgresActive()) {
+    return repoRevokeSessionById(userId, sessionId);
+  }
+  const store = ensureDevStoreLoaded();
+  const ses = store.devSessions.find((s) => s.id === sessionId && s.userId === userId && !s.revokedAt);
+  if (!ses) return false;
+  ses.revokedAt = new Date().toISOString();
+  saveDevStore();
+  return true;
+}
+
+export async function getStoredUserById(userId: string): Promise<StoredUser | undefined> {
+  if (isPostgresActive()) {
+    const u = await repoGetUserById(userId);
+    return u ?? undefined;
+  }
+  return ensureDevStoreLoaded().users.find((u) => u.id === userId);
+}
+
+export async function registerUser(
   name: string,
   email: string,
   password: string,
   preferredLocale: AppLocale = 'mn',
   phone?: string,
-  phoneVerified = false
-): { user: PublicUser; token: string } | { error: string; status: number } {
-  const store = ensureStoreLoaded();
-  const hasSuperAdmin = store.users.some((u) => u.role === 'super_admin');
-  if (store.users.length > 0 && !store.platformSettings.registrationEnabled) {
+  phoneVerified = false,
+  meta?: { userAgent?: string; ipAddress?: string }
+): Promise<{ user: PublicUser; token: string } | { error: string; status: number }> {
+  const settings = await getPlatformSettings();
+  if (!settings.registrationEnabled) {
     return {
       error: 'New account registration is currently disabled by the Super Admin.',
       status: 403,
@@ -1012,66 +1690,191 @@ export function registerUser(
     return { error: 'Password must be at least 6 characters long.', status: 400 };
   }
 
-  if (store.users.some((u) => u.email === cleanEmail)) {
+  const existing = isPostgresActive()
+    ? await repoGetUserByEmail(cleanEmail)
+    : ensureDevStoreLoaded().users.find((u) => u.email === cleanEmail) ?? null;
+
+  if (existing) {
     return { error: 'An account with this email already exists.', status: 409 };
   }
 
   const normalizedPhone = phone ? normalizePhoneNumber(phone) : '';
   const { hash, salt } = hashPassword(password);
-  const assignedRole: UserRole = !hasSuperAdmin ? 'super_admin' : 'member';
-  const newUser: StoredUser = {
+  const newUser: RepoUser = {
     id: `usr_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
     name: cleanName.slice(0, 80),
     email: cleanEmail,
-    role: assignedRole,
+    // Security rule: public registration ALWAYS assigns 'member', never 'super_admin'
+    role: 'member',
     status: 'active',
     preferredLocale,
     ...(normalizedPhone ? { phone: normalizedPhone, phoneVerified: Boolean(phoneVerified) } : {}),
     passwordHash: hash,
     salt,
+    version: 1,
     createdAt: new Date().toISOString(),
   };
 
-  store.users.push(newUser);
-  getOrCreateWorkspace(newUser.id);
-  recordAudit(
-    cleanEmail,
-    assignedRole === 'super_admin' ? 'SUPER_ADMIN_BOOTSTRAP' : 'USER_REGISTERED',
-    assignedRole === 'super_admin'
-      ? 'Initial workspace owner registered as Super Admin'
-      : 'New member account created',
-    cleanEmail
-  );
-  saveStore();
+  if (isPostgresActive()) {
+    try {
+      await repoCreateUserTx(newUser, {
+        id: `aud_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        timestamp: new Date().toISOString(),
+        actorEmail: cleanEmail,
+        action: 'USER_REGISTERED',
+        target: cleanEmail,
+        details: 'New member account created',
+      });
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code === '23505') {
+        return { error: 'An account with this email already exists.', status: 409 };
+      }
+      throw err;
+    }
+  } else {
+    const store = ensureDevStoreLoaded();
+    store.users.push(newUser);
+    store.workspaces[newUser.id] = {
+      workflows: [], credentials: [], executions: [], logs: [], lastScheduleRunAt: {}, usage: emptyUsageCounters(),
+    };
+    await appendAudit(cleanEmail, 'USER_REGISTERED', 'New member account created', cleanEmail);
+    saveDevStore();
+  }
 
-  const publicUser = toPublicUser(newUser);
-  return { user: publicUser, token: createSessionToken(publicUser) };
+  const plans = await getUsagePlans();
+  const publicUser = toPublicUserWithPlan(newUser, plans, []);
+  const token = await createSessionToken(publicUser, meta);
+  return { user: publicUser, token };
 }
 
-export function loginUser(
+export async function authenticateWithFirebaseToken(
+  decoded: { uid: string; email?: string; name?: string; picture?: string },
+  preferredLocale: AppLocale = 'mn',
+  meta?: { userAgent?: string; ipAddress?: string }
+): Promise<{ user: PublicUser; token: string } | { error: string; status: number }> {
+  const cleanEmail = (decoded.email || '').trim().toLowerCase();
+  if (!cleanEmail) {
+    return { error: 'Google account did not return an email address.', status: 400 };
+  }
+
+  let existing: StoredUser | null = null;
+  if (isPostgresActive()) {
+    existing = (await repoGetUserByFirebaseUid(decoded.uid)) ?? (await repoGetUserByEmail(cleanEmail));
+  } else {
+    const store = ensureDevStoreLoaded();
+    existing =
+      store.users.find((u) => u.firebaseUid === decoded.uid) ??
+      store.users.find((u) => u.email === cleanEmail) ??
+      null;
+  }
+
+  if (existing) {
+    if (isSuspended(existing)) {
+      return { error: 'This account has been suspended by the Super Admin.', status: 403 };
+    }
+    const needsUid = !existing.firebaseUid || existing.firebaseUid !== decoded.uid;
+    const needsAvatar = Boolean(decoded.picture && !existing.avatarUrl);
+    if (needsUid || needsAvatar) {
+      if (isPostgresActive()) {
+        const refreshed = await repoUpdateUserVersioned(existing.id, {
+          ...(needsUid ? { firebaseUid: decoded.uid } : {}),
+          ...(needsAvatar ? { avatarUrl: decoded.picture } : {}),
+        });
+        if (!refreshed) {
+          return { error: 'Account no longer exists.', status: 404 };
+        }
+        existing = refreshed;
+      } else {
+        if (needsUid) existing.firebaseUid = decoded.uid;
+        if (needsAvatar) existing.avatarUrl = decoded.picture;
+        saveDevStore();
+      }
+    }
+    const [plans, orders] = await Promise.all([getUsagePlans(), getBillingOrders(existing.id)]);
+    const publicUser = toPublicUserWithPlan(existing, plans, orders);
+    const token = await createSessionToken(publicUser, meta);
+    return { user: publicUser, token };
+  }
+
+  const settings = await getPlatformSettings();
+  if (!settings.registrationEnabled) {
+    return { error: 'New account registration is currently disabled by the Super Admin.', status: 403 };
+  }
+
+  const cleanName = (decoded.name || cleanEmail.split('@')[0] || 'A2U User').trim().slice(0, 80);
+  const { hash, salt } = hashPassword(crypto.randomBytes(32).toString('hex'));
+  const newUser: RepoUser = {
+    id: `usr_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`,
+    firebaseUid: decoded.uid,
+    name: cleanName,
+    email: cleanEmail,
+    // Always 'member' on public Firebase OAuth sign-up
+    role: 'member',
+    status: 'active',
+    preferredLocale,
+    ...(decoded.picture ? { avatarUrl: decoded.picture } : {}),
+    passwordHash: hash,
+    salt,
+    version: 1,
+    createdAt: new Date().toISOString(),
+  };
+
+  if (isPostgresActive()) {
+    await repoCreateUserTx(newUser, {
+      id: `aud_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      timestamp: new Date().toISOString(),
+      actorEmail: cleanEmail,
+      action: 'USER_REGISTERED_OAUTH',
+      target: cleanEmail,
+      details: 'New member account created via Google Sign-In',
+    });
+  } else {
+    const store = ensureDevStoreLoaded();
+    store.users.push(newUser);
+    store.workspaces[newUser.id] = {
+      workflows: [], credentials: [], executions: [], logs: [], lastScheduleRunAt: {}, usage: emptyUsageCounters(),
+    };
+    await appendAudit(cleanEmail, 'USER_REGISTERED_OAUTH', 'New member account created via Google Sign-In', cleanEmail);
+    saveDevStore();
+  }
+
+  const plans = await getUsagePlans();
+  const publicUser = toPublicUserWithPlan(newUser, plans, []);
+  const token = await createSessionToken(publicUser, meta);
+  return { user: publicUser, token };
+}
+
+export async function loginUser(
   email: string,
-  password: string
-): { user: PublicUser; token: string } | { error: string; status: number } {
+  password: string,
+  meta?: { userAgent?: string; ipAddress?: string }
+): Promise<{ user: PublicUser; token: string } | { error: string; status: number }> {
   const cleanEmail = email.trim().toLowerCase();
   if (!cleanEmail || !password) {
     return { error: 'Email and password are required.', status: 400 };
   }
-  const store = ensureStoreLoaded();
-  const user = store.users.find((u) => u.email === cleanEmail);
+  const user = isPostgresActive()
+    ? await repoGetUserByEmail(cleanEmail)
+    : ensureDevStoreLoaded().users.find((u) => u.email === cleanEmail) ?? null;
+
   if (!user || !verifyPassword(password, user.salt, user.passwordHash)) {
     return { error: 'Invalid email or password.', status: 401 };
   }
   if (isSuspended(user)) {
     return { error: 'This account has been suspended by the Super Admin.', status: 403 };
   }
-  const publicUser = toPublicUser(user);
-  return { user: publicUser, token: createSessionToken(publicUser) };
+  const [plans, orders] = await Promise.all([getUsagePlans(), getBillingOrders(user.id)]);
+  const publicUser = toPublicUserWithPlan(user, plans, orders);
+  const token = await createSessionToken(publicUser, meta);
+  return { user: publicUser, token };
 }
 
-export function authenticateUserStep1(
+export async function authenticateUserStep1(
   email: string,
-  password: string
-):
+  password: string,
+  meta?: { userAgent?: string; ipAddress?: string }
+): Promise<
   | { user: PublicUser; token: string }
   | {
       requiresVerification: true;
@@ -1081,13 +1884,19 @@ export function authenticateUserStep1(
       maskedPhone?: string;
       provider?: 'verify_mn' | 'twilio';
     }
-  | { error: string; status: number } {
+  | { error: string; status: number }
+> {
   const cleanEmail = email.trim().toLowerCase();
   if (!cleanEmail || !password) {
     return { error: 'Email and password are required.', status: 400 };
   }
-  const store = ensureStoreLoaded();
-  const user = store.users.find((u) => u.email === cleanEmail);
+  const [user, settings] = await Promise.all([
+    isPostgresActive()
+      ? repoGetUserByEmail(cleanEmail)
+      : Promise.resolve(ensureDevStoreLoaded().users.find((u) => u.email === cleanEmail) ?? null),
+    getPlatformSettings(),
+  ]);
+
   if (!user || !verifyPassword(password, user.salt, user.passwordHash)) {
     return { error: 'Invalid email or password.', status: 401 };
   }
@@ -1096,10 +1905,10 @@ export function authenticateUserStep1(
   }
 
   const methods: ('totp' | 'phone')[] = [];
-  if (user.twoFactorEnabled && user.totpSecretEncrypted && store.platformSettings.twoFactorAuthEnabled !== false) {
+  if (user.twoFactorEnabled && user.totpSecretEncrypted && settings.twoFactorAuthEnabled !== false) {
     methods.push('totp');
   }
-  const smsCfg = store.platformSettings.smsVerification;
+  const smsCfg = settings.smsVerification;
   if (smsCfg?.enabled && smsCfg.requireOnLogin && user.phone) {
     methods.push('phone');
   }
@@ -1115,91 +1924,115 @@ export function authenticateUserStep1(
     };
   }
 
-  const publicUser = toPublicUser(user);
-  return { user: publicUser, token: createSessionToken(publicUser) };
+  const [plans, orders] = await Promise.all([getUsagePlans(), getBillingOrders(user.id)]);
+  const publicUser = toPublicUserWithPlan(user, plans, orders);
+  const token = await createSessionToken(publicUser, meta);
+  return { user: publicUser, token };
 }
 
-export function completeChallengeLogin(userId: string): { user: PublicUser; token: string } | { error: string; status: number } {
-  const store = ensureStoreLoaded();
-  const user = store.users.find((u) => u.id === userId);
+export async function completeChallengeLogin(
+  userId: string,
+  meta?: { userAgent?: string; ipAddress?: string }
+): Promise<{ user: PublicUser; token: string } | { error: string; status: number }> {
+  const user = await getStoredUserById(userId);
   if (!user) return { error: 'User account not found.', status: 404 };
   if (isSuspended(user)) return { error: 'This account has been suspended by the Super Admin.', status: 403 };
-  const publicUser = toPublicUser(user);
-  return { user: publicUser, token: createSessionToken(publicUser) };
+  const [plans, orders] = await Promise.all([getUsagePlans(), getBillingOrders(user.id)]);
+  const publicUser = toPublicUserWithPlan(user, plans, orders);
+  const token = await createSessionToken(publicUser, meta);
+  return { user: publicUser, token };
 }
 
-export function getStoredUserById(userId: string): StoredUser | undefined {
-  return ensureStoreLoaded().users.find((u) => u.id === userId);
-}
-
-export function updateUserProfile(
+export async function updateUserProfile(
   userId: string,
   patch: { name?: unknown; jobTitle?: unknown; bio?: unknown; avatarUrl?: unknown; phone?: unknown }
-): { user: PublicUser } | { error: string; status: number } {
-  const store = ensureStoreLoaded();
-  const user = store.users.find((u) => u.id === userId);
+): Promise<{ user: PublicUser } | { error: string; status: number }> {
+  const user = await getStoredUserById(userId);
   if (!user) return { error: 'User not found.', status: 404 };
 
+  const updates: Partial<RepoUser> = {};
   if (patch.name !== undefined) {
     const clean = typeof patch.name === 'string' ? patch.name.trim() : '';
     if (clean.length < 2 || clean.length > 80) {
       return { error: 'Display name must be between 2 and 80 characters.', status: 400 };
     }
-    user.name = clean;
+    updates.name = clean;
   }
   if (patch.jobTitle !== undefined) {
-    user.jobTitle = typeof patch.jobTitle === 'string' ? patch.jobTitle.trim().slice(0, 80) : '';
+    updates.jobTitle = typeof patch.jobTitle === 'string' ? patch.jobTitle.trim().slice(0, 80) : '';
   }
   if (patch.bio !== undefined) {
-    user.bio = typeof patch.bio === 'string' ? patch.bio.trim().slice(0, 320) : '';
+    updates.bio = typeof patch.bio === 'string' ? patch.bio.trim().slice(0, 320) : '';
   }
   if (patch.avatarUrl !== undefined) {
     const safeAvatar = sanitizeImageOrUrl(patch.avatarUrl, 550_000);
     if (safeAvatar === undefined) {
       return { error: 'Avatar must be a PNG/JPG/WEBP image or valid HTTP(S) URL under 400 KB.', status: 400 };
     }
-    user.avatarUrl = safeAvatar;
+    updates.avatarUrl = safeAvatar;
   }
   if (patch.phone !== undefined) {
     const raw = typeof patch.phone === 'string' ? patch.phone.trim() : '';
     if (!raw) {
-      user.phone = '';
-      user.phoneVerified = false;
+      updates.phone = '';
+      updates.phoneVerified = false;
     } else {
       const normalized = normalizePhoneNumber(raw);
       if (!normalized) {
         return { error: 'Enter a valid phone number (e.g. +97699112233 or 99112233).', status: 400 };
       }
       if (normalized !== user.phone) {
-        user.phone = normalized;
-        user.phoneVerified = false;
+        updates.phone = normalized;
+        updates.phoneVerified = false;
       }
     }
   }
 
-  recordAudit(user.email, 'PROFILE_UPDATED', 'Updated profile details', user.email);
-  saveStore();
-  return { user: toPublicUser(user) };
+  let updated: StoredUser;
+  if (isPostgresActive()) {
+    const row = await repoUpdateUserVersioned(userId, updates, user.version);
+    if (!row) return { error: 'User not found.', status: 404 };
+    updated = row;
+    await appendAudit(updated.email, 'PROFILE_UPDATED', 'Updated profile details', updated.email);
+  } else {
+    Object.assign(user, updates);
+    await appendAudit(user.email, 'PROFILE_UPDATED', 'Updated profile details', user.email);
+    saveDevStore();
+    updated = user;
+  }
+
+  const [plans, orders] = await Promise.all([getUsagePlans(), getBillingOrders(userId)]);
+  return { user: toPublicUserWithPlan(updated, plans, orders) };
 }
 
-export function markPhoneVerifiedForUser(userId: string, verifiedPhone: string): PublicUser | null {
-  const store = ensureStoreLoaded();
-  const user = store.users.find((u) => u.id === userId);
+export async function markPhoneVerifiedForUser(userId: string, verifiedPhone: string): Promise<PublicUser | null> {
+  const user = await getStoredUserById(userId);
   if (!user) return null;
-  user.phone = verifiedPhone;
-  user.phoneVerified = true;
-  recordAudit(user.email, 'PHONE_VERIFIED', `Verified phone ${maskPhoneNumber(verifiedPhone)}`, user.email);
-  saveStore();
-  return toPublicUser(user);
+
+  let updated: StoredUser;
+  if (isPostgresActive()) {
+    const row = await repoUpdateUserVersioned(userId, { phone: verifiedPhone, phoneVerified: true }, user.version);
+    if (!row) return null;
+    updated = row;
+    await appendAudit(updated.email, 'PHONE_VERIFIED', `Verified phone ${maskPhoneNumber(verifiedPhone)}`, updated.email);
+  } else {
+    user.phone = verifiedPhone;
+    user.phoneVerified = true;
+    await appendAudit(user.email, 'PHONE_VERIFIED', `Verified phone ${maskPhoneNumber(verifiedPhone)}`, user.email);
+    saveDevStore();
+    updated = user;
+  }
+
+  const [plans, orders] = await Promise.all([getUsagePlans(), getBillingOrders(userId)]);
+  return toPublicUserWithPlan(updated, plans, orders);
 }
 
-export function updateUserPassword(
+export async function updateUserPassword(
   userId: string,
   currentPassword: string,
   newPassword: string
-): { ok: true } | { error: string; status: number } {
-  const store = ensureStoreLoaded();
-  const user = store.users.find((u) => u.id === userId);
+): Promise<{ ok: true } | { error: string; status: number }> {
+  const user = await getStoredUserById(userId);
   if (!user) return { error: 'User not found.', status: 404 };
   if (!currentPassword || !verifyPassword(currentPassword, user.salt, user.passwordHash)) {
     return { error: 'Current password is incorrect.', status: 401 };
@@ -1208,26 +2041,41 @@ export function updateUserPassword(
     return { error: 'New password must be 6 to 128 characters.', status: 400 };
   }
   const { hash, salt } = hashPassword(newPassword);
+
+  if (isPostgresActive()) {
+    await repoUpdateUserVersioned(userId, { passwordHash: hash, salt }, user.version);
+    await revokeAllUserSessions(userId);
+    await appendAudit(user.email, 'PASSWORD_CHANGED', 'Updated account password', user.email);
+    return { ok: true };
+  }
+
   user.passwordHash = hash;
   user.salt = salt;
-  recordAudit(user.email, 'PASSWORD_CHANGED', 'Updated account password', user.email);
-  saveStore();
+  await revokeAllUserSessions(userId);
+  await appendAudit(user.email, 'PASSWORD_CHANGED', 'Updated account password', user.email);
+  saveDevStore();
   return { ok: true };
 }
 
-export function beginTwoFactorSetup(
+export async function beginTwoFactorSetup(
   userId: string
-): { secret: string; otpauthUri: string; issuer: string } | { error: string; status: number } {
-  const store = ensureStoreLoaded();
-  if (store.platformSettings.twoFactorAuthEnabled === false) {
+): Promise<{ secret: string; otpauthUri: string; issuer: string } | { error: string; status: number }> {
+  const settings = await getPlatformSettings();
+  if (settings.twoFactorAuthEnabled === false) {
     return { error: 'Two-factor authentication is currently disabled by Super Admin.', status: 403 };
   }
-  const user = store.users.find((u) => u.id === userId);
+  const user = await getStoredUserById(userId);
   if (!user) return { error: 'User not found.', status: 404 };
-  const issuer = store.platformSettings.websiteSettings?.platformName || 'A2U';
+  const issuer = settings.websiteSettings?.platformName || 'A2U';
   const secret = generateTotpSecret();
-  user.pendingTotpSecretEncrypted = sealUserSecret(secret);
-  saveStore();
+  const pending = sealUserSecret(secret);
+
+  if (isPostgresActive()) {
+    await repoUpdateUserVersioned(userId, { pendingTotpSecretEncrypted: pending }, user.version);
+  } else {
+    user.pendingTotpSecretEncrypted = pending;
+    saveDevStore();
+  }
   return {
     secret,
     issuer,
@@ -1235,12 +2083,11 @@ export function beginTwoFactorSetup(
   };
 }
 
-export function confirmTwoFactorSetup(
+export async function confirmTwoFactorSetup(
   userId: string,
   code: string
-): { user: PublicUser; recoveryCodes: string[] } | { error: string; status: number } {
-  const store = ensureStoreLoaded();
-  const user = store.users.find((u) => u.id === userId);
+): Promise<{ user: PublicUser; recoveryCodes: string[] } | { error: string; status: number }> {
+  const user = await getStoredUserById(userId);
   if (!user) return { error: 'User not found.', status: 404 };
   if (!user.pendingTotpSecretEncrypted) {
     return { error: 'No pending authenticator setup found. Generate a new setup key first.', status: 400 };
@@ -1250,39 +2097,79 @@ export function confirmTwoFactorSetup(
     return { error: 'Invalid 6-digit code from your authenticator app.', status: 400 };
   }
   const recoveryCodes = generateRecoveryCodes(6);
-  user.totpSecretEncrypted = user.pendingTotpSecretEncrypted;
-  delete user.pendingTotpSecretEncrypted;
-  user.twoFactorEnabled = true;
-  user.recoveryCodeHashes = recoveryCodes.map(hashRecoveryCode);
-  recordAudit(user.email, '2FA_ENABLED', 'Enabled TOTP two-factor authenticator', user.email);
-  saveStore();
-  return { user: toPublicUser(user), recoveryCodes };
+  const hashes = recoveryCodes.map(hashRecoveryCode);
+
+  let updated: StoredUser;
+  if (isPostgresActive()) {
+    const row = await repoUpdateUserVersioned(
+      userId,
+      {
+        totpSecretEncrypted: user.pendingTotpSecretEncrypted,
+        pendingTotpSecretEncrypted: undefined,
+        twoFactorEnabled: true,
+        recoveryCodeHashes: hashes,
+      },
+      user.version
+    );
+    if (!row) return { error: 'User not found.', status: 404 };
+    updated = row;
+    await appendAudit(user.email, '2FA_ENABLED', 'Enabled TOTP two-factor authenticator', user.email);
+  } else {
+    user.totpSecretEncrypted = user.pendingTotpSecretEncrypted;
+    delete user.pendingTotpSecretEncrypted;
+    user.twoFactorEnabled = true;
+    user.recoveryCodeHashes = hashes;
+    await appendAudit(user.email, '2FA_ENABLED', 'Enabled TOTP two-factor authenticator', user.email);
+    saveDevStore();
+    updated = user;
+  }
+
+  const [plans, orders] = await Promise.all([getUsagePlans(), getBillingOrders(userId)]);
+  return { user: toPublicUserWithPlan(updated, plans, orders), recoveryCodes };
 }
 
-export function disableTwoFactor(
+export async function disableTwoFactor(
   userId: string,
   verification: { password?: string; code?: string }
-): { user: PublicUser } | { error: string; status: number } {
-  const store = ensureStoreLoaded();
-  const user = store.users.find((u) => u.id === userId);
+): Promise<{ user: PublicUser } | { error: string; status: number }> {
+  const user = await getStoredUserById(userId);
   if (!user) return { error: 'User not found.', status: 404 };
   const validPassword = verification.password ? verifyPassword(verification.password, user.salt, user.passwordHash) : false;
-  const validCode = verification.code ? verifyUserTotpOrRecovery(userId, verification.code) : false;
+  const validCode = verification.code ? await verifyUserTotpOrRecovery(userId, verification.code) : false;
   if (!validPassword && !validCode) {
     return { error: 'Enter your current password or a valid 6-digit authenticator code.', status: 401 };
   }
-  user.twoFactorEnabled = false;
-  delete user.totpSecretEncrypted;
-  delete user.pendingTotpSecretEncrypted;
-  delete user.recoveryCodeHashes;
-  recordAudit(user.email, '2FA_DISABLED', 'Disabled TOTP two-factor authenticator', user.email);
-  saveStore();
-  return { user: toPublicUser(user) };
+
+  let updated: StoredUser;
+  if (isPostgresActive()) {
+    const row = await repoUpdateUserVersioned(
+      userId,
+      {
+        twoFactorEnabled: false,
+        totpSecretEncrypted: undefined,
+        pendingTotpSecretEncrypted: undefined,
+        recoveryCodeHashes: [],
+      }
+    );
+    if (!row) return { error: 'User not found.', status: 404 };
+    updated = row;
+    await appendAudit(user.email, '2FA_DISABLED', 'Disabled TOTP two-factor authenticator', user.email);
+  } else {
+    user.twoFactorEnabled = false;
+    delete user.totpSecretEncrypted;
+    delete user.pendingTotpSecretEncrypted;
+    delete user.recoveryCodeHashes;
+    await appendAudit(user.email, '2FA_DISABLED', 'Disabled TOTP two-factor authenticator', user.email);
+    saveDevStore();
+    updated = user;
+  }
+
+  const [plans, orders] = await Promise.all([getUsagePlans(), getBillingOrders(userId)]);
+  return { user: toPublicUserWithPlan(updated, plans, orders) };
 }
 
-export function verifyUserTotpOrRecovery(userId: string, rawCode: string): boolean {
-  const store = ensureStoreLoaded();
-  const user = store.users.find((u) => u.id === userId);
+export async function verifyUserTotpOrRecovery(userId: string, rawCode: string): Promise<boolean> {
+  const user = await getStoredUserById(userId);
   if (!user || !user.twoFactorEnabled || !user.totpSecretEncrypted) return false;
   const secret = openUserSecret(user.totpSecretEncrypted);
   if (secret && verifyTotpCode(secret, rawCode)) return true;
@@ -1291,288 +2178,403 @@ export function verifyUserTotpOrRecovery(userId: string, rawCode: string): boole
   const candidateHash = hashRecoveryCode(rawCode);
   const idx = hashes.findIndex((h) => h === candidateHash);
   if (idx !== -1) {
-    user.recoveryCodeHashes = hashes.filter((_, i) => i !== idx);
-    recordAudit(user.email, '2FA_RECOVERY_USED', 'Used one-time recovery code to sign in', user.email);
-    saveStore();
+    const remaining = hashes.filter((_, i) => i !== idx);
+    if (isPostgresActive()) {
+      await repoUpdateUserVersioned(userId, { recoveryCodeHashes: remaining }, user.version);
+    } else {
+      user.recoveryCodeHashes = remaining;
+      saveDevStore();
+    }
+    await appendAudit(user.email, '2FA_RECOVERY_USED', 'Used one-time recovery code to sign in', user.email);
     return true;
   }
   return false;
 }
 
-export function getSmsVerificationAdminState(): SmsVerificationConfig {
-  const base = ensureStoreLoaded().platformSettings.smsVerification ?? defaultSmsVerificationConfig();
-  return {
-    ...base,
-    hasVerifyMnKey: Boolean(process.env.VERIFY_MN_API_KEY?.trim()),
-    hasTwilioCredentials: Boolean(
-      process.env.TWILIO_ACCOUNT_SID?.trim() &&
-        process.env.TWILIO_AUTH_TOKEN?.trim() &&
-        (base.twilioVerifyServiceSid?.trim() ||
-          process.env.TWILIO_VERIFY_SERVICE_SID?.trim() ||
-          process.env.TWILIO_FROM_PHONE?.trim())
-    ),
-  };
-}
-
-export function getSupportEmailAdminState(): SupportEmailNotificationConfig {
-  const base =
-    ensureStoreLoaded().platformSettings.supportEmailNotification ?? defaultSupportEmailConfig();
-  return {
-    ...defaultSupportEmailConfig(),
-    ...base,
-    hasSmtpPassword: Boolean(process.env.SUPPORT_SMTP_PASS?.trim()),
-  };
-}
-
-export function getSuperAdminEmails(): string[] {
-  const store = ensureStoreLoaded();
-  return store.users
-    .filter((u) => u.role === 'super_admin' && u.status !== 'suspended' && u.email)
-    .map((u) => u.email.trim().toLowerCase());
-}
-
-export function getPublicPlatformConfig() {
-  const store = ensureStoreLoaded();
-  const s = store.platformSettings;
-  const sms = s.smsVerification ?? defaultSmsVerificationConfig();
-  return {
-    hasSuperAdmin: store.users.some((u) => u.role === 'super_admin'),
-    settings: {
-      registrationEnabled: s.registrationEnabled,
-      defaultLanguage: s.defaultLanguage,
-      supportedLanguages: getWorkspaceLanguages(),
-      enabledCategories: s.enabledCategories,
-      disabledConnectorTypes: s.disabledConnectorTypes ?? [],
-      aiErrorFixerEnabled: s.aiErrorFixerEnabled,
-      aiWorkflowBuilderEnabled: s.aiWorkflowBuilderEnabled !== false,
-      twoFactorAuthEnabled: s.twoFactorAuthEnabled !== false,
-      codeNodeEnabled: s.codeNodeEnabled !== false,
-      ssrfProtectionEnabled: s.ssrfProtectionEnabled !== false,
-      strictWebhookSecretEnabled: Boolean(s.strictWebhookSecretEnabled),
-      manualRunsEnabled: s.manualRunsEnabled,
-      httpProxyEnabled: s.httpProxyEnabled,
-      insightsCsvEnabled: s.insightsCsvEnabled,
-      websiteSettings: s.websiteSettings ?? defaultWebsiteSettings(),
-      smsVerification: {
-        enabled: sms.enabled,
-        provider: sms.provider,
-        requireOnRegister: sms.requireOnRegister,
-        requireOnLogin: sms.requireOnLogin,
-      },
-    },
-  };
-}
-
-export function claimSuperAdminAccess(
+export async function claimSuperAdminAccess(
   userId: string,
-  passcode?: string
-): { user: PublicUser; token: string } | { error: string; status: number } {
-  const store = ensureStoreLoaded();
-  const user = store.users.find((u) => u.id === userId);
+  passcode?: string,
+  meta?: { userAgent?: string; ipAddress?: string }
+): Promise<{ user: PublicUser; token: string } | { error: string; status: number }> {
+  const user = await getStoredUserById(userId);
   if (!user) return { error: 'User not found.', status: 404 };
 
-  const hasSuperAdmin = store.users.some((u) => u.role === 'super_admin');
-  const envPasscode = (process.env.ADMIN_PASSCODE || '').trim();
-
-  if (envPasscode) {
-    const provided = Buffer.from(String(passcode || ''));
-    const expected = Buffer.from(envPasscode);
-    if (provided.length !== expected.length || !crypto.timingSafeEqual(provided, expected)) {
-      return { error: 'Invalid Super Admin passcode.', status: 403 };
-    }
-  } else if (hasSuperAdmin && user.role !== 'super_admin') {
-    return { error: 'A Super Admin has already been claimed for this workspace.', status: 403 };
+  const bootstrapToken = (process.env.ADMIN_BOOTSTRAP_TOKEN || process.env.ADMIN_PASSCODE || '').trim();
+  if (process.env.NODE_ENV === 'production' && !bootstrapToken) {
+    return {
+      error: 'Super Admin bootstrap requires ADMIN_BOOTSTRAP_TOKEN to be configured on the server.',
+      status: 403,
+    };
   }
 
-  user.role = 'super_admin';
-  delete user.plan;
-  delete user.customLimits;
-  recordAudit(user.email, 'SUPER_ADMIN_CLAIMED', 'User elevated to Super Admin', user.email);
-  saveStore();
-  const publicUser = toPublicUser(user);
-  return { user: publicUser, token: createSessionToken(publicUser) };
+  if (bootstrapToken) {
+    const provided = Buffer.from(String(passcode || ''));
+    const expected = Buffer.from(bootstrapToken);
+    if (provided.length !== expected.length || !crypto.timingSafeEqual(provided, expected)) {
+      return { error: 'Invalid Super Admin bootstrap token.', status: 403 };
+    }
+  } else {
+    const superAdminCount = isPostgresActive()
+      ? await repoCountSuperAdmins()
+      : ensureDevStoreLoaded().users.filter((u) => u.role === 'super_admin').length;
+    if (superAdminCount > 0 && user.role !== 'super_admin') {
+      return { error: 'A Super Admin has already been claimed for this workspace.', status: 403 };
+    }
+  }
+
+  let promoted: StoredUser;
+  if (isPostgresActive()) {
+    const res = await repoBootstrapSuperAdmin(userId, {
+      id: `aud_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      timestamp: new Date().toISOString(),
+      actorEmail: user.email,
+      action: 'SUPER_ADMIN_CLAIMED',
+      target: user.email,
+      details: 'User elevated to Super Admin',
+    });
+    if (!res.ok) {
+      return {
+        error: res.reason === 'not_found' ? 'User not found.' : 'A Super Admin already exists for this platform.',
+        status: res.reason === 'not_found' ? 404 : 403,
+      };
+    }
+    promoted = res.user;
+  } else {
+    const store = ensureDevStoreLoaded();
+    if (store.users.some((u) => u.role === 'super_admin' && u.id !== userId)) {
+      return { error: 'A Super Admin has already been claimed for this workspace.', status: 403 };
+    }
+    user.role = 'super_admin';
+    delete user.plan;
+    delete user.customLimits;
+    await appendAudit(user.email, 'SUPER_ADMIN_CLAIMED', 'User elevated to Super Admin', user.email);
+    saveDevStore();
+    promoted = user;
+  }
+
+  const publicUser = toPublicUserWithPlan(promoted, [], []);
+  const token = await createSessionToken(publicUser, meta);
+  return { user: publicUser, token };
 }
 
-export function getPlatformSettings(): PlatformModuleSettings {
-  return ensureStoreLoaded().platformSettings;
-}
+// ---------------- Plans, Languages & Platform Settings Mutations ----------------
 
-function mergeCatalog<T>(builtIn: T[], overrides: T[] = [], removed: string[] = [], getId: (item: T) => string): T[] {
-  const items = new Map(builtIn.map((item) => [getId(item), item]));
-  overrides.forEach((item) => items.set(getId(item), item));
-  return [...items.values()].filter((item) => !removed.includes(getId(item)));
-}
-
-export function getUsagePlans(): UsagePlanDefinition[] {
-  const settings = getPlatformSettings();
-  return mergeCatalog(USAGE_PLAN_CATALOG, settings.customPlans, settings.removedPlanIds, ({ id }) => id);
-}
-
-function getDefaultPlan(): UsagePlanDefinition {
-  const plans = getUsagePlans();
-  return plans.find(({ id, monthlyPriceUsd }) => id === 'free' && monthlyPriceUsd === 0) ??
-    plans.find(({ monthlyPriceUsd }) => monthlyPriceUsd === 0) ?? USAGE_PLAN_CATALOG[0];
-}
-
-function getAccountPlan(user?: StoredUser): UsagePlanDefinition {
-  return getLocalTestPlan(user?.id) ?? getPaidAccess(user)?.plan ?? getUsagePlans().find(({ id }) => id === user?.plan) ?? getDefaultPlan();
-}
-
-export function setLocalTestPlan(userId: string, planId: unknown) {
+export async function setLocalTestPlan(userId: string, planId: unknown) {
   if (!isLocalPlanTesting()) return { error: 'Local plan testing is unavailable.', status: 404 };
-  const user = ensureStoreLoaded().users.find(({ id }) => id === userId);
-  if (!user || user.role === 'super_admin') return { error: 'Sign in with a Member account to test plan limits.', status: 403 };
+  const user = await getStoredUserById(userId);
+  if (!user || user.role === 'super_admin') {
+    return { error: 'Sign in with a Member account to test plan limits.', status: 403 };
+  }
+  const plans = await getUsagePlans();
   if (planId === null) localTestPlans.delete(userId);
   else {
-    const plan = getUsagePlans().find(({ id }) => id === planId);
+    const plan = plans.find(({ id }) => id === planId);
     if (!plan) return { error: 'Choose an available usage plan.', status: 400 };
     localTestPlans.set(userId, plan.id);
   }
-  return { plan: getAccountPlan(user), limits: getUserEffectiveLimits(user).limits, testing: planId !== null };
+  const orders = await getBillingOrders(userId);
+  const eff = computeEffectivePlanAndLimits(user, plans, orders);
+  return { plan: eff.planDef, limits: eff.limits, testing: planId !== null };
 }
 
-export function chooseFreePlan(userId: string, planId: unknown) {
-  const user = ensureStoreLoaded().users.find(({ id }) => id === userId);
-  const plan = getUsagePlans().find(({ id, monthlyPriceUsd }) => id === planId && monthlyPriceUsd === 0);
-  if (!user || user.role === 'super_admin') return { error: 'This account does not need a usage plan.', status: 403 };
-  if (!plan) return { error: 'Select a free usage plan.', status: 400 };
-  const previous = user.plan;
-  const previousLimits = user.customLimits;
-  user.plan = plan.id;
-  delete user.customLimits;
-  if (!saveStore()) {
-    user.plan = previous;
-    user.customLimits = previousLimits;
-    return { error: 'Could not save the free plan.', status: 503 };
+export async function chooseFreePlan(userId: string, planId: unknown) {
+  const [user, plans, orders] = await Promise.all([
+    getStoredUserById(userId),
+    getUsagePlans(),
+    getBillingOrders(userId),
+  ]);
+  const plan = plans.find(({ id, monthlyPriceUsd }) => id === planId && monthlyPriceUsd === 0);
+  if (!user || user.role === 'super_admin') {
+    return { error: 'This account does not need a usage plan.', status: 403 };
   }
-  return { plan: plan.name, startsAfter: getPaidAccess(user)?.accessExpiresAt };
+  if (!plan) return { error: 'Select a free usage plan.', status: 400 };
+
+  if (isPostgresActive()) {
+    await repoUpdateUserVersioned(userId, { plan: plan.id, customLimits: undefined }, user.version);
+  } else {
+    const previous = user.plan;
+    const previousLimits = user.customLimits;
+    user.plan = plan.id;
+    delete user.customLimits;
+    if (!saveDevStore()) {
+      user.plan = previous;
+      user.customLimits = previousLimits;
+      return { error: 'Could not save the free plan.', status: 503 };
+    }
+  }
+  return { plan: plan.name, startsAfter: findPaidAccessOrder(orders)?.accessExpiresAt };
 }
 
-export function savePreferredLocale(userId: string, locale: unknown): boolean {
-  const user = ensureStoreLoaded().users.find(({ id }) => id === userId);
-  if (!user || !getWorkspaceLanguages().some(({ code }) => code === locale)) return false;
+export async function savePreferredLocale(userId: string, locale: unknown): Promise<boolean> {
+  const [user, languages] = await Promise.all([getStoredUserById(userId), getWorkspaceLanguages()]);
+  if (!user || !languages.some(({ code }) => code === locale)) return false;
+
+  if (isPostgresActive()) {
+    await repoUpdateUserVersioned(userId, { preferredLocale: String(locale) }, user.version);
+    return true;
+  }
   user.preferredLocale = String(locale);
-  saveStore();
+  saveDevStore();
   return true;
 }
 
-export function getWorkspaceLanguages(): WorkspaceLanguage[] {
-  const settings = getPlatformSettings();
-  return mergeCatalog(LANGUAGE_OPTIONS, settings.customLanguages, settings.removedLanguageCodes, ({ code }) => code);
-}
-
-export function saveUsagePlan(actorEmail: string, input: Partial<UsagePlanDefinition>) {
+export async function saveUsagePlan(actorEmail: string, input: Partial<UsagePlanDefinition>) {
   const { id, name, audience, description, monthlyPriceUsd, priceMnt, yearlyEnabled, yearlyDiscountPercent, limits, supportTier = 'standard' } = input;
   if (!['none', 'standard', 'priority'].includes(supportTier)) return { error: 'Choose a valid support tier.' };
   if (typeof id !== 'string' || !/^[a-z][a-z0-9-]{1,31}$/.test(id)) {
     return { error: 'Choose a plan ID using 2–32 lowercase letters, digits or hyphens.' };
   }
-  if (typeof name !== 'string' || !name.trim() || name.length > 80 ||
-      typeof audience !== 'string' || audience.length > 120 ||
-      typeof description !== 'string' || description.length > 500 ||
-      typeof monthlyPriceUsd !== 'number' || !Number.isFinite(monthlyPriceUsd) ||
-      monthlyPriceUsd < 0 || monthlyPriceUsd > 1000000 || Math.round(monthlyPriceUsd * 100) / 100 !== monthlyPriceUsd) {
+  if (
+    typeof name !== 'string' ||
+    !name.trim() ||
+    name.length > 80 ||
+    typeof audience !== 'string' ||
+    audience.length > 120 ||
+    typeof description !== 'string' ||
+    description.length > 500 ||
+    typeof monthlyPriceUsd !== 'number' ||
+    !Number.isFinite(monthlyPriceUsd) ||
+    monthlyPriceUsd < 0 ||
+    monthlyPriceUsd > 1000000 ||
+    Math.round(monthlyPriceUsd * 100) / 100 !== monthlyPriceUsd
+  ) {
     return { error: 'Enter a valid name, audience, description and monthly price.' };
   }
-  if ((yearlyEnabled !== undefined && typeof yearlyEnabled !== 'boolean') ||
-      (yearlyDiscountPercent !== undefined && (!Number.isInteger(yearlyDiscountPercent) || yearlyDiscountPercent < 0 || yearlyDiscountPercent > MAX_YEARLY_DISCOUNT))) {
+  if (
+    (yearlyEnabled !== undefined && typeof yearlyEnabled !== 'boolean') ||
+    (yearlyDiscountPercent !== undefined &&
+      (!Number.isInteger(yearlyDiscountPercent) || yearlyDiscountPercent < 0 || yearlyDiscountPercent > MAX_YEARLY_DISCOUNT))
+  ) {
     return { error: `Enter a yearly discount between 0 and ${MAX_YEARLY_DISCOUNT}%.` };
   }
   if (priceMnt !== undefined && (!Number.isSafeInteger(priceMnt) || priceMnt < 10 || priceMnt > 1000000000 || monthlyPriceUsd === 0)) {
     return { error: 'Set a whole MNT price of at least ₮10 on a paid plan, or leave it blank.' };
   }
-  if (!limits || !(['maxWorkflows', 'maxPublishedWorkflows', 'dailyExecutionsLimit',
-      'dailyAiRequestsLimit', 'monthlyAiTokensLimit', 'minScheduleIntervalSeconds'] as const)
-      .every((key) => Number.isSafeInteger(limits[key]) && limits[key] >= (key === 'minScheduleIntervalSeconds' ? 10 : 1)) ||
-      limits.maxPublishedWorkflows > limits.maxWorkflows) {
-    return { error: 'Enter positive whole limits, at least 10 seconds between runs, and no more published than total workflows.' };
+  if (
+    !limits ||
+    !(['maxWorkflows', 'maxPublishedWorkflows', 'dailyExecutionsLimit', 'dailyAiRequestsLimit', 'monthlyAiTokensLimit', 'minScheduleIntervalSeconds'] as const).every(
+      (key) => Number.isSafeInteger(limits[key]) && limits[key] >= (key === 'minScheduleIntervalSeconds' ? 10 : 1)
+    ) ||
+    limits.maxPublishedWorkflows > limits.maxWorkflows
+  ) {
+    return {
+      error: 'Enter positive whole limits, at least 10 seconds between runs, and no more published than total workflows.',
+    };
   }
-  const plan = { id, name: name.trim(), audience: audience.trim(), description: description.trim(), monthlyPriceUsd, priceMnt, yearlyEnabled, yearlyDiscountPercent, supportTier, limits: resolvePlanLimits('free', limits) };
-  const settings = getPlatformSettings();
-  settings.customPlans = [...(settings.customPlans ?? []).filter((entry) => entry.id !== id), plan];
-  settings.removedPlanIds = settings.removedPlanIds?.filter((removed) => removed !== id);
-  settings.updatedAt = new Date().toISOString();
-  recordAudit(actorEmail, 'USAGE_PLAN_SAVED', `Saved usage plan ${plan.name}`, id);
-  saveStore();
-  return { plan, settings };
+
+  const plan: UsagePlanDefinition = {
+    id,
+    name: name.trim(),
+    audience: audience.trim(),
+    description: description.trim(),
+    monthlyPriceUsd,
+    priceMnt,
+    yearlyEnabled,
+    yearlyDiscountPercent,
+    supportTier,
+    limits: resolvePlanLimits('free', limits),
+  };
+
+  const settings = await getPlatformSettings();
+  const nextSettings: PlatformModuleSettings = {
+    ...settings,
+    customPlans: [...(settings.customPlans ?? []).filter((entry) => entry.id !== id), plan],
+    removedPlanIds: settings.removedPlanIds?.filter((removed) => removed !== id),
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (isPostgresActive()) {
+    await repoSavePlatformState(
+      { platformSettings: nextSettings as unknown as Record<string, unknown> },
+      {
+        id: `aud_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        timestamp: new Date().toISOString(),
+        actorEmail,
+        action: 'USAGE_PLAN_SAVED',
+        target: id,
+        details: `Saved usage plan ${plan.name}`,
+      }
+    );
+  } else {
+    const store = ensureDevStoreLoaded();
+    store.platformSettings = nextSettings;
+    await appendAudit(actorEmail, 'USAGE_PLAN_SAVED', `Saved usage plan ${plan.name}`, id);
+    saveDevStore();
+  }
+  return { plan, settings: nextSettings };
 }
 
-export function removeUsagePlan(actorEmail: string, id: string, replacementId: unknown) {
-  const remaining = getUsagePlans().filter((plan) => plan.id !== id);
-  if (!getUsagePlans().some((plan) => plan.id === id)) return { error: 'Plan not found.', status: 404 };
+export async function removeUsagePlan(actorEmail: string, id: string, replacementId: unknown) {
+  const plans = await getUsagePlans();
+  const remaining = plans.filter((plan) => plan.id !== id);
+  if (!plans.some((plan) => plan.id === id)) return { error: 'Plan not found.', status: 404 };
   if (remaining.length === 0) return { error: 'Keep at least one usage plan.', status: 409 };
-  const store = ensureStoreLoaded();
-  const assigned = store.users.filter((user) => user.role !== 'super_admin' && (user.plan ?? getDefaultPlan().id) === id);
+
+  const defaultPlanId = resolveDefaultPlan(plans).id;
+  const users = isPostgresActive() ? await repoListUsers() : ensureDevStoreLoaded().users;
+  const assigned = users.filter((user) => user.role !== 'super_admin' && (user.plan ?? defaultPlanId) === id);
   const replacement = remaining.find((plan) => plan.id === replacementId);
-  if (assigned.length && !replacement) return { error: 'Choose a replacement plan for assigned users.', status: 409 };
-  if (replacement) assigned.forEach((user) => { user.plan = replacement.id; });
-  const settings = store.platformSettings;
-  settings.customPlans = settings.customPlans?.filter((plan) => plan.id !== id);
-  settings.removedPlanIds = [...(settings.removedPlanIds ?? []), id];
-  settings.updatedAt = new Date().toISOString();
-  recordAudit(actorEmail, 'USAGE_PLAN_REMOVED', `Removed ${id}; reassigned ${assigned.length} user(s)`, id);
-  saveStore();
-  return { settings };
+  if (assigned.length && !replacement) {
+    return { error: 'Choose a replacement plan for assigned users.', status: 409 };
+  }
+
+  const settings = await getPlatformSettings();
+  const nextSettings: PlatformModuleSettings = {
+    ...settings,
+    customPlans: settings.customPlans?.filter((plan) => plan.id !== id),
+    removedPlanIds: [...(settings.removedPlanIds ?? []), id],
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (isPostgresActive()) {
+    if (replacement && assigned.length > 0) {
+      await repoReassignPlanUsers(id, replacement.id, defaultPlanId);
+    }
+    await repoSavePlatformState(
+      { platformSettings: nextSettings as unknown as Record<string, unknown> },
+      {
+        id: `aud_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        timestamp: new Date().toISOString(),
+        actorEmail,
+        action: 'USAGE_PLAN_REMOVED',
+        target: id,
+        details: `Removed ${id}; reassigned ${assigned.length} user(s)`,
+      }
+    );
+  } else {
+    if (replacement) assigned.forEach((user) => { user.plan = replacement.id; });
+    const store = ensureDevStoreLoaded();
+    store.platformSettings = nextSettings;
+    await appendAudit(actorEmail, 'USAGE_PLAN_REMOVED', `Removed ${id}; reassigned ${assigned.length} user(s)`, id);
+    saveDevStore();
+  }
+  return { settings: nextSettings };
 }
 
 export const WORKSPACE_LANGUAGE_CODE = /^[a-z]{2,3}(?:-[a-z0-9]{2,8}){0,2}$/;
 
-export function saveWorkspaceLanguage(actorEmail: string, input: Partial<WorkspaceLanguage>) {
+export async function saveWorkspaceLanguage(actorEmail: string, input: Partial<WorkspaceLanguage>) {
   const { code, englishName, nativeName, translations } = input;
   if (typeof code !== 'string' || !WORKSPACE_LANGUAGE_CODE.test(code)) {
     return { error: 'Choose a language code such as ja or pt-br.' };
   }
-  if (typeof englishName !== 'string' || !englishName.trim() || englishName.length > 80 ||
-      typeof nativeName !== 'string' || !nativeName.trim() || nativeName.length > 80) {
+  if (
+    typeof englishName !== 'string' ||
+    !englishName.trim() ||
+    englishName.length > 80 ||
+    typeof nativeName !== 'string' ||
+    !nativeName.trim() ||
+    nativeName.length > 80
+  ) {
     return { error: 'Enter the English and native names of the language.' };
   }
-  if (translations && (typeof translations !== 'object' || Array.isArray(translations) ||
-      Object.entries(translations).some(([key, value]) => !Object.hasOwn(STATIC_TRANSLATIONS.en, key) ||
-        typeof value !== 'string' || !value.trim() || value.length > 1200))) {
+  if (
+    translations &&
+    (typeof translations !== 'object' ||
+      Array.isArray(translations) ||
+      Object.entries(translations).some(
+        ([key, value]) =>
+          !Object.hasOwn(STATIC_TRANSLATIONS.en, key) ||
+          typeof value !== 'string' ||
+          !value.trim() ||
+          value.length > 1200
+      ))
+  ) {
     return { error: 'Use existing interface translation keys and non-empty text values of up to 1,200 characters.' };
   }
-  const language = { code, englishName: englishName.trim(), nativeName: nativeName.trim(), short: code.toUpperCase(), translations };
-  const settings = getPlatformSettings();
-  settings.customLanguages = [...(settings.customLanguages ?? []).filter((entry) => entry.code !== code), language];
-  settings.removedLanguageCodes = settings.removedLanguageCodes?.filter((removed) => removed !== code);
-  settings.updatedAt = new Date().toISOString();
-  recordAudit(actorEmail, 'LANGUAGE_SAVED', `Saved language ${language.englishName}`, code);
-  saveStore();
-  return { language, settings };
+
+  const language: WorkspaceLanguage = {
+    code,
+    englishName: englishName.trim(),
+    nativeName: nativeName.trim(),
+    short: code.toUpperCase(),
+    translations,
+  };
+  const settings = await getPlatformSettings();
+  const nextSettings: PlatformModuleSettings = {
+    ...settings,
+    customLanguages: [...(settings.customLanguages ?? []).filter((entry) => entry.code !== code), language],
+    removedLanguageCodes: settings.removedLanguageCodes?.filter((removed) => removed !== code),
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (isPostgresActive()) {
+    await repoSavePlatformState(
+      { platformSettings: nextSettings as unknown as Record<string, unknown> },
+      {
+        id: `aud_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        timestamp: new Date().toISOString(),
+        actorEmail,
+        action: 'LANGUAGE_SAVED',
+        target: code,
+        details: `Saved language ${language.englishName}`,
+      }
+    );
+  } else {
+    const store = ensureDevStoreLoaded();
+    store.platformSettings = nextSettings;
+    await appendAudit(actorEmail, 'LANGUAGE_SAVED', `Saved language ${language.englishName}`, code);
+    saveDevStore();
+  }
+  return { language, settings: nextSettings };
 }
 
-export function removeWorkspaceLanguage(actorEmail: string, code: string) {
-  const languages = getWorkspaceLanguages();
+export async function removeWorkspaceLanguage(actorEmail: string, code: string) {
+  const languages = await getWorkspaceLanguages();
   if (!languages.some((language) => language.code === code)) return { error: 'Language not found.', status: 404 };
   const remaining = languages.filter((language) => language.code !== code);
   if (remaining.length === 0) return { error: 'Keep at least one workspace language.', status: 409 };
-  const store = ensureStoreLoaded();
-  const settings = store.platformSettings;
-  settings.customLanguages = settings.customLanguages?.filter((language) => language.code !== code);
-  settings.removedLanguageCodes = [...(settings.removedLanguageCodes ?? []), code];
-  if (settings.defaultLanguage === code) settings.defaultLanguage = remaining[0].code;
-  store.users.forEach((user) => {
-    if (user.preferredLocale === code) user.preferredLocale = settings.defaultLanguage;
-  });
-  settings.updatedAt = new Date().toISOString();
-  recordAudit(actorEmail, 'LANGUAGE_REMOVED', `Removed language ${code}`, code);
-  saveStore();
-  return { settings };
+
+  const settings = await getPlatformSettings();
+  const nextDefaultLang = settings.defaultLanguage === code ? remaining[0].code : settings.defaultLanguage;
+  const nextSettings: PlatformModuleSettings = {
+    ...settings,
+    customLanguages: settings.customLanguages?.filter((language) => language.code !== code),
+    removedLanguageCodes: [...(settings.removedLanguageCodes ?? []), code],
+    defaultLanguage: nextDefaultLang,
+    updatedAt: new Date().toISOString(),
+  };
+
+  if (isPostgresActive()) {
+    await repoReassignLanguageUsers(code, nextDefaultLang);
+    await repoSavePlatformState(
+      { platformSettings: nextSettings as unknown as Record<string, unknown> },
+      {
+        id: `aud_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        timestamp: new Date().toISOString(),
+        actorEmail,
+        action: 'LANGUAGE_REMOVED',
+        target: code,
+        details: `Removed language ${code}`,
+      }
+    );
+  } else {
+    const store = ensureDevStoreLoaded();
+    store.platformSettings = nextSettings;
+    store.users.forEach((user) => {
+      if (user.preferredLocale === code) user.preferredLocale = nextDefaultLang;
+    });
+    await appendAudit(actorEmail, 'LANGUAGE_REMOVED', `Removed language ${code}`, code);
+    saveDevStore();
+  }
+  return { settings: nextSettings };
 }
 
-export function updatePlatformSettings(
+export async function updatePlatformSettings(
   actorEmail: string,
   patch: Partial<PlatformModuleSettings>
-): PlatformModuleSettings {
-  const store = ensureStoreLoaded();
-  const current = store.platformSettings;
+): Promise<PlatformModuleSettings> {
+  const [current, languages] = await Promise.all([getPlatformSettings(), getWorkspaceLanguages()]);
 
   let nextDisabledConnectors = current.disabledConnectorTypes ?? [];
   if (Array.isArray(patch.disabledConnectorTypes)) {
-    nextDisabledConnectors = [...new Set(
-      patch.disabledConnectorTypes
-        .filter((t): t is string => typeof t === 'string' && Boolean(NODE_CATALOG_MAP[t as keyof typeof NODE_CATALOG_MAP]))
-    )];
+    nextDisabledConnectors = [
+      ...new Set(
+        patch.disabledConnectorTypes.filter(
+          (t): t is string => typeof t === 'string' && Boolean(NODE_CATALOG_MAP[t as keyof typeof NODE_CATALOG_MAP])
+        )
+      ),
+    ];
   }
 
   let nextWebsite = current.websiteSettings ?? defaultWebsiteSettings();
@@ -1633,7 +2635,8 @@ export function updatePlatformSettings(
       showCapabilities: typeof w.showCapabilities === 'boolean' ? w.showCapabilities : nextWebsite.showCapabilities,
       showIntegrations: typeof w.showIntegrations === 'boolean' ? w.showIntegrations : nextWebsite.showIntegrations,
       showPlans: typeof w.showPlans === 'boolean' ? w.showPlans : nextWebsite.showPlans,
-      showLanguageSwitcher: typeof w.showLanguageSwitcher === 'boolean' ? w.showLanguageSwitcher : nextWebsite.showLanguageSwitcher,
+      showLanguageSwitcher:
+        typeof w.showLanguageSwitcher === 'boolean' ? w.showLanguageSwitcher : nextWebsite.showLanguageSwitcher,
     };
   }
 
@@ -1664,34 +2667,21 @@ export function updatePlatformSettings(
     nextSupportEmail = {
       enabled: typeof se.enabled === 'boolean' ? se.enabled : nextSupportEmail.enabled,
       recipientEmails:
-        typeof se.recipientEmails === 'string'
-          ? se.recipientEmails.trim().slice(0, 500)
-          : nextSupportEmail.recipientEmails,
+        typeof se.recipientEmails === 'string' ? se.recipientEmails.trim().slice(0, 500) : nextSupportEmail.recipientEmails,
       notifyOnNewTicket:
-        typeof se.notifyOnNewTicket === 'boolean'
-          ? se.notifyOnNewTicket
-          : nextSupportEmail.notifyOnNewTicket,
+        typeof se.notifyOnNewTicket === 'boolean' ? se.notifyOnNewTicket : nextSupportEmail.notifyOnNewTicket,
       notifyOnCustomerReply:
         typeof se.notifyOnCustomerReply === 'boolean'
           ? se.notifyOnCustomerReply
           : nextSupportEmail.notifyOnCustomerReply,
-      smtpHost:
-        typeof se.smtpHost === 'string'
-          ? se.smtpHost.trim().slice(0, 180)
-          : nextSupportEmail.smtpHost,
+      smtpHost: typeof se.smtpHost === 'string' ? se.smtpHost.trim().slice(0, 180) : nextSupportEmail.smtpHost,
       smtpPort:
         Number.isFinite(rawPort) && rawPort >= 1 && rawPort <= 65535
           ? Math.round(rawPort)
           : nextSupportEmail.smtpPort || 587,
       smtpSecure: typeof se.smtpSecure === 'boolean' ? se.smtpSecure : nextSupportEmail.smtpSecure,
-      smtpUser:
-        typeof se.smtpUser === 'string'
-          ? se.smtpUser.trim().slice(0, 180)
-          : nextSupportEmail.smtpUser,
-      fromEmail:
-        typeof se.fromEmail === 'string'
-          ? se.fromEmail.trim().slice(0, 180)
-          : nextSupportEmail.fromEmail,
+      smtpUser: typeof se.smtpUser === 'string' ? se.smtpUser.trim().slice(0, 180) : nextSupportEmail.smtpUser,
+      fromEmail: typeof se.fromEmail === 'string' ? se.fromEmail.trim().slice(0, 180) : nextSupportEmail.fromEmail,
       fromName:
         typeof se.fromName === 'string' && se.fromName.trim()
           ? se.fromName.trim().slice(0, 80)
@@ -1719,7 +2709,10 @@ export function updatePlatformSettings(
   const next: PlatformModuleSettings = {
     ...current,
     ...Object.fromEntries(booleanKeys.filter((k) => typeof patch[k] === 'boolean').map((k) => [k, patch[k]])),
-    ...(patch.defaultLanguage && getWorkspaceLanguages().some(({ code }) => code === patch.defaultLanguage)
+    codeNodeEnabled:
+      Boolean(process.env.A2U_ISOLATED_JS_RUNNER_URL?.trim()) &&
+      (typeof patch.codeNodeEnabled === 'boolean' ? patch.codeNodeEnabled : current.codeNodeEnabled === true),
+    ...(patch.defaultLanguage && languages.some(({ code }) => code === patch.defaultLanguage)
       ? { defaultLanguage: patch.defaultLanguage }
       : {}),
     disabledConnectorTypes: nextDisabledConnectors,
@@ -1728,118 +2721,261 @@ export function updatePlatformSettings(
     supportEmailNotification: nextSupportEmail,
     enabledCategories: {
       ...current.enabledCategories,
-      ...(patch.enabledCategories && typeof patch.enabledCategories === 'object'
-        ? patch.enabledCategories
-        : {}),
+      ...(patch.enabledCategories && typeof patch.enabledCategories === 'object' ? patch.enabledCategories : {}),
     },
     updatedAt: new Date().toISOString(),
   };
-  store.platformSettings = next;
-  recordAudit(actorEmail, 'SETTINGS_UPDATED', 'Updated platform module, branding, or security settings');
-  saveStore();
+
+  if (isPostgresActive()) {
+    await repoSavePlatformState(
+      { platformSettings: next as unknown as Record<string, unknown> },
+      {
+        id: `aud_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        timestamp: new Date().toISOString(),
+        actorEmail,
+        action: 'SETTINGS_UPDATED',
+        details: 'Updated platform module, branding, or security settings',
+      }
+    );
+  } else {
+    const store = ensureDevStoreLoaded();
+    store.platformSettings = next;
+    await appendAudit(actorEmail, 'SETTINGS_UPDATED', 'Updated platform module, branding, or security settings');
+    saveDevStore();
+  }
+
   return {
     ...next,
-    smsVerification: getSmsVerificationAdminState(),
-    supportEmailNotification: getSupportEmailAdminState(),
+    smsVerification: await getSmsVerificationAdminState(),
+    supportEmailNotification: await getSupportEmailAdminState(),
   };
 }
 
-export function getInsightsSummary(requestingUser: PublicUser) {
-  const store = ensureStoreLoaded();
-  const me = store.users.find((u) => u.id === requestingUser.id);
-  const meWs = getOrCreateWorkspace(requestingUser.id);
+// ---------------- Insights & Admin Overview ----------------
+
+export async function getInsightsSummary(requestingUser: PublicUser) {
+  const [storedMe, plans, meOrders, meWs] = await Promise.all([
+    getStoredUserById(requestingUser.id),
+    getUsagePlans(),
+    getBillingOrders(requestingUser.id),
+    getOrCreateWorkspace(requestingUser.id, false),
+  ]);
   const myUsage = ensureUserUsage(meWs);
-  const myEffective = me
-    ? getUserEffectiveLimits(me)
-    : { plan: 'free' as UsagePlanId, limits: resolvePlanLimits('free') };
+  const myEffective = storedMe
+    ? computeEffectivePlanAndLimits(storedMe, plans, meOrders)
+    : { plan: 'free' as UsagePlanId, planDef: resolveDefaultPlan(plans), limits: resolvePlanLimits('free') };
 
   const isSuperAdmin = requestingUser.role === 'super_admin';
-  const visibleUsers = isSuperAdmin ? store.users : store.users.filter(({ id }) => id === requestingUser.id);
-  const creators = visibleUsers.map((u) => {
-    const ws = getOrCreateWorkspace(u.id);
-    const usage = ensureUserUsage(ws);
-    const { plan, limits } = getUserEffectiveLimits(u);
-    const lastExec = ws.executions[0]?.startedAt;
-    const lastWf = ws.workflows.reduce<string | undefined>((latest, wf) => {
-      if (!latest || wf.updatedAt > latest) return wf.updatedAt;
-      return latest;
-    }, undefined);
-    const lastActiveAt =
-      lastExec && lastWf ? (lastExec > lastWf ? lastExec : lastWf) : lastExec || lastWf;
+  const visibleUsers = isSuperAdmin
+    ? isPostgresActive()
+      ? await repoListUsers()
+      : ensureDevStoreLoaded().users
+    : storedMe
+      ? [storedMe]
+      : [];
 
-    return {
-      userId: u.id,
-      name: u.name,
-      email: u.email,
-      role: u.role || 'member',
-      status: isSuspended(u) ? 'suspended' : 'active',
-      plan,
-      limits,
-      usage,
-      workflowCount: ws.workflows.length,
-      publishedCount: ws.workflows.filter((w) => w.active).length,
-      totalExecutions: ws.executions.length,
-      errorCount: ws.executions.filter((e) => e.status === 'error').length,
-      lastActiveAt,
-      createdAt: u.createdAt,
-    };
-  });
+  let pgStats: Awaited<ReturnType<typeof repoGetAdminAggregateStats>> | null = null;
+  let allOrdersByUser = new Map<string, BillingOrder[]>();
+  if (isSuperAdmin && isPostgresActive()) {
+    const [stats, allOrders] = await Promise.all([repoGetAdminAggregateStats(), getBillingOrders()]);
+    pgStats = stats;
+    for (const o of allOrders) {
+      const arr = allOrdersByUser.get(o.userId) ?? [];
+      arr.push(o);
+      allOrdersByUser.set(o.userId, arr);
+    }
+  } else if (isSuperAdmin) {
+    for (const o of ensureDevStoreLoaded().billingOrders) {
+      const arr = allOrdersByUser.get(o.userId) ?? [];
+      arr.push(o);
+      allOrdersByUser.set(o.userId, arr);
+    }
+  }
+
+  const creators = await Promise.all(
+    visibleUsers.map(async (u) => {
+      const uOrders = u.id === requestingUser.id ? meOrders : allOrdersByUser.get(u.id) ?? [];
+      const { plan, limits } = computeEffectivePlanAndLimits(u, plans, uOrders);
+      let workflows: ServerWorkflow[] = [];
+      let executions: ServerExecutionRecord[] = [];
+      let usage = emptyUsageCounters();
+
+      if (u.id === requestingUser.id) {
+        workflows = meWs.workflows;
+        executions = meWs.executions;
+        usage = myUsage;
+      } else if (pgStats) {
+        workflows = (pgStats.workflowsByUser.get(u.id) ?? []) as ServerWorkflow[];
+        executions = (pgStats.executionsByUser.get(u.id) ?? []) as unknown as ServerExecutionRecord[];
+        usage = pgStats.usageByUser.get(u.id) ?? emptyUsageCounters();
+      } else {
+        const ws = await getOrCreateWorkspace(u.id, false);
+        workflows = ws.workflows;
+        executions = ws.executions;
+        usage = ensureUserUsage(ws);
+      }
+
+      const lastExec = executions[0]?.startedAt;
+      const lastWf = workflows.reduce<string | undefined>((latest, wf) => {
+        if (!latest || wf.updatedAt > latest) return wf.updatedAt;
+        return latest;
+      }, undefined);
+      const lastActiveAt =
+        lastExec && lastWf ? (lastExec > lastWf ? lastExec : lastWf) : lastExec || lastWf;
+
+      return {
+        userId: u.id,
+        name: u.name,
+        email: u.email,
+        role: u.role || 'member',
+        status: isSuspended(u) ? 'suspended' : 'active',
+        plan,
+        limits,
+        usage,
+        workflowCount: workflows.length,
+        publishedCount: workflows.filter((w) => w.active).length,
+        totalExecutions: executions.length,
+        errorCount: executions.filter((e) => e.status === 'error').length,
+        lastActiveAt,
+        createdAt: u.createdAt,
+      };
+    })
+  );
 
   return {
-    currentUser: me ? toPublicUser(me) : requestingUser,
+    currentUser: storedMe ? toPublicUserWithPlan(storedMe, plans, meOrders) : requestingUser,
     currentPlan: myEffective.plan,
     limits: myEffective.limits,
     usage: myUsage,
-    plans: isSuperAdmin ? getUsagePlans() : [getAccountPlan(me)],
+    plans: isSuperAdmin ? plans : [myEffective.planDef ?? resolveDefaultPlan(plans)],
     creators,
   };
 }
 
-export function changeUserPlan(
+export async function changeUserPlan(
   actor: PublicUser,
   targetUserId: string,
   plan: UsagePlanId,
   customLimits?: Partial<PlanLimits>
-): { user: PublicUser; limits: PlanLimits } | { error: string; status: number } {
+): Promise<{ user: PublicUser; limits: PlanLimits } | { error: string; status: number }> {
   if (actor.role !== 'super_admin') return { error: 'Only Super Admin can change usage plans.', status: 403 };
-  const store = ensureStoreLoaded();
-  if (!getUsagePlans().some((entry) => entry.id === plan)) {
+  const plans = await getUsagePlans();
+  if (!plans.some((entry) => entry.id === plan)) {
     return { error: 'Invalid usage plan tier.', status: 400 };
   }
-  const target = store.users.find((u) => u.id === targetUserId);
+  const target = await getStoredUserById(targetUserId);
   if (!target) return { error: 'User not found.', status: 404 };
+  if (target.role === 'super_admin') {
+    return { error: 'Super Admins have unlimited access without a usage plan.', status: 409 };
+  }
 
-  if (target.role === 'super_admin') return { error: 'Super Admins have unlimited access without a usage plan.', status: 409 };
-  target.plan = plan;
-  if (customLimits && typeof customLimits === 'object') target.customLimits = customLimits;
+  let updated: StoredUser;
+  if (isPostgresActive()) {
+    const row = await repoUpdateUserVersioned(
+      targetUserId,
+      {
+        plan,
+        ...(customLimits && typeof customLimits === 'object' ? { customLimits } : {}),
+      },
+      target.version
+    );
+    if (!row) return { error: 'User not found.', status: 404 };
+    updated = row;
+    await appendAudit(
+      actor.email,
+      'PLAN_UPDATED',
+      `Assigned ${plan.toUpperCase()} usage limits plan to ${target.name}`,
+      target.email
+    );
+  } else {
+    target.plan = plan;
+    if (customLimits && typeof customLimits === 'object') target.customLimits = customLimits;
+    await appendAudit(
+      actor.email,
+      'PLAN_UPDATED',
+      `Assigned ${plan.toUpperCase()} usage limits plan to ${target.name}`,
+      target.email
+    );
+    saveDevStore();
+    updated = target;
+  }
 
-  const effective = getUserEffectiveLimits(target);
-  recordAudit(
-    actor.email,
-    'PLAN_UPDATED',
-    `Assigned ${plan.toUpperCase()} usage limits plan to ${target.name}`,
-    target.email
-  );
-  saveStore();
-  return { user: toPublicUser(target), limits: effective.limits };
+  const orders = await getBillingOrders(targetUserId);
+  const effective = computeEffectivePlanAndLimits(updated, plans, orders);
+  return { user: toPublicUserWithPlan(updated, plans, orders), limits: effective.limits };
 }
 
-export function getAdminOverview() {
-  const store = ensureStoreLoaded();
-  const usersSummary = store.users.map((u) => {
-    const ws = getOrCreateWorkspace(u.id);
-    const usage = ensureUserUsage(ws);
-    const { plan, limits } = getUserEffectiveLimits(u);
+export async function getAdminOverview() {
+  const [settings, plans, languages, allOrders, smsState, supportEmailState] = await Promise.all([
+    getPlatformSettings(),
+    getUsagePlans(),
+    getWorkspaceLanguages(),
+    getBillingOrders(),
+    getSmsVerificationAdminState(),
+    getSupportEmailAdminState(),
+  ]);
+
+  const ordersByUser = new Map<string, BillingOrder[]>();
+  for (const o of allOrders) {
+    const arr = ordersByUser.get(o.userId) ?? [];
+    arr.push(o);
+    ordersByUser.set(o.userId, arr);
+  }
+
+  let users: StoredUser[] = [];
+  let auditLogs: AdminAuditEntry[] = [];
+  let translationCache: Record<string, Record<string, string>> = {};
+  let workflowsByUser = new Map<string, ServerWorkflow[]>();
+  let executionsByUser = new Map<string, ServerExecutionRecord[]>();
+  let credentialCountsByUser = new Map<string, number>();
+  let usageByUser = new Map<string, UserUsageCounters>();
+
+  if (isPostgresActive()) {
+    const [pgUsers, pgAudit, pgPlatform, pgStats] = await Promise.all([
+      repoListUsers(),
+      repoListAuditLogs(60),
+      repoGetPlatformState(),
+      repoGetAdminAggregateStats(),
+    ]);
+    users = pgUsers;
+    auditLogs = pgAudit;
+    translationCache = pgPlatform.translationCache;
+    workflowsByUser = pgStats.workflowsByUser as Map<string, ServerWorkflow[]>;
+    executionsByUser = pgStats.executionsByUser as unknown as Map<string, ServerExecutionRecord[]>;
+    credentialCountsByUser = pgStats.credentialCountsByUser;
+    usageByUser = pgStats.usageByUser;
+  } else {
+    const store = ensureDevStoreLoaded();
+    users = store.users;
+    auditLogs = store.adminAuditLogs.slice(0, 60);
+    translationCache = store.translationCache || {};
+    for (const u of users) {
+      const ws = store.workspaces[u.id];
+      if (!ws) continue;
+      workflowsByUser.set(u.id, ws.workflows || []);
+      executionsByUser.set(u.id, ws.executions || []);
+      credentialCountsByUser.set(u.id, (ws.credentials || []).length);
+      usageByUser.set(u.id, ensureUserUsage(ws));
+    }
+  }
+
+  const usersSummary = users.map((u) => {
+    const uOrders = ordersByUser.get(u.id) ?? [];
+    const { plan, limits } = computeEffectivePlanAndLimits(u, plans, uOrders);
+    const wfs = workflowsByUser.get(u.id) ?? [];
+    const exs = executionsByUser.get(u.id) ?? [];
+    const credCnt = credentialCountsByUser.get(u.id) ?? 0;
+    const usage = usageByUser.get(u.id) ?? emptyUsageCounters();
     return {
-      user: toPublicUser(u),
+      user: toPublicUserWithPlan(u, plans, uOrders),
       plan,
       limits,
       usage,
-      workflowCount: ws.workflows.length,
-      publishedCount: ws.workflows.filter((w) => w.active).length,
-      executionCount: ws.executions.length,
-      errorCount: ws.executions.filter((e) => e.status === 'error').length,
-      credentialCount: ws.credentials.length,
+      workflowCount: wfs.length,
+      publishedCount: wfs.filter((w) => w.active).length,
+      executionCount: exs.length,
+      errorCount: exs.filter((e) => e.status === 'error').length,
+      credentialCount: credCnt,
     };
   });
 
@@ -1852,10 +2988,8 @@ export function getAdminOverview() {
   const globalExecutions: ServerExecutionRecord[] = [];
   let totalErrors = 0;
 
-  for (const u of store.users) {
-    const ws = store.workspaces[u.id];
-    if (!ws) continue;
-    for (const wf of ws.workflows) {
+  for (const u of users) {
+    for (const wf of workflowsByUser.get(u.id) ?? []) {
       globalWorkflows.push({
         userId: u.id,
         ownerName: u.name,
@@ -1863,25 +2997,23 @@ export function getAdminOverview() {
         workflow: wf,
       });
     }
-    for (const ex of ws.executions) {
+    for (const ex of executionsByUser.get(u.id) ?? []) {
       globalExecutions.push(ex);
       if (ex.status === 'error') totalErrors++;
     }
   }
 
-  globalExecutions.sort(
-    (a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime()
-  );
+  globalExecutions.sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime());
 
   const translationCacheCounts: Record<string, number> = {};
-  for (const [loc, dict] of Object.entries(store.translationCache || {})) {
+  for (const [loc, dict] of Object.entries(translationCache)) {
     translationCacheCounts[loc] = Object.keys(dict || {}).length;
   }
 
   return {
     metrics: {
-      totalUsers: store.users.length,
-      activeUsers: store.users.filter((u) => !isSuspended(u)).length,
+      totalUsers: users.length,
+      activeUsers: users.filter((u) => !isSuspended(u)).length,
       totalWorkflows: globalWorkflows.length,
       publishedWorkflows: globalWorkflows.filter((g) => g.workflow.active).length,
       totalExecutions: globalExecutions.length,
@@ -1891,20 +3023,20 @@ export function getAdminOverview() {
     users: usersSummary,
     workflows: globalWorkflows,
     recentExecutions: globalExecutions.slice(0, 40),
-    auditLogs: store.adminAuditLogs.slice(0, 60),
+    auditLogs,
     platformSettings: {
-      ...store.platformSettings,
-      websiteSettings: store.platformSettings.websiteSettings ?? defaultWebsiteSettings(),
-      smsVerification: getSmsVerificationAdminState(),
-      supportEmailNotification: getSupportEmailAdminState(),
+      ...settings,
+      websiteSettings: settings.websiteSettings ?? defaultWebsiteSettings(),
+      smsVerification: smsState,
+      supportEmailNotification: supportEmailState,
     },
-    plans: getUsagePlans(),
-    languages: getWorkspaceLanguages(),
+    plans,
+    languages,
     translationCacheCounts,
   };
 }
 
-export function adminUpdateUser(
+export async function adminUpdateUser(
   actor: PublicUser,
   targetUserId: string,
   patch: {
@@ -1915,9 +3047,8 @@ export function adminUpdateUser(
     plan?: UsagePlanId;
     customLimits?: Partial<PlanLimits>;
   }
-): { user: PublicUser } | { error: string; status: number } {
-  const store = ensureStoreLoaded();
-  const target = store.users.find((u) => u.id === targetUserId);
+): Promise<{ user: PublicUser } | { error: string; status: number }> {
+  const target = await getStoredUserById(targetUserId);
   if (!target) return { error: 'User not found.', status: 404 };
 
   if (target.id === actor.id) {
@@ -1929,139 +3060,355 @@ export function adminUpdateUser(
     }
   }
 
-  if (patch.banHours != null && (patch.status !== 'suspended' || typeof patch.banHours !== 'number' ||
-      !Number.isSafeInteger(patch.banHours) || patch.banHours < 1 || patch.banHours > 8760)) {
+  if (
+    patch.banHours != null &&
+    (patch.status !== 'suspended' ||
+      typeof patch.banHours !== 'number' ||
+      !Number.isSafeInteger(patch.banHours) ||
+      patch.banHours < 1 ||
+      patch.banHours > 8760)
+  ) {
     return { error: 'Choose 1–8760 hours or a permanent ban.', status: 400 };
   }
-  const previous = { ...target };
-  const previousAudit = [...store.adminAuditLogs];
+
   if ((patch.role ?? target.role) === 'super_admin' && (patch.plan !== undefined || patch.customLimits !== undefined)) {
     return { error: 'Super Admins have unlimited access without a usage plan.', status: 409 };
   }
+
+  const plans = await getUsagePlans();
+  const updates: Partial<RepoUser> = {};
   if (patch.role && ['super_admin', 'admin', 'member'].includes(patch.role)) {
-    target.role = patch.role;
-    if (target.role === 'super_admin') {
-      delete target.plan;
-      delete target.customLimits;
+    updates.role = patch.role;
+    if (patch.role === 'super_admin') {
+      updates.plan = undefined;
+      updates.customLimits = undefined;
     }
   }
   if (patch.status && ['active', 'suspended'].includes(patch.status)) {
-    target.status = patch.status;
-    target.suspendedUntil = patch.status === 'suspended' && typeof patch.banHours === 'number'
-      ? new Date(Date.now() + patch.banHours * 3600000).toISOString() : undefined;
+    updates.status = patch.status;
+    updates.suspendedUntil =
+      patch.status === 'suspended' && typeof patch.banHours === 'number'
+        ? new Date(Date.now() + patch.banHours * 3600000).toISOString()
+        : undefined;
   }
-  if (patch.plan && getUsagePlans().some((entry) => entry.id === patch.plan)) {
-    target.plan = patch.plan;
+  if (patch.plan && plans.some((entry) => entry.id === patch.plan)) {
+    updates.plan = patch.plan;
   }
   if (patch.customLimits && typeof patch.customLimits === 'object') {
-    target.customLimits = patch.customLimits;
+    updates.customLimits = patch.customLimits;
   }
   if (typeof patch.name === 'string' && patch.name.trim().length >= 2) {
-    target.name = patch.name.trim().slice(0, 80);
+    updates.name = patch.name.trim().slice(0, 80);
   }
 
-  recordAudit(
+  let updated: StoredUser;
+  if (isPostgresActive()) {
+    const row = await repoUpdateUserVersioned(targetUserId, updates, target.version);
+    if (!row) return { error: 'User not found.', status: 404 };
+    updated = row;
+    if (updates.status === 'suspended' || (updates.role && updates.role !== target.role)) {
+      await revokeAllUserSessions(targetUserId);
+    }
+  } else {
+    const store = ensureDevStoreLoaded();
+    const previous = { ...target };
+    Object.assign(target, updates);
+    if (updates.role === 'super_admin') {
+      delete target.plan;
+      delete target.customLimits;
+    }
+    if (!saveDevStore()) {
+      store.users[store.users.indexOf(target)] = previous;
+      return { error: 'Could not save user access settings.', status: 503 };
+    }
+    if (updates.status === 'suspended' || (updates.role && updates.role !== previous.role)) {
+      await revokeAllUserSessions(targetUserId);
+    }
+    updated = target;
+  }
+
+  const orders = await getBillingOrders(targetUserId);
+  const eff = computeEffectivePlanAndLimits(updated, plans, orders);
+  await appendAudit(
     actor.email,
     'USER_UPDATED',
-    `Updated role=${target.role}, status=${target.status}${target.suspendedUntil ? ` until ${target.suspendedUntil}` : ''}, plan=${getUserEffectiveLimits(target).plan ?? 'unlimited'}`,
-    target.email
+    `Updated role=${updated.role}, status=${updated.status}${updated.suspendedUntil ? ` until ${updated.suspendedUntil}` : ''}, plan=${eff.plan ?? 'unlimited'}`,
+    updated.email
   );
-  if (!saveStore()) {
-    store.users[store.users.indexOf(target)] = previous;
-    store.adminAuditLogs = previousAudit;
-    return { error: 'Could not save user access settings.', status: 503 };
-  }
-  return { user: toPublicUser(target) };
+  return { user: toPublicUserWithPlan(updated, plans, orders) };
 }
 
-export function adminDeleteUser(
+export async function adminDeleteUser(
   actor: PublicUser,
   targetUserId: string
-): { deleted: boolean } | { error: string; status: number } {
-  const store = ensureStoreLoaded();
+): Promise<{ deleted: boolean } | { error: string; status: number }> {
   if (targetUserId === actor.id) {
     return { error: 'You cannot delete your own active Super Admin account.', status: 400 };
   }
+  if (isPostgresActive()) {
+    const deleted = await repoDeleteUserExplicit(targetUserId, {
+      id: `aud_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      timestamp: new Date().toISOString(),
+      actorEmail: actor.email,
+      action: 'USER_DELETED',
+      target: targetUserId,
+      details: 'Deleted user account by Super Admin',
+    });
+    if (!deleted) return { error: 'User not found.', status: 404 };
+    return { deleted: true };
+  }
+  const store = ensureDevStoreLoaded();
   const idx = store.users.findIndex((u) => u.id === targetUserId);
   if (idx === -1) return { error: 'User not found.', status: 404 };
   const removed = store.users[idx];
   const workspace = store.workspaces[targetUserId];
   const previousConnections = store.paymentConnections;
-  const previousAudit = [...store.adminAuditLogs];
   store.users.splice(idx, 1);
   delete store.workspaces[targetUserId];
   store.paymentConnections = previousConnections.filter((entry) => entry.ownerId !== targetUserId);
-  recordAudit(actor.email, 'USER_DELETED', 'Removed user account and workspace', removed.email);
-  if (!saveStore()) {
+  if (!saveDevStore()) {
     store.users.splice(idx, 0, removed);
     if (workspace) store.workspaces[targetUserId] = workspace;
     store.paymentConnections = previousConnections;
-    store.adminAuditLogs = previousAudit;
     return { error: 'Could not delete the user account.', status: 503 };
   }
+  await appendAudit(actor.email, 'USER_DELETED', 'Removed user account and workspace', removed.email);
   return { deleted: true };
 }
 
-export function adminToggleUserWorkflow(
+export async function adminToggleUserWorkflow(
   actor: PublicUser,
   targetUserId: string,
   workflowId: string,
   active: boolean
-): { workflow: ServerWorkflow } | { error: string; status: number } {
-  const store = ensureStoreLoaded();
+): Promise<{ workflow: ServerWorkflow } | { error: string; status: number }> {
+  if (isPostgresActive()) {
+    const wf = await repoGetWorkflowForUser(targetUserId, workflowId);
+    if (!wf) return { error: 'Workflow not found.', status: 404 };
+    const saved = await repoSaveWorkflowVersioned(
+      targetUserId,
+      { ...wf, active, updatedAt: new Date().toISOString() },
+      wf.version
+    );
+    await appendAudit(
+      actor.email,
+      active ? 'WORKFLOW_PUBLISHED_BY_ADMIN' : 'WORKFLOW_PAUSED_BY_ADMIN',
+      `${active ? 'Published' : 'Paused'} "${wf.name}"`,
+      wf.id
+    );
+    return { workflow: saved as ServerWorkflow };
+  }
+  const store = ensureDevStoreLoaded();
   const ws = store.workspaces[targetUserId];
   if (!ws) return { error: 'Workspace not found.', status: 404 };
   const wf = ws.workflows.find((w) => w.id === workflowId);
   if (!wf) return { error: 'Workflow not found.', status: 404 };
   wf.active = active;
   wf.updatedAt = new Date().toISOString();
-  recordAudit(
+  await appendAudit(
     actor.email,
     active ? 'WORKFLOW_PUBLISHED_BY_ADMIN' : 'WORKFLOW_PAUSED_BY_ADMIN',
     `${active ? 'Published' : 'Paused'} "${wf.name}"`,
     wf.id
   );
-  saveStore();
+  saveDevStore();
   return { workflow: wf };
 }
 
-export function getCachedTranslations(locale: string): Record<string, string> {
-  const store = ensureStoreLoaded();
-  return store.translationCache[locale] || {};
+// ---------------- Translation Cache ----------------
+
+export async function getCachedTranslations(locale: string): Promise<Record<string, string>> {
+  if (isPostgresActive()) {
+    const state = await repoGetPlatformState();
+    return state.translationCache[locale] || {};
+  }
+  return ensureDevStoreLoaded().translationCache[locale] || {};
 }
 
-export function saveCachedTranslations(locale: string, pairs: Record<string, string>): void {
-  const store = ensureStoreLoaded();
+export async function saveCachedTranslations(locale: string, pairs: Record<string, string>): Promise<void> {
+  if (isPostgresActive()) {
+    const state = await repoGetPlatformState();
+    const nextCache = { ...state.translationCache };
+    nextCache[locale] = { ...(nextCache[locale] || {}), ...pairs };
+    await repoSavePlatformState({ translationCache: nextCache });
+    return;
+  }
+  const store = ensureDevStoreLoaded();
   if (!store.translationCache[locale]) {
     store.translationCache[locale] = {};
   }
   Object.assign(store.translationCache[locale], pairs);
-  saveStore();
+  saveDevStore();
 }
 
-export function clearTranslationCache(actorEmail: string, locale?: string): void {
-  const store = ensureStoreLoaded();
-  if (locale) {
-    delete store.translationCache[locale];
-  } else {
-    store.translationCache = {};
+export async function clearTranslationCache(actorEmail: string, locale?: string): Promise<void> {
+  if (isPostgresActive()) {
+    const state = await repoGetPlatformState();
+    const nextCache = { ...state.translationCache };
+    if (locale) delete nextCache[locale];
+    else {
+      for (const k of Object.keys(nextCache)) delete nextCache[k];
+    }
+    await repoSavePlatformState(
+      { translationCache: nextCache },
+      {
+        id: `aud_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        timestamp: new Date().toISOString(),
+        actorEmail,
+        action: 'TRANSLATION_CACHE_CLEARED',
+        details: locale ? `Cleared translation cache for ${locale}` : 'Cleared all translation caches',
+      }
+    );
+    return;
   }
-  recordAudit(
+  const store = ensureDevStoreLoaded();
+  if (locale) delete store.translationCache[locale];
+  else store.translationCache = {};
+  await appendAudit(
     actorEmail,
     'TRANSLATION_CACHE_CLEARED',
     locale ? `Cleared translation cache for ${locale}` : 'Cleared all translation caches'
   );
-  saveStore();
+  saveDevStore();
 }
 
-export function getWebhookOwners(hookId: string): string[] {
-  const store = ensureStoreLoaded();
-  return store.users.filter(({ id }) => store.workspaces[id]?.workflows.some((workflow) =>
-    workflow.nodes.some((node) => node.type === 'webhook' && node.parameters?.hookId === hookId)))
+// ---------------- Webhooks & Workspace Record CRUD ----------------
+
+export async function getWebhookOwners(hookId: string): Promise<string[]> {
+  if (isPostgresActive()) {
+    return repoGetWebhookOwners(hookId);
+  }
+  const store = ensureDevStoreLoaded();
+  return store.users
+    .filter(({ id }) =>
+      store.workspaces[id]?.workflows.some((workflow) =>
+        workflow.nodes.some((node) => node.type === 'webhook' && node.parameters?.hookId === hookId)
+      )
+    )
     .map(({ id }) => id);
 }
 
-export function syncUserWorkspace(
+export async function saveSingleWorkflow(
+  userId: string,
+  workflow: ServerWorkflow,
+  expectedVersion?: number
+): Promise<ServerWorkflow> {
+  const [owner, plans, orders] = await Promise.all([
+    getStoredUserById(userId),
+    getUsagePlans(),
+    getBillingOrders(userId),
+  ]);
+  const { limits } = owner
+    ? computeEffectivePlanAndLimits(owner, plans, orders)
+    : { limits: resolvePlanLimits('free') };
+
+  if (isPostgresActive()) {
+    const ws = await repoGetWorkspaceState(userId, false);
+    const exists = ws.workflows.some((w) => w.id === workflow.id);
+    if (!exists && limits.maxWorkflows > 0 && ws.workflows.length >= limits.maxWorkflows) {
+      throw new Error(`Workflow limit reached (${limits.maxWorkflows} workflows on current plan).`);
+    }
+    const publishedCount = ws.workflows.filter((w) => w.active && w.id !== workflow.id).length;
+    if (workflow.active && limits.maxPublishedWorkflows > 0 && publishedCount >= limits.maxPublishedWorkflows) {
+      throw new Error(`Published workflow limit reached (${limits.maxPublishedWorkflows} on current plan).`);
+    }
+    const enriched: ServerWorkflow = {
+      ...workflow,
+      createdByUserId: workflow.createdByUserId || owner?.id || userId,
+      createdByName: workflow.createdByName || owner?.name || 'Workspace Owner',
+      createdByEmail: workflow.createdByEmail || owner?.email,
+    };
+    return (await repoSaveWorkflowVersioned(userId, enriched, expectedVersion)) as ServerWorkflow;
+  }
+
+  const store = ensureDevStoreLoaded();
+  const ws = await getOrCreateWorkspace(userId, false);
+  const idx = store.workspaces[userId].workflows.findIndex((w) => w.id === workflow.id);
+  const curVer = idx >= 0 ? store.workspaces[userId].workflows[idx].version ?? 1 : 0;
+  if (idx >= 0 && expectedVersion !== undefined && curVer !== expectedVersion) {
+    throw new ConcurrencyConflictError();
+  }
+  const saved: ServerWorkflow = {
+    ...workflow,
+    version: idx >= 0 ? curVer + 1 : 1,
+    updatedAt: new Date().toISOString(),
+  };
+  if (idx >= 0) store.workspaces[userId].workflows[idx] = saved;
+  else store.workspaces[userId].workflows.unshift(saved);
+  saveDevStore();
+  void ws;
+  return saved;
+}
+
+export async function deleteSingleWorkflow(userId: string, workflowId: string): Promise<boolean> {
+  if (isPostgresActive()) {
+    return repoDeleteWorkflowExplicit(userId, workflowId);
+  }
+  const store = ensureDevStoreLoaded();
+  const ws = store.workspaces[userId];
+  if (!ws) return false;
+  const before = ws.workflows.length;
+  ws.workflows = ws.workflows.filter((w) => w.id !== workflowId);
+  if (ws.workflows.length === before) return false;
+  saveDevStore();
+  return true;
+}
+
+export async function saveSingleCredential(
+  userId: string,
+  cred: ServerCredential,
+  expectedVersion?: number
+): Promise<ServerCredential> {
+  if (isPostgresActive()) {
+    return (await repoUpsertCredentialVersioned(userId, cred, expectedVersion)) as ServerCredential;
+  }
+  const store = ensureDevStoreLoaded();
+  if (!store.workspaces[userId]) {
+    store.workspaces[userId] = {
+      workflows: [], credentials: [], executions: [], logs: [], lastScheduleRunAt: {}, usage: emptyUsageCounters(),
+    };
+  }
+  const list = store.workspaces[userId].credentials;
+  const idx = list.findIndex((c) => c.id === cred.id);
+  const prev = idx >= 0 ? list[idx] : undefined;
+  const curVer = prev?.version ?? 1;
+  if (prev && expectedVersion !== undefined && curVer !== expectedVersion) {
+    throw new ConcurrencyConflictError();
+  }
+  const encoded = { ...encodeDevCredential(userId, cred, prev), version: prev ? curVer + 1 : 1 };
+  if (idx >= 0) list[idx] = encoded;
+  else list.unshift(encoded);
+  saveDevStore();
+  return decodeDevCredential(userId, encoded, false);
+}
+
+export async function deleteSingleCredential(userId: string, credentialId: string): Promise<boolean> {
+  if (isPostgresActive()) {
+    return repoDeleteCredentialExplicit(userId, credentialId);
+  }
+  const store = ensureDevStoreLoaded();
+  const ws = store.workspaces[userId];
+  if (!ws) return false;
+  const before = ws.credentials.length;
+  ws.credentials = ws.credentials.filter((c) => c.id !== credentialId);
+  if (ws.credentials.length === before) return false;
+  saveDevStore();
+  return true;
+}
+
+export async function getDecryptedCredentialForUser(
+  userId: string,
+  credentialId: string
+): Promise<ServerCredential | null> {
+  if (isPostgresActive()) {
+    return (await repoGetDecryptedCredentialById(userId, credentialId)) as ServerCredential | null;
+  }
+  const ws = ensureDevStoreLoaded().workspaces[userId];
+  const found = ws?.credentials.find((c) => c.id === credentialId);
+  return found ? decodeDevCredential(userId, found, true) : null;
+}
+
+export async function syncUserWorkspace(
   userId: string,
   payload: {
     workflows?: ServerWorkflow[];
@@ -2069,39 +3416,85 @@ export function syncUserWorkspace(
     executions?: ServerExecutionRecord[];
     logs?: ServerLogEntry[];
   }
-): UserWorkspaceData {
-  const store = ensureStoreLoaded();
-  const owner = store.users.find((u) => u.id === userId);
-  const ws = getOrCreateWorkspace(userId);
+): Promise<UserWorkspaceData> {
+  const [owner, plans, orders] = await Promise.all([
+    getStoredUserById(userId),
+    getUsagePlans(),
+    getBillingOrders(userId),
+  ]);
   const { limits } = owner
-    ? getUserEffectiveLimits(owner)
+    ? computeEffectivePlanAndLimits(owner, plans, orders)
     : { limits: resolvePlanLimits('free') };
 
+  if (isPostgresActive()) {
+    const normalizedWorkflows = Array.isArray(payload.workflows)
+      ? payload.workflows.map((wf) => ({
+          ...wf,
+          createdByUserId: wf.createdByUserId || owner?.id || userId,
+          createdByName: wf.createdByName || owner?.name || 'Workspace Owner',
+          createdByEmail: wf.createdByEmail || owner?.email,
+        }))
+      : undefined;
+    const synced = await repoSyncWorkspaceUpserts(
+      userId,
+      {
+        workflows: normalizedWorkflows,
+        credentials: payload.credentials,
+        executions: payload.executions,
+        logs: payload.logs,
+      },
+      limits
+    );
+    return {
+      workflows: synced.workflows as ServerWorkflow[],
+      credentials: synced.credentials as ServerCredential[],
+      executions: synced.executions as unknown as ServerExecutionRecord[],
+      logs: synced.logs as ServerLogEntry[],
+      lastScheduleRunAt: {},
+      usage: synced.usage,
+    };
+  }
+
+  // Non-destructive upsert in dev fallback too (explicit deletes use DELETE routes)
+  const store = ensureDevStoreLoaded();
+  if (!store.workspaces[userId]) {
+    store.workspaces[userId] = {
+      workflows: [], credentials: [], executions: [], logs: [], lastScheduleRunAt: {}, usage: emptyUsageCounters(),
+    };
+  }
+  const ws = store.workspaces[userId];
   if (Array.isArray(payload.workflows)) {
-    const previous = new Map(ws.workflows.map((workflow) => [workflow.id, workflow]));
-    const incomingIds = new Set(payload.workflows.map(({ id }) => id));
-    let availableSlots = Math.max(0, limits.maxWorkflows - ws.workflows.filter(({ id }) => incomingIds.has(id)).length);
-    let publishedSeen = payload.workflows.filter((workflow) => workflow.active && previous.get(workflow.id)?.active).length;
-    ws.workflows = payload.workflows.filter(({ id }) => {
-      if (limits.maxWorkflows === 0 || previous.has(id)) return true;
-      if (availableSlots <= 0) return false;
-      availableSlots--;
-      return true;
-    }).map((wf) => {
-      const alreadyPublished = Boolean(previous.get(wf.id)?.active);
-      const nextActive = Boolean(wf.active) && (limits.maxPublishedWorkflows === 0 || alreadyPublished || publishedSeen < limits.maxPublishedWorkflows);
-      if (nextActive && !alreadyPublished) publishedSeen++;
-      return {
+    const map = new Map(ws.workflows.map((w) => [w.id, w]));
+    for (const wf of payload.workflows) {
+      if (!wf?.id) continue;
+      const existing = map.get(wf.id);
+      if (existing && wf.version !== undefined && (existing.version ?? 1) !== wf.version) {
+        throw new ConcurrencyConflictError();
+      }
+      map.set(wf.id, {
         ...wf,
-        active: nextActive,
+        version: existing ? (existing.version ?? 1) + 1 : 1,
         createdByUserId: wf.createdByUserId || owner?.id || userId,
         createdByName: wf.createdByName || owner?.name || 'Workspace Owner',
         createdByEmail: wf.createdByEmail || owner?.email,
-      };
-    });
+      });
+    }
+    ws.workflows = [...map.values()];
   }
   if (Array.isArray(payload.credentials)) {
-    ws.credentials = payload.credentials.slice(0, 100);
+    const map = new Map(ws.credentials.map((c) => [c.id, c]));
+    for (const cred of payload.credentials.slice(0, 100)) {
+      if (!cred?.id) continue;
+      const existing = map.get(cred.id);
+      if (existing && cred.version !== undefined && (existing.version ?? 1) !== cred.version) {
+        throw new ConcurrencyConflictError();
+      }
+      map.set(cred.id, {
+        ...encodeDevCredential(userId, cred, existing),
+        version: existing ? (existing.version ?? 1) + 1 : 1,
+      });
+    }
+    ws.credentials = [...map.values()];
   }
   if (Array.isArray(payload.executions)) {
     const merged = [...payload.executions, ...ws.executions];
@@ -2127,50 +3520,25 @@ export function syncUserWorkspace(
       .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
       .slice(0, 200);
   }
-  saveStore();
-  return ws;
+  saveDevStore();
+  return getOrCreateWorkspace(userId, false);
 }
 
-export function clearUserLogs(userId: string, workflowId?: string): ServerLogEntry[] {
-  const ws = getOrCreateWorkspace(userId);
+export async function clearUserLogs(userId: string, workflowId?: string): Promise<ServerLogEntry[]> {
+  if (isPostgresActive()) {
+    return (await repoClearLogs(userId, workflowId)) as ServerLogEntry[];
+  }
+  const store = ensureDevStoreLoaded();
+  const ws = store.workspaces[userId];
+  if (!ws) return [];
   ws.logs = workflowId ? ws.logs.filter((l) => l.workflowId !== workflowId) : [];
-  saveStore();
+  saveDevStore();
   return ws.logs;
 }
 
 // ============================================================================
-// SERVER-SIDE BACKGROUND WORKFLOW ENGINE
+// SERVER-SIDE BACKGROUND WORKFLOW ENGINE (HARDENED)
 // ============================================================================
-
-export function isBlockedHostname(hostname: string): boolean {
-  const lower = hostname.toLowerCase();
-  if (
-    lower === 'localhost' ||
-    lower === '127.0.0.1' ||
-    lower === '0.0.0.0' ||
-    lower === '::1' ||
-    lower.endsWith('.local') ||
-    lower.endsWith('.internal')
-  ) {
-    return true;
-  }
-  const ipv4Match = lower.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (ipv4Match) {
-    const a = Number(ipv4Match[1]);
-    const b = Number(ipv4Match[2]);
-    if (
-      a === 10 ||
-      a === 127 ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 169 && b === 254) ||
-      a === 0
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
 
 async function serverSafeFetch(args: {
   url: string;
@@ -2178,35 +3546,28 @@ async function serverSafeFetch(args: {
   headers?: Record<string, string>;
   body?: unknown;
 }): Promise<{ status: number; statusText: string; data: unknown }> {
-  const parsedUrl = new URL(args.url.trim());
-  if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
-    throw new Error('Only http:// and https:// URLs are allowed.');
-  }
-  if (ensureStoreLoaded().platformSettings.ssrfProtectionEnabled !== false && isBlockedHostname(parsedUrl.hostname)) {
-    throw new Error('Private or loopback addresses are blocked by SSRF Protection.');
-  }
-  const safeMethod = String(args.method || 'GET').toUpperCase();
-  const outboundHeaders: Record<string, string> = {
-    Accept: 'application/json, text/plain, */*',
-    'User-Agent': 'Flowcraft-Realtime-Worker/1.0',
-    ...(args.headers || {}),
-  };
-  const init: RequestInit = {
-    method: safeMethod,
-    headers: outboundHeaders,
-    signal: AbortSignal.timeout(12000),
-  };
-  if (safeMethod !== 'GET' && safeMethod !== 'HEAD' && args.body !== undefined && args.body !== null && args.body !== '') {
-    init.body = typeof args.body === 'string' ? args.body : JSON.stringify(args.body);
-    if (!outboundHeaders['Content-Type']) outboundHeaders['Content-Type'] = 'application/json';
-  }
-  const res = await fetch(parsedUrl.toString(), init);
-  const raw = await res.text();
-  let data: unknown = raw;
+  const settings = await getPlatformSettings();
+  const ssrfEnabled = settings.ssrfProtectionEnabled !== false;
+  const res = await safeOutboundFetch(
+    args.url,
+    {
+      method: args.method || 'GET',
+      headers: {
+        Accept: 'application/json, text/plain, */*',
+        'User-Agent': 'A2U-Realtime-Worker/2.0',
+        ...(args.headers || {}),
+      },
+      body: args.body,
+      timeoutMs: 12000,
+    },
+    ssrfEnabled
+  );
+
+  let data: unknown = res.rawText;
   try {
-    data = JSON.parse(raw);
+    data = JSON.parse(res.rawText);
   } catch {
-    data = raw;
+    data = res.rawText;
   }
   if (res.status >= 400) {
     throw new Error(`HTTP ${res.status} ${res.statusText}`.trim());
@@ -2285,8 +3646,12 @@ const TRIGGER_TYPES = new Set(['manual_trigger', 'webhook', 'schedule', 'payment
 
 function matchesPaymentTrigger(node: ServerWorkflowNode, order: BillingOrder): boolean {
   const { gateway, connectionId } = node.parameters ?? {};
-  return !node.disabled && paymentTriggerMode(node.type) === order.mode &&
-    (!gateway || gateway === order.gateway) && (!connectionId || connectionId === order.connectionId);
+  return (
+    !node.disabled &&
+    paymentTriggerMode(node.type) === order.mode &&
+    (!gateway || gateway === order.gateway) &&
+    (!connectionId || connectionId === order.connectionId)
+  );
 }
 
 async function executeServerNode(
@@ -2300,33 +3665,42 @@ async function executeServerNode(
 ): Promise<Record<string, ServerDataItem[]>> {
   const params = node.parameters || {};
   if (node.disabled) return { main: inputItems };
-  const settings = ensureStoreLoaded().platformSettings;
+  const settings = await getPlatformSettings();
   if ((settings.disabledConnectorTypes ?? []).includes(node.type)) {
     throw new Error(`Connector "${node.name}" (${node.type}) is disabled by Super Admin.`);
-  }
-  if (node.type === 'code' && settings.codeNodeEnabled === false) {
-    throw new Error('Code (JavaScript) sandbox execution is disabled by Super Admin.');
   }
 
   const gateway = standaloneNodeGateway(node.type);
   if (gateway || node.type === 'verify_payment') {
-    if (isSuspended(ensureStoreLoaded().users.find(({ id }) => id === userId))) throw new Error('Account access is suspended.');
+    const owner = await getStoredUserById(userId);
+    if (isSuspended(owner)) throw new Error('Account access is suspended.');
     const { startStandaloneCheckout, verifyBillingCheckout } = await import('./serverBilling.ts');
     const main: ServerDataItem[] = [];
     for (const [index, item] of inputItems.entries()) {
       const read = (field: string) => String(resolveExpr(params[field], item, index, byName) ?? '').trim();
       if (gateway) {
-        const checkout = await startStandaloneCheckout({ id: userId }, {
-          gateway, connectionId: params.connectionId, amount: read('amount'), description: read('description'), reference: read('reference'),
-        });
+        const checkout = await startStandaloneCheckout(
+          { id: userId },
+          {
+            gateway,
+            connectionId: params.connectionId,
+            amount: read('amount'),
+            description: read('description'),
+            reference: read('reference'),
+          }
+        );
         main.push({ ...item, json: { ...item.json, checkout } });
       } else {
         const receipt = await verifyBillingCheckout({ id: userId }, read('orderId'), true);
-        main.push({ ...item, json: { ...item.json, payment: { ...receipt, status: receipt.paidAt ? 'paid' : 'pending' } } });
+        main.push({
+          ...item,
+          json: { ...item.json, payment: { ...receipt, status: receipt.paidAt ? 'paid' : 'pending' } },
+        });
       }
     }
     return { main };
   }
+
   const findCred = () => credentials.find((c) => c.id === String(params.credentialId || ''));
 
   switch (node.type) {
@@ -2341,16 +3715,21 @@ async function executeServerNode(
     case 'test_payment_received':
       return { main: [{ json: { payment: webhookPayload } }] };
 
-    case 'payment_status':
-      return {
-        main: inputItems.map((item, index) => {
-          const orderId = String(resolveExpr(String(params.orderId || ''), item, index, byName) ?? '').trim();
-          if (!orderId) throw new Error('Enter a checkout order ID.');
-          const receipt = getBillingReceiptForUser(userId, orderId);
-          if (!receipt) throw new Error('Checkout not found on this account.');
-          return { ...item, json: { ...item.json, payment: { ...receipt, status: receipt.paidAt ? 'paid' : 'pending' } } };
-        }),
-      };
+    case 'payment_status': {
+      const main: ServerDataItem[] = [];
+      for (const [index, item] of inputItems.entries()) {
+        const orderId = String(resolveExpr(String(params.orderId || ''), item, index, byName) ?? '').trim();
+        if (!orderId) throw new Error('Enter a checkout order ID.');
+        const receipt = await getBillingReceiptForUser(userId, orderId);
+        if (!receipt) throw new Error('Checkout not found on this account.');
+        main.push({
+          ...item,
+          json: { ...item.json, payment: { ...receipt, status: receipt.paidAt ? 'paid' : 'pending' } },
+        });
+      }
+      return { main };
+    }
+
     case 'schedule':
       return {
         main: [
@@ -2374,10 +3753,7 @@ async function executeServerNode(
       const arr = Array.isArray(payload) ? payload : [payload];
       return {
         main: arr.map((e) => ({
-          json:
-            typeof e === 'object' && e !== null
-              ? (e as Record<string, unknown>)
-              : { body: e },
+          json: typeof e === 'object' && e !== null ? (e as Record<string, unknown>) : { body: e },
         })),
       };
     }
@@ -2396,9 +3772,7 @@ async function executeServerNode(
           for (const entry of res.data) {
             outItems.push({
               json:
-                typeof entry === 'object' && entry !== null
-                  ? (entry as Record<string, unknown>)
-                  : { value: entry },
+                typeof entry === 'object' && entry !== null ? (entry as Record<string, unknown>) : { value: entry },
             });
           }
         } else {
@@ -2414,31 +3788,42 @@ async function executeServerNode(
     }
 
     case 'code': {
+      // Security hardening: NEVER execute untrusted user JS in-process with vm.Script.
+      // Only delegate to an explicit externally isolated runner URL when configured.
+      const isolatedRunnerUrl = process.env.A2U_ISOLATED_JS_RUNNER_URL?.trim();
+      if (!isolatedRunnerUrl || settings.codeNodeEnabled !== true) {
+        throw new Error(
+          'Server-side JavaScript execution is disabled until an isolated runner (A2U_ISOLATED_JS_RUNNER_URL) is configured.'
+        );
+      }
       const jsCode = String(params.jsCode || 'return items;');
-      const sandbox = {
-        items: JSON.parse(JSON.stringify(inputItems)),
-        $input: {
-          all: () => JSON.parse(JSON.stringify(inputItems)),
-          first: () => JSON.parse(JSON.stringify(inputItems[0] || { json: {} })),
+      const runnerRes = await safeOutboundFetch(
+        isolatedRunnerUrl,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(process.env.A2U_ISOLATED_JS_RUNNER_TOKEN?.trim()
+              ? { Authorization: `Bearer ${process.env.A2U_ISOLATED_JS_RUNNER_TOKEN.trim()}` }
+              : {}),
+          },
+          body: { code: jsCode, items: inputItems },
+          timeoutMs: 3000,
         },
-        $json: JSON.parse(JSON.stringify(inputItems[0]?.json || {})),
-        Date,
-        Math,
-        JSON,
-      };
-      const script = new vm.Script(`(function() {\n${jsCode}\n})()`);
-      const result = script.runInNewContext(sandbox, { timeout: 1000 });
-      if (Array.isArray(result)) {
+        false
+      );
+      if (runnerRes.status >= 400) {
+        throw new Error(`Isolated JS runner failed (HTTP ${runnerRes.status})`);
+      }
+      const result = JSON.parse(runnerRes.rawText) as { items?: unknown };
+      if (Array.isArray(result?.items)) {
         return {
-          main: result.map((r) =>
+          main: result.items.map((r) =>
             r && typeof r === 'object' && 'json' in r
               ? { json: (r as ServerDataItem).json }
               : { json: (typeof r === 'object' && r !== null ? r : { value: r }) as Record<string, unknown> }
           ),
         };
-      }
-      if (result && typeof result === 'object') {
-        return { main: [{ json: result as Record<string, unknown> }] };
       }
       return { main: inputItems };
     }
@@ -2499,7 +3884,7 @@ async function executeServerNode(
         const model =
           params.model === 'gemini-3.1-flash-lite' ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen';
         for (let i = 0; i < itemsToProcess.length; i++) {
-          const quota = checkAiQuota(userId);
+          const quota = await checkAiQuota(userId);
           if (!quota.allowed) throw new Error(quota.reason);
           const item = itemsToProcess[i];
           const prompt = String(resolveExpr(String(params.prompt || ''), item, i, byName));
@@ -2514,7 +3899,7 @@ async function executeServerNode(
                 ...(systemPrompt ? { config: { systemInstruction: systemPrompt } } : {}),
               });
               responseText = (response.text ?? '').trim();
-              recordServerAiUsage(userId, response.usageMetadata?.totalTokenCount ?? 0);
+              await recordServerAiUsage(userId, response.usageMetadata?.totalTokenCount ?? 0);
               lastErr = null;
               break;
             } catch (err) {
@@ -2534,12 +3919,7 @@ async function executeServerNode(
             }
             throw lastErr instanceof Error ? lastErr : new Error(raw);
           }
-          outItems.push({
-            json: {
-              ...item.json,
-              [outputField]: responseText,
-            },
-          });
+          outItems.push({ json: { ...item.json, [outputField]: responseText } });
         }
         return { main: outItems };
       }
@@ -2595,8 +3975,8 @@ async function executeServerNode(
             body: { model, messages },
           });
           const text =
-            (res.data as { choices?: { message?: { content?: string } }[] })?.choices?.[0]?.message
-              ?.content?.trim() || '';
+            (res.data as { choices?: { message?: { content?: string } }[] })?.choices?.[0]?.message?.content?.trim() ||
+            '';
           outItems.push({ json: { ...item.json, [outputField]: text } });
         }
       }
@@ -2616,7 +3996,7 @@ async function executeServerNode(
           url: `https://api.telegram.org/bot${token}/getUpdates`,
           method: 'GET',
         });
-        const list = ((upd.data as { result?: Record<string, unknown>[] })?.result || []);
+        const list = (upd.data as { result?: Record<string, unknown>[] })?.result || [];
         const seen = new Set<string>();
         for (let i = list.length - 1; i >= 0; i--) {
           const msg = (list[i] as { message?: { chat?: { id?: number | string; type?: string } } }).message;
@@ -2808,7 +4188,8 @@ async function executeServerNode(
       if (!cred) throw new Error('Select a Jira Cloud credential.');
       const domain = String(params.domain || '').replace(/^https?:\/\//i, '').replace(/\/+$/, '').trim();
       const headers: Record<string, string> = { Accept: 'application/json', 'Content-Type': 'application/json' };
-      if (cred.type === 'basic_auth') headers['Authorization'] = `Basic ${Buffer.from(`${cred.username || ''}:${cred.value}`).toString('base64')}`;
+      if (cred.type === 'basic_auth')
+        headers['Authorization'] = `Basic ${Buffer.from(`${cred.username || ''}:${cred.value}`).toString('base64')}`;
       else headers['Authorization'] = `Bearer ${cred.value}`;
       if (params.action === 'create_issue') {
         const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
@@ -2826,7 +4207,11 @@ async function executeServerNode(
                 project: { key: String(params.projectKey || 'OPS').trim() },
                 summary,
                 issuetype: { name: String(params.issueType || 'Task').trim() },
-                description: { type: 'doc', version: 1, content: [{ type: 'paragraph', content: [{ type: 'text', text: descriptionText || summary }] }] },
+                description: {
+                  type: 'doc',
+                  version: 1,
+                  content: [{ type: 'paragraph', content: [{ type: 'text', text: descriptionText || summary }] }],
+                },
               },
             },
           });
@@ -2916,7 +4301,8 @@ async function executeServerNode(
       if (!cred) throw new Error('Select a Zendesk credential.');
       const subdomain = String(params.subdomain || '').trim();
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (cred.type === 'basic_auth') headers['Authorization'] = `Basic ${Buffer.from(`${cred.username || ''}:${cred.value}`).toString('base64')}`;
+      if (cred.type === 'basic_auth')
+        headers['Authorization'] = `Basic ${Buffer.from(`${cred.username || ''}:${cred.value}`).toString('base64')}`;
       else headers['Authorization'] = `Bearer ${cred.value}`;
       if (params.action === 'create_ticket') {
         const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
@@ -2929,7 +4315,9 @@ async function executeServerNode(
             url: `https://${encodeURIComponent(subdomain)}.zendesk.com/api/v2/tickets.json`,
             method: 'POST',
             headers,
-            body: { ticket: { subject, priority: String(params.priority || 'normal'), comment: { body: bodyText || subject } } },
+            body: {
+              ticket: { subject, priority: String(params.priority || 'normal'), comment: { body: bodyText || subject } },
+            },
           });
           out.push({ json: res.data as Record<string, unknown> });
         }
@@ -2970,14 +4358,22 @@ async function executeServerNode(
 export async function runPublishedWorkflowOnServer(args: {
   userId: string;
   workflow: ServerWorkflow;
-  mode: 'schedule' | 'webhook' | 'payment';
+  mode: 'schedule' | 'webhook' | 'payment' | 'manual' | 'single_node';
   getAiClient: () => GoogleGenAI | null;
   webhookPayload?: unknown;
   startTriggerId?: string;
 }): Promise<ServerExecutionRecord> {
   const { userId, workflow, mode, getAiClient, webhookPayload, startTriggerId } = args;
-  recordExecutionUsage(userId);
-  const ws = getOrCreateWorkspace(userId);
+  const quotaConsume = await checkAndConsumeExecutionQuota(userId, 1);
+  if (!quotaConsume.allowed) {
+    throw new Error(quotaConsume.reason || 'Daily execution quota reached.');
+  }
+
+  const [ws, owner] = await Promise.all([
+    getOrCreateWorkspace(userId, true),
+    getStoredUserById(userId),
+  ]);
+
   const startedMs = Date.now();
   const startedAt = new Date().toISOString();
   const execId = `bg_exec_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
@@ -2985,18 +4381,22 @@ export async function runPublishedWorkflowOnServer(args: {
   const executable = workflow.nodes.filter((n) => n.type !== 'sticky_note');
   const nodeMap = new Map(executable.map((n) => [n.id, n]));
   const triggers = executable.filter((n) => TRIGGER_TYPES.has(n.type));
-  const startNodes = startTriggerId ? triggers.filter((node) => node.id === startTriggerId)
-    : triggers.length > 0 ? triggers.filter((node) => !paymentTriggerMode(node.type)) : executable.slice(0, 1);
+  const startNodes = startTriggerId
+    ? triggers.filter((node) => node.id === startTriggerId)
+    : triggers.length > 0
+      ? triggers.filter((node) => !paymentTriggerMode(node.type))
+      : executable.slice(0, 1);
 
   const nodeResults: Record<string, ServerNodeExecutionResult> = {};
   const byName: Record<string, ServerDataItem[]> = {};
   const executionOrder: string[] = [];
   const visited = new Set<string>();
   const queue = startNodes.map((n) => n.id);
+  const generatedLogs: ServerLogEntry[] = [];
   let overallError: string | undefined;
 
   const pushLog = (entry: Omit<ServerLogEntry, 'id' | 'workflowId' | 'workflowName' | 'executionId' | 'source'>) => {
-    ws.logs.unshift({
+    generatedLogs.push({
       id: `log_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
       workflowId: workflow.id,
       workflowName: workflow.name,
@@ -3016,13 +4416,16 @@ export async function runPublishedWorkflowOnServer(args: {
     const currentId = queue.shift()!;
     if (visited.has(currentId)) continue;
     const node = nodeMap.get(currentId);
-    if (!node || (paymentTriggerMode(node.type) && node.id !== startTriggerId) ||
-        (startTriggerId && node.id !== startTriggerId && TRIGGER_TYPES.has(node.type))) continue;
+    if (
+      !node ||
+      (paymentTriggerMode(node.type) && node.id !== startTriggerId) ||
+      (startTriggerId && node.id !== startTriggerId && TRIGGER_TYPES.has(node.type))
+    ) {
+      continue;
+    }
 
     const incomingEdges = workflow.edges.filter((e) => e.target === currentId);
-    const pendingUpstream = incomingEdges.some(
-      (e) => !visited.has(e.source) && queue.includes(e.source)
-    );
+    const pendingUpstream = incomingEdges.some((e) => !visited.has(e.source) && queue.includes(e.source));
     if (pendingUpstream) {
       queue.push(currentId);
       continue;
@@ -3119,8 +4522,6 @@ export async function runPublishedWorkflowOnServer(args: {
     }
   }
 
-  const store = ensureStoreLoaded();
-  const owner = store.users.find((u) => u.id === userId);
   const record: ServerExecutionRecord = {
     id: execId,
     workflowId: workflow.id,
@@ -3135,11 +4536,163 @@ export async function runPublishedWorkflowOnServer(args: {
     errorMessage: overallError,
   };
 
-  ws.executions.unshift(record);
-  ws.executions = ws.executions.slice(0, 60);
-  ws.logs = ws.logs.slice(0, 200);
-  saveStore();
+  if (isPostgresActive()) {
+    await repoRecordExecutionWithSteps(userId, record, generatedLogs);
+  } else {
+    const store = ensureDevStoreLoaded();
+    const devWs = store.workspaces[userId];
+    if (devWs) {
+      devWs.executions.unshift(record);
+      devWs.executions = devWs.executions.slice(0, 60);
+      devWs.logs = [...generatedLogs, ...devWs.logs].slice(0, 200);
+      saveDevStore();
+    }
+  }
   return record;
+}
+
+export async function processQueuedExecutionJob(
+  job: QueuedExecutionJob,
+  workerId: string,
+  getAiClient: () => GoogleGenAI | null,
+  timeoutMs = 60_000
+): Promise<{ status: 'completed' | 'queued' | 'failed'; executionId?: string }> {
+  const leaseTicker = setInterval(() => {
+    void extendJobLease(job.id, workerId, 90).catch(() => undefined);
+  }, 25_000);
+  leaseTicker.unref();
+
+  try {
+    const workflow = (await repoGetWorkflowForUser(job.workspaceUserId, job.workflowId)) as ServerWorkflow | null;
+    if (!workflow || !workflow.active) {
+      const failRes = await failExecutionJob(job.id, 'Workflow is paused or deleted.', 0);
+      return { status: failRes.status };
+    }
+
+    const owner = await getStoredUserById(job.workspaceUserId);
+    if (isSuspended(owner)) {
+      const failRes = await failExecutionJob(job.id, 'Workspace owner account is suspended.');
+      return { status: failRes.status };
+    }
+
+    const executionPromise = runPublishedWorkflowOnServer({
+      userId: job.workspaceUserId,
+      workflow,
+      mode: job.mode,
+      getAiClient,
+      startTriggerId: job.triggerNodeId,
+      webhookPayload: job.payload,
+    });
+
+    const timeoutPromise = new Promise<never>((_resolve, reject) => {
+      const t = setTimeout(() => reject(new Error(`Job timed out after ${timeoutMs}ms`)), timeoutMs);
+      t.unref();
+    });
+
+    const record = await Promise.race([executionPromise, timeoutPromise]);
+    if (record.status === 'error' && /HTTP 5\d\d|ETIMEDOUT|ECONNRESET|fetch failed/i.test(record.errorMessage || '')) {
+      const failRes = await failExecutionJob(job.id, record.errorMessage || 'Transient upstream error');
+      return { status: failRes.status, executionId: record.id };
+    }
+
+    await completeExecutionJob(job.id, record.id);
+    return { status: 'completed', executionId: record.id };
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Job execution error';
+    const failRes = await failExecutionJob(job.id, msg);
+    return { status: failRes.status };
+  } finally {
+    clearInterval(leaseTicker);
+  }
+}
+
+export async function processExecutionQueueBatch(
+  workerId: string,
+  getAiClient: () => GoogleGenAI | null,
+  options?: { limit?: number; maxPerWorkspace?: number; timeoutMs?: number }
+): Promise<number> {
+  if (!isPostgresActive()) return 0;
+  await reclaimExpiredJobLeases();
+  const jobs = await claimExecutionJobs(
+    workerId,
+    options?.limit ?? 5,
+    options?.maxPerWorkspace ?? 2,
+    90
+  );
+  let processed = 0;
+  for (const job of jobs) {
+    await processQueuedExecutionJob(job, workerId, getAiClient, options?.timeoutMs ?? 60_000);
+    processed++;
+  }
+  return processed;
+}
+
+export async function dispatchVerifiedPayments(getAiClient: () => GoogleGenAI | null): Promise<number> {
+  const settings = await getPlatformSettings();
+  if (settings.maintenanceMode) return 0;
+  let dispatched = 0;
+
+  if (isPostgresActive()) {
+    const claimed = await repoClaimPendingPaymentOrders();
+    for (const { order, workflowIds } of claimed) {
+      if (order.mode === 'live' && process.env.A2U_ENABLE_LIVE_PAYMENT_AUTOMATION !== 'true') {
+        await appendAudit(
+          'system:payment-guard',
+          'LIVE_PAYMENT_AUTOMATION_SKIPPED',
+          `Held live payment trigger dispatch for order ${order.id} (A2U_ENABLE_LIVE_PAYMENT_AUTOMATION not enabled)`,
+          order.id
+        );
+        continue;
+      }
+      const owner = await getStoredUserById(order.userId);
+      if (!owner || isSuspended(owner)) continue;
+      const ws = await getOrCreateWorkspace(owner.id, false);
+      for (const wf of ws.workflows) {
+        if (!wf.active || !workflowIds.includes(wf.id)) continue;
+        const trigger = wf.nodes.find((n) => matchesPaymentTrigger(n, order));
+        if (!trigger) continue;
+        const res = await enqueueExecutionJob({
+          workspaceUserId: order.userId,
+          workflowId: wf.id,
+          triggerNodeId: trigger.id,
+          mode: 'payment',
+          idempotencyKey: `pay:${order.id}:${wf.id}`,
+          payload: { ...billingReceipt(order), status: 'paid' },
+        });
+        if (res.enqueued) dispatched++;
+      }
+    }
+    return dispatched;
+  }
+
+  // Dev JSON fallback
+  const store = ensureDevStoreLoaded();
+  for (const order of store.billingOrders) {
+    if (!order.paidAt || !order.pendingPaymentWorkflowIds?.length) continue;
+    if (order.mode === 'live' && process.env.A2U_ENABLE_LIVE_PAYMENT_AUTOMATION !== 'true') {
+      continue;
+    }
+    const owner = store.users.find((u) => u.id === order.userId && !isSuspended(u));
+    const ws = owner && store.workspaces[owner.id];
+    const jobs = (ws?.workflows ?? []).flatMap((workflow) => {
+      if (!workflow.active || !order.pendingPaymentWorkflowIds?.includes(workflow.id)) return [];
+      const trigger = workflow.nodes.find((node) => matchesPaymentTrigger(node, order));
+      return trigger ? [{ workflow, trigger }] : [];
+    });
+    if (!(await persistBillingOrder({ ...order, pendingPaymentWorkflowIds: [] }))) continue;
+    for (const { workflow, trigger } of jobs) {
+      dispatched++;
+      void runPublishedWorkflowOnServer({
+        userId: order.userId,
+        workflow,
+        mode: 'payment',
+        getAiClient,
+        startTriggerId: trigger.id,
+        webhookPayload: { ...billingReceipt(order), status: 'paid' },
+      }).catch(() => undefined);
+    }
+  }
+  return dispatched;
 }
 
 function getScheduleIntervalMs(node: ServerWorkflowNode): number {
@@ -3155,19 +4708,52 @@ function getScheduleIntervalMs(node: ServerWorkflowNode): number {
 const runningScheduleKeys = new Set<string>();
 
 export async function runSchedulerTickNow(
-  getAiClient: () => GoogleGenAI | null
+  getAiClient: () => GoogleGenAI | null,
+  workerId = `sched_${process.pid}`
 ): Promise<number> {
-  const store = ensureStoreLoaded();
-  if (store.platformSettings.maintenanceMode || !store.platformSettings.realtimeSchedulerEnabled) {
+  const settings = await getPlatformSettings();
+  if (settings.maintenanceMode || !settings.realtimeSchedulerEnabled) {
     return 0;
   }
+
+  if (isPostgresActive()) {
+    let enqueuedCount = 0;
+    const claimed = await claimDueSchedules(workerId, 25);
+    for (const sch of claimed) {
+      const quota = await checkExecutionQuota(sch.workspaceUserId);
+      if (!quota.allowed) continue;
+      const res = await enqueueExecutionJob({
+        workspaceUserId: sch.workspaceUserId,
+        workflowId: sch.workflowId,
+        triggerNodeId: sch.triggerNodeId,
+        mode: 'schedule',
+        idempotencyKey: sch.idempotencyKey,
+        payload: {
+          triggeredAt: new Date().toISOString(),
+          runtime: 'postgres-queue',
+          scheduleId: sch.id,
+        },
+      });
+      if (res.enqueued) enqueuedCount++;
+    }
+
+    await dispatchVerifiedPayments(getAiClient);
+
+    if (process.env.A2U_DISABLE_INLINE_WORKER !== 'true') {
+      await processExecutionQueueBatch(workerId, getAiClient, { limit: 5, maxPerWorkspace: 2 });
+    }
+    return enqueuedCount;
+  }
+
+  // Dev JSON fallback
+  const store = ensureDevStoreLoaded();
   const now = Date.now();
   let started = 0;
 
   for (const [userId, ws] of Object.entries(store.workspaces)) {
     const owner = store.users.find((u) => u.id === userId);
     if (isSuspended(owner)) continue;
-    const quota = checkExecutionQuota(userId);
+    const quota = await checkExecutionQuota(userId);
     if (!quota.allowed) continue;
 
     for (const wf of ws.workflows) {
@@ -3176,10 +4762,7 @@ export async function runSchedulerTickNow(
       const scheduleNode = wf.nodes.find((n) => n.type === 'schedule' && !n.disabled);
       if (!scheduleNode) continue;
 
-      const intervalMs = Math.max(
-        quota.limits.minScheduleIntervalSeconds * 1000,
-        getScheduleIntervalMs(scheduleNode)
-      );
+      const intervalMs = Math.max(quota.limits.minScheduleIntervalSeconds * 1000, getScheduleIntervalMs(scheduleNode));
       const lastRun = ws.lastScheduleRunAt[wf.id] || 0;
       if (now - lastRun < intervalMs) continue;
 
@@ -3193,11 +4776,10 @@ export async function runSchedulerTickNow(
         userId,
         workflow: wf,
         mode: 'schedule',
-        getAiClient, startTriggerId: scheduleNode.id,
+        getAiClient,
+        startTriggerId: scheduleNode.id,
       })
-        .catch(() => {
-          // Errors are recorded in logs & executions
-        })
+        .catch(() => undefined)
         .finally(() => {
           runningScheduleKeys.delete(lockKey);
         });
@@ -3206,42 +4788,11 @@ export async function runSchedulerTickNow(
   return started;
 }
 
-export function dispatchVerifiedPayments(getAiClient: () => GoogleGenAI | null): number {
-  const store = ensureStoreLoaded();
-  if (store.platformSettings.maintenanceMode) return 0;
-  let dispatched = 0;
-  for (const order of store.billingOrders) {
-    if (!order.paidAt || !order.pendingPaymentWorkflowIds?.length) continue;
-    const owner = store.users.find((user) => user.id === order.userId && !isSuspended(user));
-    const workspace = owner && store.workspaces[owner.id];
-    const jobs = (workspace?.workflows ?? []).flatMap((workflow) => {
-      if (!workflow.active || !order.pendingPaymentWorkflowIds?.includes(workflow.id)) return [];
-      const trigger = workflow.nodes.find((node) => matchesPaymentTrigger(node, order));
-      return trigger ? [{ workflow, trigger }] : [];
-    });
-    // Claim before running external actions so webhook retries and server restarts cannot replay them.
-    if (!persistBillingOrder({ ...order, pendingPaymentWorkflowIds: [] })) continue;
-    for (const { workflow, trigger } of jobs) {
-      dispatched++;
-      void runPublishedWorkflowOnServer({
-        userId: order.userId, workflow, mode: 'payment', getAiClient, startTriggerId: trigger.id,
-        webhookPayload: { ...billingReceipt(order), status: 'paid' },
-      }).catch(() => { /* workflow errors are recorded in executions */ });
-    }
-  }
-  return dispatched;
-}
-
 export function startRealtimeBackgroundScheduler(getAiClient: () => GoogleGenAI | null): void {
+  const inlineWorkerId = `app_${process.pid}_${crypto.randomBytes(2).toString('hex')}`;
   setInterval(() => {
-    void (async () => {
-      await syncStoreFromPostgresIfUpdated();
-      dispatchVerifiedPayments(getAiClient);
-      await runSchedulerTickNow(getAiClient);
-    })().catch(() => {
-      // Ignore tick failures
-    });
-  }, 5000);
+    void runSchedulerTickNow(getAiClient, inlineWorkerId).catch(() => undefined);
+  }, 5000).unref();
 }
 
 function validPaymentWebhookSecret(node: ServerWorkflowNode, presented: string): boolean {
@@ -3256,17 +4807,61 @@ export async function triggerPublishedWebhooksOnServer(
   hookId: string,
   payload: unknown,
   getAiClient: () => GoogleGenAI | null,
-  webhookSecret = ''
+  webhookSecret = '',
+  webhookEventId?: string
 ): Promise<number> {
-  const store = ensureStoreLoaded();
-  if (store.platformSettings.maintenanceMode || !store.platformSettings.webhookIngestionEnabled) {
+  const settings = await getPlatformSettings();
+  if (settings.maintenanceMode || !settings.webhookIngestionEnabled) {
     return 0;
   }
+
   let triggered = 0;
+
+  if (isPostgresActive()) {
+    const targets = await repoGetActiveWebhookTargets(hookId);
+    for (const { userId, workflow } of targets) {
+      const owner = await getStoredUserById(userId);
+      if (isSuspended(owner)) continue;
+      const quota = await checkExecutionQuota(userId);
+      if (!quota.allowed) continue;
+
+      const hookNode = workflow.nodes.find(
+        (n) => n.type === 'webhook' && !n.disabled && String(n.parameters?.hookId || '') === hookId
+      );
+      if (!hookNode) continue;
+
+      if (
+        (webhookSecret || settings.strictWebhookSecretEnabled || requiresPaymentWebhookSecret(workflow.nodes as never)) &&
+        !validPaymentWebhookSecret(hookNode as ServerWorkflowNode, webhookSecret)
+      ) {
+        continue;
+      }
+
+      const res = await enqueueExecutionJob({
+        workspaceUserId: userId,
+        workflowId: workflow.id,
+        triggerNodeId: hookNode.id,
+        mode: 'webhook',
+        ...(webhookEventId ? { idempotencyKey: `wh:${webhookEventId}:${workflow.id}` } : {}),
+        payload,
+      });
+      if (res.enqueued) triggered++;
+    }
+
+    if (triggered > 0 && process.env.A2U_DISABLE_INLINE_WORKER !== 'true') {
+      void processExecutionQueueBatch(`wh_${process.pid}`, getAiClient, { limit: 5, maxPerWorkspace: 2 }).catch(
+        () => undefined
+      );
+    }
+    return triggered;
+  }
+
+  // Dev JSON fallback
+  const store = ensureDevStoreLoaded();
   for (const [userId, ws] of Object.entries(store.workspaces)) {
     const owner = store.users.find((u) => u.id === userId);
     if (isSuspended(owner)) continue;
-    const quota = checkExecutionQuota(userId);
+    const quota = await checkExecutionQuota(userId);
     if (!quota.allowed) continue;
     for (const wf of ws.workflows) {
       if (quota.limits.dailyExecutionsLimit > 0 && quota.usage.dailyExecutions >= quota.limits.dailyExecutionsLimit) break;
@@ -3274,29 +4869,23 @@ export async function triggerPublishedWebhooksOnServer(
       const hookNode = wf.nodes.find(
         (n) => n.type === 'webhook' && !n.disabled && String(n.parameters?.hookId || '') === hookId
       );
-      if (!hookNode || ((webhookSecret || store.platformSettings.strictWebhookSecretEnabled || requiresPaymentWebhookSecret(wf.nodes)) &&
-          !validPaymentWebhookSecret(hookNode, webhookSecret))) continue;
+      if (
+        !hookNode ||
+        ((webhookSecret || settings.strictWebhookSecretEnabled || requiresPaymentWebhookSecret(wf.nodes as never)) &&
+          !validPaymentWebhookSecret(hookNode, webhookSecret))
+      ) {
+        continue;
+      }
       triggered++;
-      runPublishedWebhooksExec(userId, wf, hookNode.id, payload, getAiClient);
+      void runPublishedWorkflowOnServer({
+        userId,
+        workflow: wf,
+        mode: 'webhook',
+        getAiClient,
+        startTriggerId: hookNode.id,
+        webhookPayload: payload,
+      }).catch(() => undefined);
     }
   }
   return triggered;
-}
-
-function runPublishedWebhooksExec(
-  userId: string,
-  wf: ServerWorkflow,
-  startTriggerId: string,
-  payload: unknown,
-  getAiClient: () => GoogleGenAI | null
-): void {
-  runPublishedWorkflowOnServer({
-    userId,
-    workflow: wf,
-    mode: 'webhook',
-    getAiClient, startTriggerId,
-    webhookPayload: payload,
-  }).catch(() => {
-    // Recorded in executions/logs
-  });
 }

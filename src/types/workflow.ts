@@ -118,6 +118,7 @@ export interface Workflow {
   active: boolean;
   publishedVersion?: number;
   publishedAt?: string;
+  version?: number;
   updatedAt: string;
   createdAt: string;
   createdByUserId?: string;
@@ -213,6 +214,9 @@ export interface Credential {
   type: 'bearer_token' | 'api_key_header' | 'basic_auth';
   headerName?: string;
   value: string;
+  hasValue?: boolean;
+  maskedValue?: string;
+  version?: number;
   username?: string;
   createdAt: string;
 }

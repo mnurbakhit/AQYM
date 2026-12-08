@@ -1,14 +1,13 @@
 import crypto from 'crypto';
 import type { SmsVerificationConfig, WebsitePlatformSettings } from './src/types/workflow.ts';
-import { getMasterEncryptionKey } from './serverCrypto.ts';
+import { getSessionSigningSecret } from './serverCrypto.ts';
 
-const RUNTIME_SECRET =
-  process.env.SESSION_SECRET?.trim() ||
-  process.env.A2U_SESSION_SECRET?.trim() ||
-  crypto.createHmac('sha256', getMasterEncryptionKey()).update('a2u:runtime-secret:v1').digest('hex');
+function getRuntimeSecret(): string {
+  return getSessionSigningSecret();
+}
 
 function deriveAesKey(purpose: string): Buffer {
-  return crypto.createHash('sha256').update(`${RUNTIME_SECRET}:${purpose}`).digest();
+  return crypto.createHash('sha256').update(`${getRuntimeSecret()}:${purpose}`).digest();
 }
 
 export function sealUserSecret(plaintext: string): string {
@@ -225,7 +224,7 @@ export function generateRecoveryCodes(count = 6): string[] {
 
 export function hashRecoveryCode(code: string): string {
   const normalized = code.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
-  return crypto.createHash('sha256').update(`${RUNTIME_SECRET}:recovery:${normalized}`).digest('hex');
+  return crypto.createHash('sha256').update(`${getRuntimeSecret()}:recovery:${normalized}`).digest('hex');
 }
 
 // ---------- Challenge Tokens for 2FA / SMS Login ----------
@@ -292,7 +291,7 @@ interface PendingOtpRecord {
 const pendingPhoneOtps = new Map<string, PendingOtpRecord>();
 
 function hashOtp(phone: string, purpose: string, code: string): string {
-  return crypto.createHash('sha256').update(`${RUNTIME_SECRET}:otp:${purpose}:${phone}:${code}`).digest('hex');
+  return crypto.createHash('sha256').update(`${getRuntimeSecret()}:otp:${purpose}:${phone}:${code}`).digest('hex');
 }
 
 export async function dispatchSmsVerificationOtp(

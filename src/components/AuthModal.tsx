@@ -14,7 +14,9 @@ import {
   UserPlus,
   X,
 } from 'lucide-react';
+import { signInWithPopup } from 'firebase/auth';
 import { useI18n } from '../i18n/I18nContext';
+import { firebaseAuth, googleAuthProvider } from '../lib/firebase';
 import { AuthUser, SmsVerificationConfig, WebsitePlatformSettings } from '../types/workflow';
 
 interface AuthModalProps {
@@ -284,6 +286,59 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
+  const handleGoogleSignIn = async () => {
+    setError(null);
+    setInfoNotice(null);
+    setLoading(true);
+    try {
+      const cred = await signInWithPopup(firebaseAuth, googleAuthProvider);
+      const idToken = await cred.user.getIdToken();
+      const res = await fetch('/api/auth/firebase', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'A2U' },
+        body: JSON.stringify({ idToken, preferredLocale: locale }),
+      });
+      const data = (await res.json()) as {
+        user?: AuthUser;
+        token?: string;
+        error?: string;
+        requiresVerification?: boolean;
+        challengeToken?: string;
+        methods?: ('totp' | 'phone')[];
+        maskedPhone?: string;
+        provider?: string;
+        smsDispatched?: boolean;
+        smsError?: string;
+      };
+      if (res.ok && data.requiresVerification && data.challengeToken && Array.isArray(data.methods) && data.methods.length > 0) {
+        const defaultMethod: 'totp' | 'phone' = data.methods.includes('totp') ? 'totp' : 'phone';
+        setChallenge({
+          challengeToken: data.challengeToken,
+          methods: data.methods,
+          activeMethod: defaultMethod,
+          maskedPhone: data.maskedPhone,
+          provider: data.provider,
+          smsDispatched: data.smsDispatched,
+          smsError: data.smsError,
+        });
+        setLoading(false);
+        return;
+      }
+      if (!res.ok || !data.user || !data.token) {
+        setError(data.error || 'Google sign-in failed.');
+        setLoading(false);
+        return;
+      }
+      await onAuthenticated(data.user, data.token);
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Google sign-in was cancelled or failed.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-xs p-4"
@@ -497,7 +552,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <div className="p-3 rounded-lg border border-amber-500/30 bg-amber-500/10 flex items-start gap-2.5">
                   <ShieldCheck className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                   <p className="text-[11px] leading-relaxed text-amber-800 dark:text-amber-200">
-                    {t('auth.first_owner_note')}
+                    Public registration creates standard member workspaces. Administrator access is provisioned explicitly via your server bootstrap token.
                   </p>
                 </div>
               )}
@@ -634,6 +689,27 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               >
                 {loading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
                 {mode === 'login' ? t('auth.submit_signin') : t('auth.submit_register')}
+              </button>
+
+              <div className="relative flex items-center py-0.5">
+                <div className="flex-grow border-t border-slate-200 dark:border-[#262D3D]" />
+                <span className="px-2.5 text-[10px] font-medium uppercase tracking-wider text-slate-400">or</span>
+                <div className="flex-grow border-t border-slate-200 dark:border-[#262D3D]" />
+              </div>
+
+              <button
+                type="button"
+                disabled={loading || (mode === 'register' && hasSuperAdmin === true && !registrationEnabled)}
+                onClick={handleGoogleSignIn}
+                className="w-full py-2.5 px-4 rounded-lg text-xs font-semibold border border-slate-200 dark:border-[#262D3D] bg-slate-50 dark:bg-[#0D1017] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#191F2C] disabled:opacity-60 inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" aria-hidden="true">
+                  <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
+                  <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" />
+                  <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z" />
+                  <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" />
+                </svg>
+                <span>Continue with Google</span>
               </button>
             </form>
           </>

@@ -279,18 +279,90 @@ export default function App() {
         executions?: ExecutionRecord[];
         logs?: WorkflowLogEntry[];
       }
-    ) => {
+    ): Promise<boolean> => {
       try {
-        await fetch('/api/workspace/state', {
+        const res = await fetch('/api/workspace/state', {
           method: 'PUT',
+          credentials: 'include',
           headers: {
             'Content-Type': 'application/json',
+            'X-Requested-With': 'A2U',
             Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify(payload),
         });
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          code?: string;
+          workflows?: Workflow[];
+          credentials?: Credential[];
+        };
+        if (res.status === 409 || data.code === 'CONCURRENCY_CONFLICT') {
+          setRunNotice({
+            type: 'error',
+            text: data.error || 'Version conflict detected: this record was updated in another session. Reloading latest state...',
+          });
+          const latest = await fetch('/api/workspace/state', {
+            credentials: 'include',
+            headers: { Authorization: `Bearer ${token}` },
+          }).catch(() => null);
+          if (latest?.ok) {
+            const latestJson = (await latest.json().catch(() => ({}))) as {
+              workflows?: Workflow[];
+              credentials?: Credential[];
+            };
+            if (Array.isArray(latestJson.workflows)) {
+              skipNextSyncRef.current = true;
+              setWorkflows(latestJson.workflows);
+            }
+            if (Array.isArray(latestJson.credentials)) {
+              skipNextSyncRef.current = true;
+              setCredentials(latestJson.credentials);
+            }
+          }
+          return false;
+        }
+        if (!res.ok) {
+          setRunNotice({
+            type: 'error',
+            text: data.error || `Failed to persist workspace changes (HTTP ${res.status}).`,
+          });
+          return false;
+        }
+        if (Array.isArray(data.workflows)) {
+          const versionMap = new Map(data.workflows.map((w) => [w.id, w.version]));
+          skipNextSyncRef.current = true;
+          setWorkflows((prev) =>
+            prev.map((w) => {
+              const v = versionMap.get(w.id);
+              return v !== undefined && v !== w.version ? { ...w, version: v } : w;
+            })
+          );
+        }
+        if (Array.isArray(data.credentials)) {
+          const credMetaMap = new Map(data.credentials.map((c) => [c.id, c]));
+          skipNextSyncRef.current = true;
+          setCredentials((prev) =>
+            prev.map((c) => {
+              const srv = credMetaMap.get(c.id);
+              if (!srv) return c;
+              return {
+                ...c,
+                value: '',
+                hasValue: srv.hasValue ?? c.hasValue,
+                maskedValue: srv.maskedValue ?? c.maskedValue,
+                version: srv.version ?? c.version,
+              };
+            })
+          );
+        }
+        return true;
       } catch {
-        // Silent retry on next workspace change
+        setRunNotice({
+          type: 'error',
+          text: 'Could not reach server to save workspace changes. Your edits remain open in this tab.',
+        });
+        return false;
       }
     },
     []
@@ -556,12 +628,15 @@ export default function App() {
     [activeWorkflow?.id]
   );
 
-  const handleSaveWorkflow = useCallback(() => {
-    localStorage.setItem(STORAGE_KEYS.workflows, JSON.stringify(workflows));
-    if (authToken) {
-      pushWorkspaceToServer(authToken, { workflows, credentials });
+  const handleSaveWorkflow = useCallback(async () => {
+    if (!authToken) {
+      setDirty(false);
+      return;
     }
-    setDirty(false);
+    const ok = await pushWorkspaceToServer(authToken, { workflows, credentials });
+    if (ok) {
+      setDirty(false);
+    }
   }, [workflows, credentials, authToken, pushWorkspaceToServer]);
 
   // Keyboard shortcuts
@@ -1207,9 +1282,27 @@ export default function App() {
     setWorkflows((prev) => [dup, ...prev]);
   };
 
-  const handleDeleteWorkflow = (id: string) => {
+  const handleDeleteWorkflow = async (id: string) => {
     if (workflows.length <= 1) return;
+    if (authToken) {
+      try {
+        const res = await fetch(`/api/workspace/workflows/${encodeURIComponent(id)}`, {
+          method: 'DELETE',
+          credentials: 'include',
+          headers: { 'X-Requested-With': 'A2U', Authorization: `Bearer ${authToken}` },
+        });
+        if (!res.ok && res.status !== 404) {
+          const data = (await res.json().catch(() => ({}))) as { error?: string };
+          setRunNotice({ type: 'error', text: data.error || 'Could not delete workflow from database.' });
+          return;
+        }
+      } catch {
+        setRunNotice({ type: 'error', text: 'Network error while deleting workflow from server.' });
+        return;
+      }
+    }
     const remaining = workflows.filter((w) => w.id !== id);
+    skipNextSyncRef.current = true;
     setWorkflows(remaining);
     if (activeWorkflowId === id && remaining[0]) {
       setActiveWorkflowId(remaining[0].id);
@@ -2000,13 +2093,62 @@ export default function App() {
               setPaymentConnectionOrigin(undefined);
               setSection('editor');
             })}
-            onSaveCredential={(credential) => setCredentials((previous) => {
-              const exists = previous.some(({ id }) => id === credential.id);
-              return exists ? previous.map((entry) => entry.id === credential.id ? credential : entry) : [credential, ...previous];
-            })}
-            onDeleteCredential={(id) =>
-              setCredentials((prev) => prev.filter((c) => c.id !== id))
-            }
+            onSaveCredential={async (credential) => {
+              if (authToken) {
+                try {
+                  const res = await fetch(`/api/workspace/credentials/${encodeURIComponent(credential.id)}`, {
+                    method: 'PUT',
+                    credentials: 'include',
+                    headers: {
+                      'Content-Type': 'application/json',
+                      'X-Requested-With': 'A2U',
+                      Authorization: `Bearer ${authToken}`,
+                    },
+                    body: JSON.stringify(credential),
+                  });
+                  const data = (await res.json().catch(() => ({}))) as { credential?: Credential; error?: string };
+                  if (!res.ok) {
+                    setRunNotice({ type: 'error', text: data.error || 'Could not save encrypted credential.' });
+                    return;
+                  }
+                  const savedCred = data.credential ?? { ...credential, value: '' };
+                  skipNextSyncRef.current = true;
+                  setCredentials((previous) => {
+                    const exists = previous.some(({ id }) => id === savedCred.id);
+                    return exists ? previous.map((entry) => entry.id === savedCred.id ? savedCred : entry) : [savedCred, ...previous];
+                  });
+                  return;
+                } catch {
+                  setRunNotice({ type: 'error', text: 'Network error while saving encrypted credential.' });
+                  return;
+                }
+              }
+              setCredentials((previous) => {
+                const exists = previous.some(({ id }) => id === credential.id);
+                return exists ? previous.map((entry) => entry.id === credential.id ? credential : entry) : [credential, ...previous];
+              });
+            }}
+            onDeleteCredential={async (id) => {
+              if (authToken) {
+                try {
+                  const res = await fetch(`/api/workspace/credentials/${encodeURIComponent(id)}`, {
+                    method: 'DELETE',
+                    credentials: 'include',
+                    headers: { 'X-Requested-With': 'A2U', Authorization: `Bearer ${authToken}` },
+                  });
+                  if (!res.ok && res.status !== 404) {
+                    const data = (await res.json().catch(() => ({}))) as { error?: string };
+                    setRunNotice({ type: 'error', text: data.error || 'Could not delete credential.' });
+                    return;
+                  }
+                } catch {
+                  setRunNotice({ type: 'error', text: 'Network error while deleting credential.' });
+                  return;
+                }
+              }
+              skipNextSyncRef.current = true;
+              setCredentials((prev) => prev.filter((c) => c.id !== id));
+            }}
           />
         )}
 
@@ -2029,6 +2171,24 @@ export default function App() {
             currentUser={currentUser}
             onSettingsUpdated={handleAdminSettingsUpdated}
           />
+        )}
+
+        {section !== 'editor' && runNotice && (
+          <div
+            className={`fixed bottom-4 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-lg border text-xs font-medium flex items-center gap-3 shadow-md ${
+              runNotice.type === 'success'
+                ? 'bg-white dark:bg-[#141821] border-emerald-500/40 text-emerald-700 dark:text-emerald-400'
+                : 'bg-white dark:bg-[#141821] border-red-500/40 text-red-600 dark:text-red-400'
+            }`}
+          >
+            <span className="tabular-nums">{runNotice.text}</span>
+            <button
+              onClick={() => setRunNotice(null)}
+              className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
         )}
       </div>
 

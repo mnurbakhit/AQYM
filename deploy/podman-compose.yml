@@ -134,6 +134,13 @@ services:
       PORT: "3100"
       A2U_STRICT_SECURITY_HEADERS: "true"
       A2U_DISABLE_INLINE_SCHEDULER: "true"
+      A2U_DISABLE_INLINE_WORKER: "true"
+      A2U_REQUIRE_POSTGRES: "true"
+      SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET in .env}
+      A2U_ENCRYPTION_KEY: ${A2U_ENCRYPTION_KEY:?Set A2U_ENCRYPTION_KEY in .env}
+      A2U_ENCRYPTION_KEY_VERSION: ${A2U_ENCRYPTION_KEY_VERSION:-v1}
+      A2U_ENCRYPTION_PREVIOUS_KEYS: ${A2U_ENCRYPTION_PREVIOUS_KEYS:-}
+      A2U_ENABLE_LIVE_PAYMENT_AUTOMATION: ${A2U_ENABLE_LIVE_PAYMENT_AUTOMATION:-false}
       DATABASE_URL: postgresql://${A2U_DB_USER:-a2u_app}:${A2U_DB_PASSWORD}@a2u-postgres:5432/${A2U_DB_NAME:-a2u}
       REDIS_URL: redis://:${A2U_REDIS_PASSWORD}@a2u-redis:6379/0
     volumes:
@@ -150,7 +157,7 @@ services:
           memory: 1536M
           pids: 256
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3100/api/health >/dev/null 2>&1 || exit 1"]
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3100/api/ready >/dev/null 2>&1 || exit 1"]
       interval: 20s
       timeout: 5s
       retries: 4
@@ -162,6 +169,8 @@ services:
     restart: unless-stopped
     command: ["npx", "tsx", "deploy/worker.ts"]
     depends_on:
+      a2u-postgres:
+        condition: service_healthy
       a2u-app:
         condition: service_healthy
       a2u-redis:
@@ -173,6 +182,12 @@ services:
     environment:
       NODE_ENV: production
       A2U_INTERNAL_API_URL: http://a2u-app:3100
+      A2U_REQUIRE_POSTGRES: "true"
+      SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET in .env}
+      A2U_ENCRYPTION_KEY: ${A2U_ENCRYPTION_KEY:?Set A2U_ENCRYPTION_KEY in .env}
+      A2U_ENCRYPTION_KEY_VERSION: ${A2U_ENCRYPTION_KEY_VERSION:-v1}
+      A2U_ENCRYPTION_PREVIOUS_KEYS: ${A2U_ENCRYPTION_PREVIOUS_KEYS:-}
+      A2U_ENABLE_LIVE_PAYMENT_AUTOMATION: ${A2U_ENABLE_LIVE_PAYMENT_AUTOMATION:-false}
       DATABASE_URL: postgresql://${A2U_DB_USER:-a2u_app}:${A2U_DB_PASSWORD}@a2u-postgres:5432/${A2U_DB_NAME:-a2u}
       REDIS_URL: redis://:${A2U_REDIS_PASSWORD}@a2u-redis:6379/0
     volumes:
@@ -207,6 +222,13 @@ services:
       NODE_ENV: production
       A2U_INTERNAL_API_URL: http://a2u-app:3100
       A2U_SCHEDULER_TICK_MS: "5000"
+      A2U_DISABLE_INLINE_WORKER: "true"
+      A2U_REQUIRE_POSTGRES: "true"
+      SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET in .env}
+      A2U_ENCRYPTION_KEY: ${A2U_ENCRYPTION_KEY:?Set A2U_ENCRYPTION_KEY in .env}
+      A2U_ENCRYPTION_KEY_VERSION: ${A2U_ENCRYPTION_KEY_VERSION:-v1}
+      A2U_ENCRYPTION_PREVIOUS_KEYS: ${A2U_ENCRYPTION_PREVIOUS_KEYS:-}
+      A2U_ENABLE_LIVE_PAYMENT_AUTOMATION: ${A2U_ENABLE_LIVE_PAYMENT_AUTOMATION:-false}
       DATABASE_URL: postgresql://${A2U_DB_USER:-a2u_app}:${A2U_DB_PASSWORD}@a2u-postgres:5432/${A2U_DB_NAME:-a2u}
       REDIS_URL: redis://:${A2U_REDIS_PASSWORD}@a2u-redis:6379/0
     volumes:

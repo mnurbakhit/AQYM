@@ -195,6 +195,8 @@ services:
     restart: unless-stopped
     command: ["npx", "tsx", "deploy/scheduler.ts"]
     depends_on:
+      a2u-postgres:
+        condition: service_healthy
       a2u-app:
         condition: service_healthy
     networks:
@@ -205,6 +207,8 @@ services:
       NODE_ENV: production
       A2U_INTERNAL_API_URL: http://a2u-app:3100
       A2U_SCHEDULER_TICK_MS: "5000"
+      DATABASE_URL: postgresql://${A2U_DB_USER:-a2u_app}:${A2U_DB_PASSWORD}@a2u-postgres:5432/${A2U_DB_NAME:-a2u}
+      REDIS_URL: redis://:${A2U_REDIS_PASSWORD}@a2u-redis:6379/0
     volumes:
       - a2u-app-data:/app/.flowcraft-data
       - a2u-app-logs:/app/logs

@@ -33,6 +33,9 @@ import {
   confirmTwoFactorSetup,
   createSessionToken,
   disableTwoFactor,
+  flushPersistenceStore,
+  getStorageBackendStatus,
+  initPersistenceStore,
   isLocalPlanTesting,
   setLocalTestPlan,
   getAdminOverview,
@@ -92,6 +95,7 @@ import {
   sendTestSupportEmail,
 } from './serverSupportMailer.ts';
 import { getEncryptionStatus } from './serverCrypto.ts';
+import { checkPostgresHealth } from './serverPostgres.ts';
 import type { UsagePlanId } from './src/data/usagePlans.ts';
 
 dotenv.config();
@@ -299,6 +303,8 @@ function isBlockedHostname(hostname: string): boolean {
 }
 
 async function startServer() {
+  await initPersistenceStore();
+
   const app = express();
   const PORT = Number(process.env.PORT) || 3000;
   app.disable('x-powered-by');
@@ -343,13 +349,21 @@ async function startServer() {
     });
   });
 
-  app.get('/api/ready', (_req, res) => {
+  app.get('/api/ready', async (_req, res) => {
     const encryption = getEncryptionStatus();
-    res.json({
-      ready: true,
+    const pgHealth = await checkPostgresHealth();
+    const storage = getStorageBackendStatus();
+    const ready = !pgHealth.configured || pgHealth.connected;
+    res.status(ready ? 200 : 503).json({
+      ready,
       service: 'a2u',
+      storageBackend: storage.backend,
+      storeVersion: storage.version,
+      pendingWrites: storage.pendingWrites,
       encryption,
-      postgresConfigured: Boolean(process.env.DATABASE_URL?.trim()),
+      postgresConfigured: pgHealth.configured,
+      postgresConnected: pgHealth.connected,
+      ...(pgHealth.error ? { postgresError: pgHealth.error } : {}),
       redisConfigured: Boolean(process.env.REDIS_URL?.trim()),
       timestamp: new Date().toISOString(),
     });
@@ -2429,9 +2443,11 @@ async function startServer() {
   });
 
   const gracefulShutdown = (signal: string) => {
-    console.log(`[A2U] Received ${signal}, shutting down gracefully...`);
+    console.log(`[A2U] Received ${signal}, flushing database writes and shutting down gracefully...`);
     server.close(() => {
-      process.exit(0);
+      void flushPersistenceStore()
+        .catch(() => undefined)
+        .finally(() => process.exit(0));
     });
     setTimeout(() => process.exit(1), 10000).unref();
   };
@@ -2439,4 +2455,7 @@ async function startServer() {
   process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 }
 
-startServer();
+startServer().catch((err) => {
+  console.error('[A2U] Fatal startup error:', err);
+  process.exit(1);
+});

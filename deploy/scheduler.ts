@@ -6,7 +6,11 @@
  */
 import 'dotenv/config';
 import { GoogleGenAI } from '@google/genai';
-import { startRealtimeBackgroundScheduler } from '../serverStore.ts';
+import {
+  flushPersistenceStore,
+  initPersistenceStore,
+  startRealtimeBackgroundScheduler,
+} from '../serverStore.ts';
 
 function log(level: 'INFO' | 'WARN' | 'ERROR', msg: string, meta?: Record<string, unknown>) {
   console.log(
@@ -33,18 +37,28 @@ function getGeminiClient(): GoogleGenAI | null {
   });
 }
 
-log('INFO', 'A2U independent scheduler started');
-startRealtimeBackgroundScheduler(getGeminiClient);
-
 const keepAlive = setInterval(() => {
   // Keep event loop alive cleanly until SIGTERM/SIGINT
 }, 60_000);
 
+async function main() {
+  await initPersistenceStore();
+  log('INFO', 'A2U independent scheduler started');
+  startRealtimeBackgroundScheduler(getGeminiClient);
+}
+
 function shutdown(signal: string) {
-  log('INFO', `Received ${signal}, stopping A2U scheduler...`);
+  log('INFO', `Received ${signal}, flushing DB writes and stopping A2U scheduler...`);
   clearInterval(keepAlive);
-  process.exit(0);
+  void flushPersistenceStore()
+    .catch(() => undefined)
+    .finally(() => process.exit(0));
 }
 
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
+
+main().catch((err) => {
+  log('ERROR', 'Scheduler startup failed', { error: err instanceof Error ? err.message : String(err) });
+  process.exit(1);
+});

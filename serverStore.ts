@@ -17,6 +17,15 @@ import type {
 } from './src/types/workflow.ts';
 import { defaultSupportEmailConfig } from './serverSupportMailer.ts';
 import { getMasterEncryptionKey } from './serverCrypto.ts';
+import {
+  closePostgresPool,
+  getPostgresStoreVersion,
+  initPostgresAndLoad,
+  isPostgresConfigured,
+  loadStoreFromPostgres,
+  saveStoreToPostgres,
+  type PostgresStoreSnapshot,
+} from './serverPostgres.ts';
 import { NODE_CATALOG_MAP } from './src/data/nodeCatalog.ts';
 import {
   buildOtpAuthUri,
@@ -352,6 +361,9 @@ function defaultPlatformSettings(): PlatformModuleSettings {
 }
 
 let storeCache: PersistedStore | null = null;
+let knownPostgresVersion = 0;
+let pendingPgWrites = 0;
+let pgWriteChain: Promise<void> = Promise.resolve();
 const localTestPlans = new Map<string, UsagePlanId>();
 
 export function isLocalPlanTesting(): boolean {
@@ -364,98 +376,165 @@ function getLocalTestPlan(userId?: string): UsagePlanDefinition | undefined {
   return id ? getUsagePlans().find((plan) => plan.id === id) : undefined;
 }
 
+function hydratePersistedStore(parsed?: Partial<PersistedStore> | null): PersistedStore {
+  if (!parsed || typeof parsed !== 'object') {
+    return {
+      users: [],
+      workspaces: {},
+      platformSettings: defaultPlatformSettings(),
+      adminAuditLogs: [],
+      supportTickets: [],
+      billingOrders: [],
+      paymentConnections: [],
+      billingSettings: structuredClone(defaultBillingSettings),
+      translationCache: {},
+    };
+  }
+  const migrateBrandText = (val: unknown) =>
+    typeof val === 'string' ? val.replace(/\bAQYM\b/g, 'A2U') : val;
+  const defSettings = defaultPlatformSettings();
+  const rawWebsite = (parsed.platformSettings?.websiteSettings || {}) as Partial<WebsitePlatformSettings>;
+  const migratedWebsite: WebsitePlatformSettings = {
+    ...defaultWebsiteSettings(),
+    ...rawWebsite,
+    platformName: (migrateBrandText(rawWebsite.platformName) as string) || 'A2U',
+    siteTitle: (migrateBrandText(rawWebsite.siteTitle) as string) || 'A2U — Visual Workflow Automation',
+    seoDescription: (migrateBrandText(rawWebsite.seoDescription) as string) || defaultWebsiteSettings().seoDescription,
+    footerText: (migrateBrandText(rawWebsite.footerText) as string) || defaultWebsiteSettings().footerText,
+    aboutSubtitle: (migrateBrandText(rawWebsite.aboutSubtitle) as string) || defaultWebsiteSettings().aboutSubtitle,
+    aboutStory: (migrateBrandText(rawWebsite.aboutStory) as string) || defaultWebsiteSettings().aboutStory,
+  };
+  const rawSms = (parsed.platformSettings?.smsVerification || {}) as Partial<SmsVerificationConfig>;
+  const migratedSms: SmsVerificationConfig = {
+    ...defaultSmsVerificationConfig(),
+    ...rawSms,
+    senderName: (migrateBrandText(rawSms.senderName) as string) || 'A2U',
+  };
+  const migratedDefaultLang = parsed.platformSettings?.defaultLanguage || 'mn';
+  const migratedCustomLanguages = Array.isArray(parsed.platformSettings?.customLanguages)
+    ? parsed.platformSettings!.customLanguages.map((lang) => {
+        if (!lang.translations) return lang;
+        const nextTranslations: Record<string, string> = {};
+        for (const [k, v] of Object.entries(lang.translations)) {
+          nextTranslations[k] = typeof v === 'string' ? v.replace(/\bAQYM\b/g, 'A2U') : v;
+        }
+        return { ...lang, translations: nextTranslations };
+      })
+    : undefined;
+  const rawUsers = Array.isArray(parsed.users) ? parsed.users : [];
+  const hydratedUsers: StoredUser[] = rawUsers.map((u, idx) => ({
+    ...u,
+    role: u.role || (idx === 0 ? 'super_admin' : 'member'),
+    status: u.status || 'active',
+    plan: (u.role || (idx === 0 ? 'super_admin' : 'member')) === 'super_admin' ? undefined : u.plan,
+    preferredLocale: u.preferredLocale || migratedDefaultLang,
+  }));
+  return {
+    users: hydratedUsers,
+    workspaces:
+      parsed.workspaces && typeof parsed.workspaces === 'object'
+        ? parsed.workspaces
+        : {},
+    platformSettings: {
+      ...defSettings,
+      ...(parsed.platformSettings || {}),
+      defaultLanguage: migratedDefaultLang,
+      ...(migratedCustomLanguages ? { customLanguages: migratedCustomLanguages } : {}),
+      disabledConnectorTypes: Array.isArray(parsed.platformSettings?.disabledConnectorTypes)
+        ? parsed.platformSettings!.disabledConnectorTypes.filter((t): t is string => typeof t === 'string')
+        : [],
+      enabledCategories: {
+        ...defSettings.enabledCategories,
+        ...(parsed.platformSettings?.enabledCategories || {}),
+      },
+      websiteSettings: migratedWebsite,
+      smsVerification: migratedSms,
+    },
+    adminAuditLogs: Array.isArray(parsed.adminAuditLogs) ? parsed.adminAuditLogs : [],
+    supportTickets: Array.isArray(parsed.supportTickets) ? parsed.supportTickets : [],
+    billingOrders: Array.isArray(parsed.billingOrders) ? parsed.billingOrders : [],
+    paymentConnections: Array.isArray(parsed.paymentConnections) ? parsed.paymentConnections : [],
+    billingSettings: hydrateBillingSettings(parsed.billingSettings),
+    translationCache:
+      parsed.translationCache && typeof parsed.translationCache === 'object'
+        ? parsed.translationCache
+        : {},
+  };
+}
+
+function readJsonStoreFromDisk(): Partial<PersistedStore> | null {
+  try {
+    if (!fs.existsSync(STORE_FILE)) return null;
+    const raw = fs.readFileSync(STORE_FILE, 'utf-8');
+    return JSON.parse(raw) as Partial<PersistedStore>;
+  } catch {
+    return null;
+  }
+}
+
+function toPostgresSnapshot(store: PersistedStore): PostgresStoreSnapshot {
+  return structuredClone(store) as unknown as PostgresStoreSnapshot;
+}
+
+export async function initPersistenceStore(): Promise<void> {
+  if (!isPostgresConfigured()) {
+    ensureStoreLoaded();
+    console.log('[A2U Store] Using local JSON file persistence (.flowcraft-data/store.json)');
+    return;
+  }
+  const loaded = await initPostgresAndLoad();
+  if (loaded.empty) {
+    const diskData = readJsonStoreFromDisk();
+    storeCache = hydratePersistedStore(diskData);
+    knownPostgresVersion = await saveStoreToPostgres(toPostgresSnapshot(storeCache));
+    console.log(
+      `[A2U Store] PostgreSQL initialized${diskData ? ' (migrated existing store.json)' : ''} · users: ${storeCache.users.length}`
+    );
+    return;
+  }
+  storeCache = hydratePersistedStore(loaded.snapshot as Partial<PersistedStore>);
+  knownPostgresVersion = loaded.version;
+  console.log(
+    `[A2U Store] PostgreSQL connected (v${knownPostgresVersion}) · users: ${storeCache.users.length}`
+  );
+}
+
+export async function syncStoreFromPostgresIfUpdated(): Promise<void> {
+  if (!isPostgresConfigured() || pendingPgWrites > 0) return;
+  try {
+    const remoteVer = await getPostgresStoreVersion();
+    if (remoteVer > knownPostgresVersion && pendingPgWrites === 0) {
+      const loaded = await loadStoreFromPostgres();
+      if (pendingPgWrites === 0) {
+        storeCache = hydratePersistedStore(loaded.snapshot as Partial<PersistedStore>);
+        knownPostgresVersion = loaded.version;
+      }
+    }
+  } catch (err) {
+    console.error('[A2U Postgres] Version sync warning:', err instanceof Error ? err.message : err);
+  }
+}
+
+export async function flushPersistenceStore(): Promise<void> {
+  await pgWriteChain.catch(() => undefined);
+  await closePostgresPool();
+}
+
+export function getStorageBackendStatus(): {
+  backend: 'postgresql' | 'json-file';
+  pendingWrites: number;
+  version: number;
+} {
+  return {
+    backend: isPostgresConfigured() ? 'postgresql' : 'json-file',
+    pendingWrites: pendingPgWrites,
+    version: knownPostgresVersion,
+  };
+}
+
 function ensureStoreLoaded(): PersistedStore {
   if (storeCache) return storeCache;
-  try {
-    if (fs.existsSync(STORE_FILE)) {
-      const raw = fs.readFileSync(STORE_FILE, 'utf-8');
-      const parsed = JSON.parse(raw) as Partial<PersistedStore>;
-      const migrateBrandText = (val: unknown) =>
-        typeof val === 'string' ? val.replace(/\bAQYM\b/g, 'A2U') : val;
-      const defSettings = defaultPlatformSettings();
-      const rawWebsite = (parsed.platformSettings?.websiteSettings || {}) as Partial<WebsitePlatformSettings>;
-      const migratedWebsite: WebsitePlatformSettings = {
-        ...defaultWebsiteSettings(),
-        ...rawWebsite,
-        platformName: (migrateBrandText(rawWebsite.platformName) as string) || 'A2U',
-        siteTitle: (migrateBrandText(rawWebsite.siteTitle) as string) || 'A2U — Visual Workflow Automation',
-        seoDescription: (migrateBrandText(rawWebsite.seoDescription) as string) || defaultWebsiteSettings().seoDescription,
-        footerText: (migrateBrandText(rawWebsite.footerText) as string) || defaultWebsiteSettings().footerText,
-        aboutSubtitle: (migrateBrandText(rawWebsite.aboutSubtitle) as string) || defaultWebsiteSettings().aboutSubtitle,
-        aboutStory: (migrateBrandText(rawWebsite.aboutStory) as string) || defaultWebsiteSettings().aboutStory,
-      };
-      const rawSms = (parsed.platformSettings?.smsVerification || {}) as Partial<SmsVerificationConfig>;
-      const migratedSms: SmsVerificationConfig = {
-        ...defaultSmsVerificationConfig(),
-        ...rawSms,
-        senderName: (migrateBrandText(rawSms.senderName) as string) || 'A2U',
-      };
-      const migratedDefaultLang = parsed.platformSettings?.defaultLanguage || 'mn';
-      const migratedCustomLanguages = Array.isArray(parsed.platformSettings?.customLanguages)
-        ? parsed.platformSettings!.customLanguages.map((lang) => {
-            if (!lang.translations) return lang;
-            const nextTranslations: Record<string, string> = {};
-            for (const [k, v] of Object.entries(lang.translations)) {
-              nextTranslations[k] = typeof v === 'string' ? v.replace(/\bAQYM\b/g, 'A2U') : v;
-            }
-            return { ...lang, translations: nextTranslations };
-          })
-        : undefined;
-      const rawUsers = Array.isArray(parsed.users) ? parsed.users : [];
-      const hydratedUsers: StoredUser[] = rawUsers.map((u, idx) => ({
-        ...u,
-        role: u.role || (idx === 0 ? 'super_admin' : 'member'),
-        status: u.status || 'active',
-        plan: (u.role || (idx === 0 ? 'super_admin' : 'member')) === 'super_admin' ? undefined : u.plan,
-        preferredLocale: u.preferredLocale || migratedDefaultLang,
-      }));
-      storeCache = {
-        users: hydratedUsers,
-        workspaces:
-          parsed.workspaces && typeof parsed.workspaces === 'object'
-            ? parsed.workspaces
-            : {},
-        platformSettings: {
-          ...defSettings,
-          ...(parsed.platformSettings || {}),
-          defaultLanguage: migratedDefaultLang,
-          ...(migratedCustomLanguages ? { customLanguages: migratedCustomLanguages } : {}),
-          disabledConnectorTypes: Array.isArray(parsed.platformSettings?.disabledConnectorTypes)
-            ? parsed.platformSettings!.disabledConnectorTypes.filter((t): t is string => typeof t === 'string')
-            : [],
-          enabledCategories: {
-            ...defSettings.enabledCategories,
-            ...(parsed.platformSettings?.enabledCategories || {}),
-          },
-          websiteSettings: migratedWebsite,
-          smsVerification: migratedSms,
-        },
-        adminAuditLogs: Array.isArray(parsed.adminAuditLogs) ? parsed.adminAuditLogs : [],
-        supportTickets: Array.isArray(parsed.supportTickets) ? parsed.supportTickets : [],
-        billingOrders: Array.isArray(parsed.billingOrders) ? parsed.billingOrders : [],
-        paymentConnections: Array.isArray(parsed.paymentConnections) ? parsed.paymentConnections : [],
-        billingSettings: hydrateBillingSettings(parsed.billingSettings),
-        translationCache:
-          parsed.translationCache && typeof parsed.translationCache === 'object'
-            ? parsed.translationCache
-            : {},
-      };
-      return storeCache;
-    }
-  } catch {
-    // Fall back to fresh store
-  }
-  storeCache = {
-    users: [],
-    workspaces: {},
-    platformSettings: defaultPlatformSettings(),
-    adminAuditLogs: [],
-    supportTickets: [],
-    billingOrders: [],
-    paymentConnections: [],
-    billingSettings: structuredClone(defaultBillingSettings),
-    translationCache: {},
-  };
+  storeCache = hydratePersistedStore(readJsonStoreFromDisk());
   return storeCache;
 }
 
@@ -500,6 +579,22 @@ function recordAudit(actorEmail: string, action: string, details: string, target
 
 function saveStore(): boolean {
   const store = ensureStoreLoaded();
+  if (isPostgresConfigured()) {
+    const snapshot = toPostgresSnapshot(store);
+    pendingPgWrites++;
+    pgWriteChain = pgWriteChain
+      .then(async () => {
+        const newVer = await saveStoreToPostgres(snapshot);
+        knownPostgresVersion = newVer;
+      })
+      .catch((err) => {
+        console.error('[A2U Postgres] Failed to persist store transaction:', err instanceof Error ? err.message : err);
+      })
+      .finally(() => {
+        pendingPgWrites = Math.max(0, pendingPgWrites - 1);
+      });
+    return true;
+  }
   try {
     if (!fs.existsSync(DATA_DIR)) {
       fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -3139,8 +3234,11 @@ export function dispatchVerifiedPayments(getAiClient: () => GoogleGenAI | null):
 
 export function startRealtimeBackgroundScheduler(getAiClient: () => GoogleGenAI | null): void {
   setInterval(() => {
-    dispatchVerifiedPayments(getAiClient);
-    runSchedulerTickNow(getAiClient).catch(() => {
+    void (async () => {
+      await syncStoreFromPostgresIfUpdated();
+      dispatchVerifiedPayments(getAiClient);
+      await runSchedulerTickNow(getAiClient);
+    })().catch(() => {
       // Ignore tick failures
     });
   }, 5000);

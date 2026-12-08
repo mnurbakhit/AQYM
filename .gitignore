@@ -7,3 +7,5 @@ coverage/
 .env*
 !.env.example
 .flowcraft-data/
+
+.a2u-db-admin.env

@@ -29,9 +29,12 @@ services:
       - a2u-net
     environment:
       POSTGRES_DB: ${A2U_DB_NAME:-a2u}
-      POSTGRES_USER: ${A2U_DB_USER:-a2u_app}
-      POSTGRES_PASSWORD: ${A2U_DB_PASSWORD:?Set A2U_DB_PASSWORD in .env}
+      POSTGRES_USER: a2u_db_admin
+      A2U_DB_USER: ${A2U_DB_USER:-a2u_app}
+      A2U_DB_PASSWORD: ${A2U_DB_PASSWORD:?Set A2U_DB_PASSWORD in .env}
       PGDATA: /var/lib/postgresql/data/pgdata
+    env_file:
+      - ../.a2u-db-admin.env
     command:
       - postgres
       - -c
@@ -46,6 +49,7 @@ services:
       - log_min_duration_statement=500
     volumes:
       - a2u-postgres-data:/var/lib/postgresql/data
+      - ./postgres/10-init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro,Z
     security_opt:
       - no-new-privileges:true
     healthcheck:

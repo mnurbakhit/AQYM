@@ -22,11 +22,12 @@ podman exec a2u-postgres pg_dump -U "${A2U_DB_USER:-a2u_app}" -d "${A2U_DB_NAME:
 podman exec -i a2u-postgres pg_restore --list < "$work/postgres.dump" >/dev/null
 podman exec a2u-app tar -czf - -C /app .flowcraft-data > "$work/app-data.tar.gz"
 cp .env "$work/env.backup"
-chmod 600 "$work/env.backup"
+cp .a2u-db-admin.env "$work/db-admin.env.backup"
+chmod 600 "$work/env.backup" "$work/db-admin.env.backup"
 tar -czf "$work/deploy.tar.gz" deploy
 printf '%s\n' "${A2U_SOURCE_COMMIT:-unknown}" > "$work/source-commit"
 printf '%s\n' "${A2U_IMAGE_TAG:-unknown}" > "$work/image-tag"
-(cd "$work"; sha256sum postgres.dump app-data.tar.gz env.backup deploy.tar.gz source-commit image-tag > SHA256SUMS)
+(cd "$work"; sha256sum postgres.dump app-data.tar.gz env.backup db-admin.env.backup deploy.tar.gz source-commit image-tag > SHA256SUMS)
 restic backup --host a2u --tag a2u "$work"
 restic check
 echo "Authenticated encrypted backup created; keep recovery password separately and test restore."

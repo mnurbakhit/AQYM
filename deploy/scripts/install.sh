@@ -17,7 +17,7 @@ if podman ps -a --format '{{.Names}}' | grep -Eq '^a2u-(app|postgres|worker|sche
    [[ -n "$(ss -H -ltn 'sport = :3100')" ]]; then
   echo "STOP: Existing A2U resource or port collision. No existing resource was changed."; exit 1
 fi
-if [[ -e .env ]]; then
+if [[ -e .env || -e .a2u-db-admin.env ]]; then
   echo "STOP: .env exists. Preserve it; inspect previous install before retrying."; exit 1
 fi
 tmp="$(mktemp "$APP_DIR/.env.new.XXXXXX")"
@@ -33,12 +33,15 @@ setval A2U_DEPLOY_MODE "$mode"
 setval A2U_IMAGE_TAG "git-$(git rev-parse --short=12 HEAD)"
 setval A2U_SOURCE_COMMIT "$(git rev-parse HEAD)"
 mv "$tmp" .env
+printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)" > .a2u-db-admin.env
+chmod 600 .a2u-db-admin.env
 mkdir -p backups logs
 chmod 700 backups logs
 source deploy/scripts/common.sh
 podman build -t "localhost/a2u-platform:$A2U_IMAGE_TAG" -f deploy/Containerfile .
 # Start only the database and API, never background jobs or a local runner automatically.
 "${COMPOSE[@]}" up -d a2u-postgres
+bash deploy/scripts/migrate.sh
 "${COMPOSE[@]}" up -d --no-build a2u-app
 verify_ready
 echo "Private staging API ready. Keep public access and workers disabled until reviewed."

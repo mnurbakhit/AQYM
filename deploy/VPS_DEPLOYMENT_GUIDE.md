@@ -33,3 +33,6 @@ Build the runner separately in a disposable staging environment. Set A2U_JS_RUNN
 
 ## Validation and release gate
 See TEST_REPORT.md and the GitHub Actions validation workflow. Run all tests on a disposable host. Native authentication, direct Google OIDC and encrypted admin settings are implemented but not yet end-to-end tested. Do not merge or deploy publicly until all release gates are satisfied.
+
+## Database privilege separation
+Fresh install creates a separate root-only .a2u-db-admin.env. PostgreSQL initializes a2u_db_admin and a non-superuser a2u_app. A one-shot migration container runs before API startup, then grants runtime CRUD, not DDL. Preserve both configuration files in encrypted backups. The application and workers never receive the admin password. Do not reuse this installer to adopt an existing database. Backup and migration on legacy installations require a separate reviewed procedure.

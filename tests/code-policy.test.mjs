@@ -1,0 +1,45 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { codePermission, createCodeLimiter, executeWorkspaceCode } from '../serverCodePolicy.ts';
+const admin={id:'admin',role:'super_admin',status:'active'};
+const member={id:'trusted-id',role:'member',status:'active'};
+const stranger={id:'other',role:'member',status:'active'};
+const settings={codeNodeEnabled:true,manualRunsEnabled:true};
+function configure(){
+ Object.assign(process.env,{A2U_JS_RUNNER_ENABLED:'true',A2U_RUNNER_MODE:'trusted-staging',A2U_ISOLATED_JS_RUNNER_URL:'http://a2u-runner:3200/execute',A2U_ISOLATED_JS_RUNNER_TOKEN:'test'.repeat(10),A2U_ALLOW_TRUSTED_MEMBER_JS:'false',A2U_TRUSTED_JS_USER_IDS:'trusted-id'});
+}
+test('default deny and exact server-side trusted member grant',()=>{
+ configure();assert.equal(codePermission(admin,settings).allowed,true);assert.equal(codePermission(member,settings).allowed,false);
+ process.env.A2U_ALLOW_TRUSTED_MEMBER_JS='true';
+ assert.equal(codePermission(member,settings,true).allowed,true);assert.equal(codePermission(stranger,settings).allowed,false);
+ assert.equal(codePermission({...member,id:'trusted'},settings).allowed,false);
+ assert.equal(codePermission({...member,status:'suspended'},settings).allowed,false);
+ assert.equal(codePermission(null,settings).allowed,false);
+});
+test('global, maintenance, connector and manual restrictions override grants',()=>{
+ configure();process.env.A2U_ALLOW_TRUSTED_MEMBER_JS='true';
+ for(const actor of [admin,member]){
+   for(const override of [{codeNodeEnabled:false},{maintenanceMode:true},{disabledConnectorTypes:['code']},{enabledCategories:{transform:false}},{manualRunsEnabled:false}])
+      assert.equal(codePermission(actor,{...settings,...override},true).allowed,false);
+ }
+ process.env.A2U_RUNNER_MODE='public';assert.equal(codePermission(admin,settings).allowed,false);
+});
+test('one concurrent execution and bounded rate per account, released on completion',()=>{
+ let now=0;const limiter=createCodeLimiter(()=>now,2);
+ const a=limiter.acquire('a');assert.throws(()=>limiter.acquire('a'),/limit/);
+ const b=limiter.acquire('b');b();a();
+ limiter.acquire('a')();assert.throws(()=>limiter.acquire('a'),/limit/);
+ now=60000;limiter.acquire('a')();
+});
+test('denied or aborted calls cannot reach runner; permitted call returns bounded data',async()=>{
+ configure();let calls=0;const original=globalThis.fetch;
+ globalThis.fetch=async()=>{calls++;return new Response(JSON.stringify({items:[{json:{result:42}}]}))};
+ try{
+  await assert.rejects(executeWorkspaceCode(stranger,settings,'return items',[]),/not granted/);
+  const controller=new AbortController();controller.abort();
+  await assert.rejects(executeWorkspaceCode(admin,settings,'return items',[],controller.signal));
+  assert.equal(calls,0);
+  process.env.A2U_ALLOW_TRUSTED_MEMBER_JS='true';
+  assert.deepEqual(await executeWorkspaceCode(member,settings,'return items',[]),[{json:{result:42}}]);assert.equal(calls,1);
+ }finally{globalThis.fetch=original}
+});

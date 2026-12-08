@@ -69,6 +69,7 @@ jobs:
       - run: bun run lint
       - run: bun run build
       - run: node --experimental-transform-types --test tests/postgres.integration.test.ts
+      - run: node --experimental-transform-types --test tests/legacy-migration.test.ts
       - run: |
           PORT=3100 node --experimental-transform-types server.ts > /tmp/a2u-test.log 2>&1 &
           pid=$!

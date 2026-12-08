@@ -1612,38 +1612,26 @@ export async function repoCheckDuplicatePaymentId(
   });
 }
 
-export async function repoClaimPendingPaymentOrders(): Promise<
-  Array<{ order: BillingOrder; workflowIds: string[] }>
-> {
+export async function repoDispatchPendingPaymentOrders(
+  allowLive: boolean,
+  enqueue: (order: BillingOrder, workflowIds: string[], client: PoolClient) => Promise<number>
+): Promise<number> {
   return withTransaction(async (client) => {
     const res = await client.query<{ id: string; data: BillingOrder; pending_payment_workflow_ids: unknown }>(
-      `SELECT id, data, pending_payment_workflow_ids
-       FROM a2u_billing_orders
-       WHERE paid_at IS NOT NULL
-         AND jsonb_array_length(pending_payment_workflow_ids) > 0
-       FOR UPDATE SKIP LOCKED
-       LIMIT 25`
+      `SELECT id, data, pending_payment_workflow_ids FROM a2u_billing_orders
+        WHERE paid_at IS NOT NULL AND ($1::boolean OR mode <> 'live')
+          AND jsonb_array_length(pending_payment_workflow_ids) > 0
+        ORDER BY paid_at ASC LIMIT 25 FOR UPDATE SKIP LOCKED`,[allowLive]
     );
-    const claimed: Array<{ order: BillingOrder; workflowIds: string[] }> = [];
+    let dispatched=0;
     for (const row of res.rows) {
-      const ids = Array.isArray(row.pending_payment_workflow_ids)
-        ? (row.pending_payment_workflow_ids as string[])
-        : [];
-      const updatedOrder: BillingOrder = { ...row.data, pendingPaymentWorkflowIds: [] };
-      await client.query(
-        `UPDATE a2u_billing_orders
-         SET pending_payment_workflow_ids = '[]'::jsonb,
-             data = $2::jsonb,
-             version = version + 1,
-             updated_at = NOW()
-         WHERE id = $1`,
-        [row.id, JSON.stringify(updatedOrder)]
-      );
-      if (ids.length > 0) {
-        claimed.push({ order: updatedOrder, workflowIds: ids });
-      }
+      const ids = Array.isArray(row.pending_payment_workflow_ids) ? row.pending_payment_workflow_ids as string[] : [];
+      dispatched += await enqueue(row.data,ids,client);
+      await client.query(`UPDATE a2u_billing_orders SET pending_payment_workflow_ids='[]'::jsonb,
+        data=jsonb_set(data,'{pendingPaymentWorkflowIds}','[]'::jsonb),version=version+1,updated_at=NOW()
+        WHERE id=$1`,[row.id]);
     }
-    return claimed;
+    return dispatched;
   });
 }
 

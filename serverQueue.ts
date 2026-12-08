@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import type { PoolClient } from 'pg';
 import { getPool, hasSqlConfig } from './src/db/index.ts';
 import { ensureMigrationsApplied } from './src/db/migrations.ts';
 
@@ -69,14 +70,14 @@ export async function enqueueExecutionJob(input: {
   payload?: unknown;
   maxAttempts?: number;
   runAfter?: Date;
-}): Promise<{ enqueued: boolean; jobId?: string }> {
+}, transaction?: PoolClient): Promise<{ enqueued: boolean; jobId?: string }> {
   if (!hasSqlConfig()) {
     throw new Error('PostgreSQL queue is unavailable without database configuration.');
   }
-  await ensureMigrationsApplied();
-  const pool = getPool();
+  if (!transaction) await ensureMigrationsApplied();
+  const pool = transaction ?? getPool();
   const id = `job_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
-  const maxAttempts = Math.max(1, Math.min(10, Math.round(input.maxAttempts ?? 3)));
+  const maxAttempts = Math.max(1, Math.min(10, Math.round(input.maxAttempts ?? 1)));
   const res = await pool.query<{ id: string }>(
     `INSERT INTO a2u_execution_jobs (
        id, workspace_user_id, workflow_id, trigger_node_id, mode, idempotency_key,

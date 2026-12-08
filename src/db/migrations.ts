@@ -1065,7 +1065,7 @@ async function detectAndUpgradeLegacySevenTableSchema(client: PoolClient): Promi
              suspended_until = COALESCE(suspended_until, $7),
              plan = COALESCE(plan, $8),
              custom_limits = COALESCE(custom_limits, $9::jsonb),
-             preferred_locale = COALESCE(NULLIF(preferred_locale, ''), $10),
+             preferred_locale = $10,
              avatar_url = COALESCE(avatar_url, $11),
              phone = COALESCE(phone, $12),
              phone_verified = COALESCE(phone_verified, FALSE) OR $13,
@@ -1093,7 +1093,7 @@ async function detectAndUpgradeLegacySevenTableSchema(client: PoolClient): Promi
             d.suspendedUntil ? new Date(String(d.suspendedUntil)) : null,
             d.plan ? String(d.plan) : null,
             d.customLimits ? JSON.stringify(d.customLimits) : null,
-            String(d.preferredLocale || 'mn'),
+            String(d.preferredLocale || row.preferred_locale || 'mn'),
             d.avatarUrl ? String(d.avatarUrl) : null,
             d.phone ? String(d.phone) : null,
             Boolean(d.phoneVerified),
@@ -1432,11 +1432,12 @@ async function detectAndUpgradeLegacySevenTableSchema(client: PoolClient): Promi
         ['platform_settings','billing_settings','translation_cache'].map(k => JSON.stringify(values.get(k) ?? {})));
     }
     // Old payload columns must not block new relational inserts. Preserve their values in place and in backups.
-    for (const table of ['a2u_users','a2u_audit_logs']) {
+    for (const table of ['a2u_users','a2u_audit_logs','a2u_payment_connections']) {
       if (colMap.get(table)?.has('data')) await client.query(`ALTER TABLE "${table}" ALTER COLUMN data SET DEFAULT '{}'::jsonb`);
     }
-    for (const table of ['a2u_support_tickets','a2u_payment_connections']) {
-      if (colMap.get(table)?.has('owner_id')) await client.query(`ALTER TABLE "${table}" ALTER COLUMN owner_id DROP NOT NULL`);
+    // Preserve NOT NULL ownership. Retain legacy raw payloads for audited recovery.
+    for (const [table,col] of [['a2u_workspaces','user_id'],['a2u_billing_orders','user_id'],['a2u_support_tickets','owner_id'],['a2u_payment_connections','owner_id']]) {
+      if (colMap.has(table)) await client.query(`ALTER TABLE "${table}" ADD CONSTRAINT "${table}_v5_owner_fk" FOREIGN KEY ("${col}") REFERENCES a2u_users(id) ON DELETE CASCADE`);
     }
 
     // 10. Backfill relational tables from legacy workspaces & support tickets

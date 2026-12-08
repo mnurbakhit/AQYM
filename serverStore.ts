@@ -62,7 +62,7 @@ import {
   repoBootstrapSuperAdmin,
   repoCheckAndIncrementExecution,
   repoCheckDuplicatePaymentId,
-  repoClaimPendingPaymentOrders,
+  repoDispatchPendingPaymentOrders,
   repoClearLogs,
   repoCountSuperAdmins,
   repoCreateSession,
@@ -4606,36 +4606,23 @@ export async function dispatchVerifiedPayments(getAiClient: () => GoogleGenAI | 
   let dispatched = 0;
 
   if (isPostgresActive()) {
-    const claimed = await repoClaimPendingPaymentOrders();
-    for (const { order, workflowIds } of claimed) {
-      if (order.mode === 'live' && process.env.A2U_ENABLE_LIVE_PAYMENT_AUTOMATION !== 'true') {
-        await appendAudit(
-          'system:payment-guard',
-          'LIVE_PAYMENT_AUTOMATION_SKIPPED',
-          `Held live payment trigger dispatch for order ${order.id} (A2U_ENABLE_LIVE_PAYMENT_AUTOMATION not enabled)`,
-          order.id
-        );
-        continue;
-      }
-      const owner = await getStoredUserById(order.userId);
-      if (!owner || isSuspended(owner)) continue;
-      const ws = await getOrCreateWorkspace(owner.id, false);
+    return repoDispatchPendingPaymentOrders(process.env.A2U_ENABLE_LIVE_PAYMENT_AUTOMATION==='true',async(order,workflowIds,client)=>{
+      let count=0;
+      const owner=await getStoredUserById(order.userId);
+      if (!owner || isSuspended(owner)) return 0;
+      const ws=await getOrCreateWorkspace(owner.id,false);
       for (const wf of ws.workflows) {
         if (!wf.active || !workflowIds.includes(wf.id)) continue;
-        const trigger = wf.nodes.find((n) => matchesPaymentTrigger(n, order));
+        const trigger=wf.nodes.find(n=>matchesPaymentTrigger(n,order));
         if (!trigger) continue;
-        const res = await enqueueExecutionJob({
-          workspaceUserId: order.userId,
-          workflowId: wf.id,
-          triggerNodeId: trigger.id,
-          mode: 'payment',
-          idempotencyKey: `pay:${order.id}:${wf.id}`,
-          payload: { ...billingReceipt(order), status: 'paid' },
-        });
-        if (res.enqueued) dispatched++;
+        const result=await enqueueExecutionJob({
+          workspaceUserId:order.userId,workflowId:wf.id,triggerNodeId:trigger.id,mode:'payment',
+          idempotencyKey:`pay:${order.id}:${wf.id}`,payload:{...billingReceipt(order),status:'paid'},maxAttempts:1
+        },client);
+        if (result.enqueued) count++;
       }
-    }
-    return dispatched;
+      return count;
+    });
   }
 
   // Dev JSON fallback

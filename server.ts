@@ -1,7 +1,7 @@
 import { googleConfigured, beginGoogleOAuth, finishGoogleOAuth } from './serverGoogleOAuth.ts';
 import { runnerConfigured } from './serverRunner.ts';
 import { resolveCodePermission, executeWorkspaceCode, CodeRateLimitError } from './serverCodePolicy.ts';
-import { revokePaidCodeOrder, memberExecutionConfigured } from './serverCodeRuntime.ts';
+import { revokePaidCodeOrder, listPaidCodeOrders, memberExecutionConfigured } from './serverCodeRuntime.ts';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -559,6 +559,7 @@ async function startServer() {
   }));
 
   // Old timed grants deliberately cannot authorize v2.4 paid execution.
+  app.get('/api/admin/code-orders',requireAuth,requireSuperAdmin,apiHandler(async(_req,res)=>res.json({orders:await listPaidCodeOrders()})));
   app.put('/api/admin/code-orders/:orderId/revoke', requireAuth, requireSuperAdmin, apiHandler(async(req,res)=>{
     const actor=(req as AuthenticatedRequest).authUser!;
     if(!await revokePaidCodeOrder(actor.email,req.params.orderId)){res.status(404).json({error:'Paid order not found'});return;}

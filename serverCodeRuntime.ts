@@ -9,6 +9,10 @@ export async function getCodeEntitlement(userId:string) {
   const r=await getPool().query<PaidOrderRow>(orderQuery,[userId]);
   return paidCodeEntitlement(r.rows,userId);
 }
+export async function listPaidCodeOrders():Promise<{id:string;userId:string;planId:string;gateway:string;revokedAt:string|null}[]>{
+ const r=await getPool().query("SELECT id,user_id,plan_id,gateway,code_revoked_at FROM a2u_billing_orders WHERE mode='live' AND status='paid' AND plan_id IS NOT NULL AND paid_at IS NOT NULL ORDER BY created_at DESC LIMIT 250");
+ return r.rows.map(x=>({id:x.id,userId:x.user_id,planId:x.plan_id,gateway:x.gateway,revokedAt:x.code_revoked_at?new Date(x.code_revoked_at).toISOString():null}));
+}
 export async function getCodeUsage(userId:string):Promise<number> {
   const r=await getPool().query("SELECT daily_attempts FROM a2u_code_runtime WHERE user_id=$1 AND daily_key=(statement_timestamp() AT TIME ZONE 'UTC')::date",[userId]);
   return Number(r.rows[0]?.daily_attempts||0);

@@ -109,6 +109,22 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [userSearch, setUserSearch] = useState('');
+  const [paidOrders,setPaidOrders]=useState<{id:string;userId:string;planId:string;gateway:string;revokedAt:string|null}[]>([]);
+  const [paidOrderBusy,setPaidOrderBusy]=useState(false);
+  const loadPaidOrders=async(signal?:AbortSignal)=>{
+    const r=await fetch('/api/admin/code-orders',{headers:{Authorization:`Bearer ${authToken}`},signal});
+    if(!r.ok)throw Error('Could not load paid code orders');
+    const v=await r.json();if(!signal?.aborted)setPaidOrders(v.orders||[]);
+  };
+  useEffect(()=>{if(tab!=='users')return;const c=new AbortController();void loadPaidOrders(c.signal).catch(()=>{});return()=>c.abort();},[tab,authToken]);
+  const revokePaidOrder=async(id:string)=>{
+    if(!window.confirm('Revoke JavaScript access from this receipt? This does not refund the payment.'))return;
+    setPaidOrderBusy(true);
+    try{
+      const r=await fetch('/api/admin/code-orders/'+encodeURIComponent(id)+'/revoke',{method:'PUT',headers:{Authorization:`Bearer ${authToken}`,'X-Requested-With':'A2U'}});
+      if(!r.ok)throw Error('Revocation failed');await loadPaidOrders();setNotice('Paid Code access revoked.');
+    }catch(e){setError(e instanceof Error?e.message:'Revocation failed');}finally{setPaidOrderBusy(false);}
+  };
   const [connectorSearch, setConnectorSearch] = useState('');
   const [banTarget, setBanTarget] = useState<{ id: string; name: string }>();
   const [banType, setBanType] = useState<'timed' | 'permanent'>('timed');
@@ -802,7 +818,12 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                 {users.length} of {data.users.length} accounts
               </span>
             </div>
-            <div className="p-4 border-b text-xs">JavaScript access follows verified paid Usage Plans; no temporary grants. Member execution requires an approved dedicated runner. The global Code module and account suspension remain emergency controls.</div>
+            <div className="p-4 border-b text-xs space-y-2">
+              <p>JavaScript access follows verified paid Usage Plans; no temporary grants. Member execution requires an approved dedicated runner. The global Code module and account suspension remain emergency controls.</p>
+              <details><summary className="cursor-pointer font-medium">Paid Code receipts — refunds/disputes (latest 250)</summary>
+                {paidOrders.map(o=><div key={o.id} className="flex flex-wrap items-center gap-2 py-1"><span>{o.planId} · {o.gateway} · {data.users.find(u=>u.user.id===o.userId)?.user.email??o.userId}</span><code>{o.id}</code>{o.revokedAt?<span>Revoked</span>:<button disabled={paidOrderBusy} className="text-red-500 underline" onClick={()=>void revokePaidOrder(o.id)}>Revoke code</button>}</div>)}
+              </details>
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-slate-50 dark:bg-[#11151E] text-slate-500 text-[11px]">

@@ -12,9 +12,9 @@ export function paidCodeEntitlement(rows: PaidOrderRow[], userId: string, now = 
       row.mode!=='live' || order.mode!=='live' || row.status!=='paid' || row.code_revoked_at ||
       !row.paid_at || !order.paidAt || typeof order.paymentId!=='string' || !order.paymentId.trim() ||
       order.connectionId || !['stripe','paypal','qpay','hipay'].includes(order.gateway) ||
-      !order.plan || row.plan_id!==order.plan.id || order.plan.id==='free' ||
+      !order.plan || !order.plan.limits || row.plan_id!==order.plan.id || order.plan.id==='free' ||
       !(order.plan.monthlyPriceUsd>0) || !Number.isSafeInteger(row.amount_minor) ||
-      row.amount_minor!<=0 || row.amount_minor!==order.amountCents) continue;
+      (row.amount_minor ?? 0)<=0 || row.amount_minor!==order.amountCents) continue;
     const start=Date.parse(order.accessStartsAt||''), end=Date.parse(order.accessExpiresAt||'');
     const paid=Date.parse(order.paidAt), persisted=Date.parse(String(row.paid_at instanceof Date?row.paid_at.toISOString():row.paid_at));
     if (!Number.isFinite(paid)||!Number.isFinite(persisted)||paid>now||persisted>now||!(start<=now&&end>now)) continue;

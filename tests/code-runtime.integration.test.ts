@@ -34,6 +34,21 @@ test('v6 additive migration; paid plan, UTC budget, global admission, fencing an
   };
   await purchase(id,'test');assert.equal(await getCodeEntitlement(id),null);
   const order=await purchase(id);await purchase(b);await purchase(c);
+  const raceOrders=await Promise.all([b,c].map(async userId=>{
+    const orderId=crypto.randomUUID();
+    await persistBillingOrder({id:orderId,userId,gateway:'stripe',mode:'live',plan:USAGE_PLAN_CATALOG[1],period:'monthly',amountCents:1900,currency:'USD',createdAt:new Date().toISOString(),origin:'https://example.invalid'});
+    return orderId;
+  }));
+  const samePayment='pi_'+crypto.randomUUID();
+  const settled=await Promise.allSettled(raceOrders.map(id=>settleBillingOrder(id,samePayment)));
+  assert.equal(settled.filter(r=>r.status==='fulfilled').length,1);
+  const winner=settled.find(r=>r.status==='fulfilled');
+  if(winner?.status==='fulfilled'){
+    const prior=winner.value;const repeated=await settleBillingOrder(prior.id,samePayment);
+    assert.equal(repeated.accessExpiresAt,prior.accessExpiresAt);
+    await persistBillingOrder({...prior,paidAt:undefined,paymentId:undefined});
+    assert.equal((await pool.query('SELECT status FROM a2u_billing_orders WHERE id=$1',[prior.id])).rows[0].status,'paid');
+  }
   assert.equal((await getCodeEntitlement(id))?.dailyLimit,2);
   const race=await Promise.all(Array.from({length:8},()=>acquireCodeLease(id,true,false)));
   const tokens=race.filter((x):x is string=>x!==null);assert.equal(tokens.length,1);

@@ -110,6 +110,7 @@ import {
   repoUpdateSupportTicket,
   repoUpdateUserVersioned,
   repoUpsertBillingOrder,
+  repoSettleVerifiedPlanOrder,
   repoUpsertCredentialVersioned,
   repoUpsertPaymentConnection,
   type RepoUser,
@@ -1084,6 +1085,7 @@ export async function settleBillingOrder(id: string, paymentId: string): Promise
     : ensureDevStoreLoaded().billingOrders.find((entry) => entry.id === id) ?? null;
 
   if (!order) throw new Error('Checkout not found.');
+  if (isPostgresActive() && order.plan && order.mode==='live') return repoSettleVerifiedPlanOrder(id,paymentId);
   if (order.paidAt) return order;
 
   const duplicate = isPostgresActive()

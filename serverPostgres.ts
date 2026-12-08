@@ -1010,7 +1010,7 @@ async function upsertWorkflowInTx(
       throw new UnauthorizedResourceError('Workflow belongs to another workspace.');
     }
     const currentVer = Number(existingRes.rows[0].version ?? 1);
-    if (expectedVersion !== undefined && currentVer !== expectedVersion) {
+    if (expectedVersion === undefined || currentVer !== expectedVersion) {
       throw new ConcurrencyConflictError(
         `Workflow "${wf.name}" was updated elsewhere (expected v${expectedVersion}, current v${currentVer}).`
       );
@@ -1048,6 +1048,7 @@ async function upsertWorkflowInTx(
     );
     nextVersion = Number(upd.rows[0].version);
   } else {
+    if (expectedVersion !== undefined && expectedVersion !== 0) throw new ConcurrencyConflictError('Workflow was deleted or is no longer available.');
     await client.query(
       `INSERT INTO a2u_workflows (
          id, workspace_user_id, name, description, active, flow_type, tags, settings,
@@ -1170,6 +1171,7 @@ export async function repoSaveWorkflowVersioned(
 
 export async function repoDeleteWorkflowExplicit(userId: string, workflowId: string): Promise<boolean> {
   return withTransaction(async (client) => {
+    await lockWorkspace(client, userId);
     const res = await client.query(
       'DELETE FROM a2u_workflows WHERE id = $1 AND workspace_user_id = $2',
       [workflowId, userId]
@@ -1321,7 +1323,7 @@ export async function repoSyncWorkspaceUpserts(
         if (!wf?.id) continue;
         const alreadyExists = existingMap.has(wf.id);
         if (!alreadyExists && limits.maxWorkflows > 0 && currentTotal >= limits.maxWorkflows) {
-          continue;
+          throw new ConcurrencyConflictError('Workspace workflow limit reached. Reload before retrying.');
         }
         const wasPublished = existingMap.get(wf.id) === true;
         const wantsPublished = Boolean(wf.active);
@@ -1329,8 +1331,11 @@ export async function repoSyncWorkspaceUpserts(
           wantsPublished &&
           (limits.maxPublishedWorkflows === 0 || wasPublished || currentPublished < limits.maxPublishedWorkflows);
 
+        if (wantsPublished && !allowPublished) throw new ConcurrencyConflictError('Published workflow limit reached.');
         if (!alreadyExists) currentTotal++;
         if (allowPublished && !wasPublished) currentPublished++;
+        if (!allowPublished && wasPublished) currentPublished--;
+        existingMap.set(wf.id, allowPublished);
 
         await upsertWorkflowInTx(client, userId, { ...wf, active: allowPublished }, wf.version);
       }

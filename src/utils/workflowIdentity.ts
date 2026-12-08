@@ -18,6 +18,7 @@ export function instantiateWorkflow(source: WorkflowSource, owner: Owner, id = '
         parameters.hookId = 'hook-' + id + '-' + node.id;
         delete parameters.webhookSecret;
         delete parameters.hookSecret;
+        delete parameters.paymentWebhookSecret;
       }
       if (!preserveWorkspaceLinks) {
         if ('credentialId' in parameters) parameters.credentialId = '';

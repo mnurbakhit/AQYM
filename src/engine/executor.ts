@@ -118,14 +118,14 @@ function evaluateCondition(
   }
 }
 
-async function callProxyHttp(args: {
+async function proxyHttp(args: {
   url: string;
   method?: string;
   headers?: Record<string, string>;
   body?: unknown;
   credentialId?: string;
   credentialQueryParam?: 'trello';
-}) {
+}, signal?: AbortSignal) {
   const { data: payload } = await fetchJsonSafe<{
     status: number;
     statusText?: string;
@@ -136,7 +136,7 @@ async function callProxyHttp(args: {
   }>(
     '/api/http-proxy',
     {
-      method: 'POST',
+      method: 'POST', signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         url: args.url,
@@ -173,15 +173,16 @@ function applyCredentialToHeaders(
   }
 }
 
-async function callAiModel(args: {
+async function aiModel(args: {
   provider: string;
   model: string;
   prompt: string;
   systemPrompt?: string;
   jsonMode?: boolean;
   credential?: Credential;
-}): Promise<{ text: string; parsedJson?: unknown; model: string; provider: string }> {
+}, signal?: AbortSignal): Promise<{ text: string; parsedJson?: unknown; model: string; provider: string }> {
   const { provider, model, prompt, systemPrompt, jsonMode, credential } = args;
+  const callProxyHttp = (args: Parameters<typeof proxyHttp>[0]) => proxyHttp(args, signal);
 
   if (provider === 'gemini') {
     const { data } = await fetchJsonSafe<{
@@ -191,7 +192,7 @@ async function callAiModel(args: {
       usage?: { totalTokens?: number };
       error?: string;
     }>('/api/ai/gemini', {
-      method: 'POST',
+      method: 'POST', signal,
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         model: model || 'gemini-4-hydrogen',
@@ -317,6 +318,9 @@ async function executeSingleNode(
   policy?: { disabledConnectorTypes: string[]; codeNodeEnabled: boolean; codeNodeDeniedReason?: string }
 ): Promise<Record<string, DataItem[]>> {
   const params = node.parameters || {};
+  signal?.throwIfAborted();
+  const callProxyHttp = (args: Parameters<typeof proxyHttp>[0]) => proxyHttp(args, signal);
+  const callAiModel = (args: Parameters<typeof aiModel>[0]) => aiModel(args, signal);
 
   if (node.disabled) {
     return { main: inputItems };

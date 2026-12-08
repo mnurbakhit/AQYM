@@ -1,5 +1,5 @@
 import express from 'express';
-import { createServer as createViteServer } from 'vite';
+import fs from 'node:fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
@@ -19,7 +19,7 @@ import {
   adminDeleteUser,
   adminToggleUserWorkflow,
   adminUpdateUser,
-  AppLocale,
+  type AppLocale,
   authenticateUserStep1,
   beginTwoFactorSetup,
   changeUserPlan,
@@ -57,7 +57,7 @@ import {
   createSupportTicket,
   updateSupportTicket,
   getPublicPlatformConfig,
-  PublicUser,
+  type PublicUser,
   recordExecutionUsage,
   recordServerAiUsage,
   registerUser,
@@ -69,8 +69,8 @@ import {
   updatePlatformSettings,
   updateUserPassword,
   updateUserProfile,
-  UserRole,
-  UserStatus,
+  type UserRole,
+  type UserStatus,
   verifySessionToken,
   verifyUserTotpOrRecovery,
 } from './serverStore.ts';
@@ -91,7 +91,7 @@ import {
   sendTestSupportEmail,
 } from './serverSupportMailer.ts';
 import { getEncryptionStatus } from './serverCrypto.ts';
-import { UsagePlanId } from './src/data/usagePlans.ts';
+import type { UsagePlanId } from './src/data/usagePlans.ts';
 
 dotenv.config();
 
@@ -2298,7 +2298,18 @@ async function startServer() {
     res.status(status).json({ error: message });
   });
 
-  if (process.env.NODE_ENV !== 'production') {
+  const distPath = path.resolve(__dirname, 'dist');
+  const distIndex = path.join(distPath, 'index.html');
+  const hasBuiltDist = fs.existsSync(distIndex);
+  const useProductionStatic =
+    hasBuiltDist &&
+    (process.env.NODE_ENV === 'production' ||
+      Boolean(process.env.K_SERVICE) ||
+      Boolean(process.env.CLOUD_RUN_JOB) ||
+      process.env.npm_lifecycle_event === 'start');
+
+  if (!useProductionStatic) {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       // dotenv is owned by the API server. Credential updates apply in-process.
       envDir: false,
@@ -2307,10 +2318,9 @@ async function startServer() {
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.resolve(__dirname, 'dist');
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
+      res.sendFile(distIndex);
     });
   }
 

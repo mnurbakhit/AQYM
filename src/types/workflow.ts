@@ -1,4 +1,4 @@
-import type { GatewayCheckoutNode, StandalonePaymentNode } from '../data/billing';
+import type { GatewayCheckoutNode, StandalonePaymentNode } from '../data/billing.ts';
 
 export type NodeCategory =
   | 'trigger'

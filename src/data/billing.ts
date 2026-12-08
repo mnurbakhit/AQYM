@@ -1,6 +1,6 @@
-import type { PlanLimits, UsagePlanDefinition } from '../types/workflow';
-import type { PlanExchangeRate } from './planExchangeRate';
-import { convertUsdToMnt } from './planExchangeRate';
+import type { PlanLimits, UsagePlanDefinition } from '../types/workflow.ts';
+import type { PlanExchangeRate } from './planExchangeRate.ts';
+import { convertUsdToMnt } from './planExchangeRate.ts';
 
 export const GATEWAYS = ['stripe', 'paypal', 'qpay', 'hipay'] as const;
 export type Gateway = typeof GATEWAYS[number];

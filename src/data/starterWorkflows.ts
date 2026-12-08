@@ -1,4 +1,4 @@
-import { Workflow, WorkflowNode } from '../types/workflow';
+import type { Workflow, WorkflowNode } from '../types/workflow.ts';
 
 const nowIso = new Date().toISOString();
 

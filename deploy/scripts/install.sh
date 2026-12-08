@@ -103,7 +103,7 @@ set +a
 
 IMAGE_TAG="${A2U_IMAGE_TAG:-latest}"
 echo "[3/6] Building isolated A2U container image (a2u-platform:${IMAGE_TAG})..."
-"${RUNTIME}" build -t "a2u-platform:${IMAGE_TAG}" -t "a2u-platform:latest" -f "${APP_DIR}/Dockerfile" "${APP_DIR}"
+"${RUNTIME}" build -t "a2u-platform:${IMAGE_TAG}" -t "a2u-platform:latest" -f "${APP_DIR}/deploy/Containerfile" "${APP_DIR}"
 
 echo "[4/6] Starting isolated A2U stack on private network a2u-net..."
 "${COMPOSE_CMD[@]}" up -d

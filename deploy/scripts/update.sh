@@ -42,7 +42,7 @@ echo "[2/5] Pulling latest code from Git repository..."
 git -C "${APP_DIR}" pull --ff-only
 
 echo "[3/5] Building version-tagged image a2u-platform:${NEW_TAG}..."
-"${RUNTIME}" build -t "a2u-platform:${NEW_TAG}" -t "a2u-platform:latest" -f "${APP_DIR}/Dockerfile" "${APP_DIR}"
+"${RUNTIME}" build -t "a2u-platform:${NEW_TAG}" -t "a2u-platform:latest" -f "${APP_DIR}/deploy/Containerfile" "${APP_DIR}"
 
 echo "[4/5] Rolling restart of A2U app, worker, and scheduler..."
 export A2U_IMAGE_TAG="${NEW_TAG}"

@@ -1,5 +1,5 @@
-import { NODE_CATALOG_MAP } from './nodeCatalog';
-import { NodeTypeId } from '../types/workflow';
+import { NODE_CATALOG_MAP } from './nodeCatalog.ts';
+import type { NodeTypeId } from '../types/workflow.ts';
 
 export interface NodeDocumentation {
   title: string;

@@ -1,6 +1,6 @@
-import { NodeCatalogItem, NodeTypeId, WorkflowFlowType } from '../types/workflow';
+import type { NodeCatalogItem, NodeTypeId, WorkflowFlowType } from '../types/workflow.ts';
 
-import { CHECKOUT_NODE_TYPES, GATEWAYS, GATEWAY_NAMES, PAYMENT_NODE_TYPES } from './billing';
+import { CHECKOUT_NODE_TYPES, GATEWAYS, GATEWAY_NAMES, PAYMENT_NODE_TYPES } from './billing.ts';
 
 export const FLOW_TYPE_OPTIONS: { id: WorkflowFlowType; label: string; description: string }[] = [
   { id: 'standard', label: 'Standard Pipeline', description: 'Sequential trigger-to-action automation' },

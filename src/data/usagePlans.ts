@@ -1,4 +1,4 @@
-import { PlanLimits, UsagePlanDefinition, UsagePlanId } from '../types/workflow';
+import type { PlanLimits, UsagePlanDefinition, UsagePlanId } from '../types/workflow.ts';
 
 export type { PlanLimits, UsagePlanDefinition, UsagePlanId };
 

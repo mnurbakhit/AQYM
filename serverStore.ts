@@ -34,10 +34,10 @@ import {
 import { openPaymentConnection, sealPaymentConnection } from './serverWorkspacePaymentSecrets.ts';
 import { GoogleGenAI } from '@google/genai';
 import {
-  PlanLimits,
+  type PlanLimits,
   resolvePlanLimits,
   USAGE_PLAN_CATALOG,
-  UsagePlanId,
+  type UsagePlanId,
 } from './src/data/usagePlans.ts';
 
 const __filename = fileURLToPath(import.meta.url);

@@ -1,4 +1,4 @@
-import type { WorkspaceLanguage } from '../types/workflow';
+import type { WorkspaceLanguage } from '../types/workflow.ts';
 
 export const DEFAULT_LOCALE = 'mn';
 

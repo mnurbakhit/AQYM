@@ -113,7 +113,7 @@ services:
   a2u-app:
     build:
       context: ..
-      dockerfile: Dockerfile
+      dockerfile: deploy/Containerfile
     image: a2u-platform:${A2U_IMAGE_TAG:-latest}
     container_name: a2u-app
     restart: unless-stopped

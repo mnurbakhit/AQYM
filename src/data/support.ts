@@ -1,4 +1,4 @@
-import type { SupportTier } from '../types/workflow';
+import type { SupportTier } from '../types/workflow.ts';
 
 export type TicketStatus = 'open' | 'resolved';
 

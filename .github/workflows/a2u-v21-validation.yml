@@ -17,7 +17,8 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: node --experimental-transform-types --test tests/runner-bridge.test.mjs tests/workspace-identity.test.mjs tests/code-policy.test.mjs
-      - run: for f in deploy/scripts/*.sh; do bash -n "$f"; done
+      - run: for f in deploy/scripts/*.sh deploy/runtime/*.sh; do bash -n "$f"; done
+      - run: bash tests/runtime-shell.test.sh
       - run: node --check execution-runner/server.mjs && node --check execution-runner/execute.mjs
   wasm:
     runs-on: ubuntu-latest
@@ -74,6 +75,7 @@ jobs:
       - run: node --experimental-transform-types --test tests/workspace-postgres.integration.test.ts
       - run: node --experimental-transform-types --test tests/legacy-migration.test.ts
       - run: node --experimental-transform-types --test tests/code-runtime.integration.test.ts
+      - run: node --experimental-transform-types --test tests/background-runtime.integration.test.ts
       - run: |
           PORT=3100 node --experimental-transform-types server.ts > /tmp/a2u-test.log 2>&1 &
           pid=$!
@@ -92,6 +94,11 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker build -f deploy/Containerfile -t a2u-ci .
       - run: docker build -f execution-runner/Containerfile -t a2u-runner-ci execution-runner
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install --prefix /tmp/a2u-browser --no-audit --no-fund playwright@1.51.1
+      - run: /tmp/a2u-browser/node_modules/.bin/playwright install --with-deps chromium
       - name: Test production image with separate PostgreSQL roles and restart
         run: |
           set -euo pipefail
@@ -127,3 +134,4 @@ jobs:
           docker restart a2u-ci-app
           ready
           A2U_HTTP_TEST=disposable node tests/http-workspace-runner.test.mjs
+          A2U_HTTP_TEST=disposable node tests/browser-workspace.e2e.mjs

@@ -130,7 +130,7 @@ import {
   repoListWebhookEvents,
   repoRotateAllEncryptedSecrets,
 } from './serverPostgres.ts';
-import { adminAuth } from './src/lib/firebase-admin.ts';
+
 import type { UsagePlanId } from './src/data/usagePlans.ts';
 
 dotenv.config();
@@ -945,6 +945,10 @@ async function startServer() {
   app.post(
     '/api/auth/firebase',
     apiHandler(async (req, res) => {
+      if (process.env.A2U_FIREBASE_AUTH_ENABLED !== 'true') {
+        res.status(503).json({ error: 'Google sign-in is disabled; use native authentication.' });
+        return;
+      }
       const idToken = typeof req.body?.idToken === 'string' ? req.body.idToken.trim() : '';
       if (!idToken) {
         res.status(400).json({ error: 'Firebase ID token is required.' });
@@ -952,7 +956,10 @@ async function startServer() {
       }
       let decoded: { uid: string; email?: string; name?: string; picture?: string };
       try {
-        decoded = await adminAuth.verifyIdToken(idToken, true);
+        const { adminAuth } = await import('./src/lib/firebase-admin.ts');
+        const verified = await adminAuth.verifyIdToken(idToken, true);
+        if (!verified.email_verified || verified.firebase.sign_in_provider !== 'google.com') throw new Error('Unverified Google identity');
+        decoded = verified;
       } catch {
         res.status(401).json({ error: 'Invalid or expired Google sign-in token.' });
         return;

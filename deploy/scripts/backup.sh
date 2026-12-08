@@ -5,6 +5,7 @@
 # Usage: bash deploy/scripts/backup.sh
 # ==============================================================================
 set -euo pipefail
+umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APP_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
@@ -38,7 +39,8 @@ echo "[1/4] Dumping A2U PostgreSQL 17 database..."
 if "${RUNTIME}" ps --format '{{.Names}}' | grep -q '^a2u-postgres$'; then
   "${RUNTIME}" exec a2u-postgres pg_dump -U "${A2U_DB_USER:-a2u_app}" -d "${A2U_DB_NAME:-a2u}" -Fc > "${WORK_DIR}/postgres.dump"
 else
-  echo "WARN: a2u-postgres container not running; skipping SQL dump."
+  echo "ERROR: PostgreSQL unavailable; backup aborted." >&2
+  exit 1
 fi
 
 echo "[2/4] Triggering Redis snapshot & archiving A2U app data..."
@@ -56,11 +58,11 @@ cp "${ENV_FILE}" "${WORK_DIR}/env.backup"
 chmod 600 "${WORK_DIR}/env.backup"
 
 echo "[3/4] Creating encrypted backup archive (AES-256-CBC PBKDF2)..."
-PASSPHRASE="${A2U_BACKUP_PASSPHRASE:-${A2U_ENCRYPTION_KEY:?Set A2U_ENCRYPTION_KEY in .env}}"
+export PASSPHRASE="${A2U_BACKUP_PASSPHRASE:?Set independent backup passphrase}"
 ARCHIVE_TAR="${WORK_DIR}/a2u-backup-${STAMP}.tar.gz"
 ENCRYPTED_FILE="${BACKUP_ROOT}/daily/a2u-backup-${STAMP}.tar.gz.enc"
 
-tar -czf "${ARCHIVE_TAR}" -C "${WORK_DIR}" $(ls -1 "${WORK_DIR}" | grep -v '\.tar\.gz$' || true) app-data.tar.gz 2>/dev/null || tar -czf "${ARCHIVE_TAR}" -C "${WORK_DIR}" .
+tar -czf "${ARCHIVE_TAR}" -C "${WORK_DIR}" postgres.dump env.backup $( [[ -f "${WORK_DIR}/app-data.tar.gz" ]] && echo app-data.tar.gz || true )
 openssl enc -aes-256-cbc -pbkdf2 -iter 100000 -salt -in "${ARCHIVE_TAR}" -out "${ENCRYPTED_FILE}" -pass env:PASSPHRASE
 chmod 600 "${ENCRYPTED_FILE}"
 sha256sum "${ENCRYPTED_FILE}" > "${ENCRYPTED_FILE}.sha256"
@@ -83,7 +85,7 @@ find "${BACKUP_ROOT}/monthly" -name '*.enc*' -mtime +95 -delete
 
 # Optional offsite Restic sync if configured
 if [[ -n "${RESTIC_REPOSITORY:-}" ]] && command -v restic >/dev/null 2>&1; then
-  restic backup "${ENCRYPTED_FILE}" --tag a2u-backup
+  restic backup "${ENCRYPTED_FILE}" "${ENCRYPTED_FILE}.sha256" --tag a2u-backup
 fi
 
 echo "Backup completed & verified: ${ENCRYPTED_FILE}"

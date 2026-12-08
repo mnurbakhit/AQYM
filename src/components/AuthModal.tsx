@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { signInWithPopup } from 'firebase/auth';
 import { useI18n } from '../i18n/I18nContext';
-import { firebaseAuth, googleAuthProvider } from '../lib/firebase';
+
 import { AuthUser, SmsVerificationConfig, WebsitePlatformSettings } from '../types/workflow';
 
 interface AuthModalProps {
@@ -291,6 +291,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setInfoNotice(null);
     setLoading(true);
     try {
+      const { firebaseAuth, googleAuthProvider } = await import('../lib/firebase');
       const cred = await signInWithPopup(firebaseAuth, googleAuthProvider);
       const idToken = await cred.user.getIdToken();
       const res = await fetch('/api/auth/firebase', {
@@ -691,6 +692,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 {mode === 'login' ? t('auth.submit_signin') : t('auth.submit_register')}
               </button>
 
+              {import.meta.env.VITE_A2U_FIREBASE_AUTH_ENABLED === 'true' && <>
               <div className="relative flex items-center py-0.5">
                 <div className="flex-grow border-t border-slate-200 dark:border-[#262D3D]" />
                 <span className="px-2.5 text-[10px] font-medium uppercase tracking-wider text-slate-400">or</span>
@@ -711,6 +713,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </svg>
                 <span>Continue with Google</span>
               </button>
+              </> }
             </form>
           </>
         )}

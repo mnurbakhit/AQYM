@@ -1113,7 +1113,14 @@ async function detectAndUpgradeLegacySevenTableSchema(client: PoolClient): Promi
       for (const r of wsRows.rows) {
         const uid = String(r.user_id || r.id || '');
         if (!uid) continue;
-        const payload = wsCols.has('data') ? parseJsonField<Record<string, unknown>>(r.data, {}) : {};
+        const payload = wsCols.has('data') ? parseJsonField<Record<string, unknown>>(r.data, {}) : {
+          workflows: parseJsonField(r.workflows, []),
+          credentials: parseJsonField(r.credentials, []),
+          executions: parseJsonField(r.executions, []),
+          logs: parseJsonField(r.logs, []),
+          lastScheduleRunAt: parseJsonField(r.last_schedule_run_at, {}),
+          usage: parseJsonField(r.usage, {}),
+        };
         legacyWorkspaces.push({ userId: uid, data: payload });
       }
       await client.query(`

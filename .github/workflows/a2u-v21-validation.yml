@@ -1,7 +1,7 @@
-name: A2U v2.3 isolated validation
+name: A2U v2.4 isolated validation
 on:
   push:
-    branches: [feature/a2u-v23-production-runtime]
+    branches: [feature/a2u-v24-paid-js-runtime]
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,7 +16,7 @@ jobs:
           node-version: '24'
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
-      - run: node --experimental-transform-types --test tests/runner-bridge.test.mjs tests/workspace-identity.test.mjs tests/code-policy.test.mjs
+      - run: node --experimental-transform-types --test tests/runner-bridge.test.mjs tests/workspace-identity.test.mjs tests/code-policy.test.mjs tests/paid-code-entitlement.test.mjs
       - run: for f in deploy/scripts/*.sh deploy/runtime/*.sh; do bash -n "$f"; done
       - run: bash tests/runtime-shell.test.sh
       - run: node --check execution-runner/server.mjs && node --check execution-runner/execute.mjs
@@ -85,7 +85,7 @@ jobs:
             sleep 1
           done
           cat /tmp/a2u-ready.json
-          node -e "const a=require('/tmp/a2u-ready.json');if(!a.ready||!a.postgresConnected||a.schemaVersion!==6)process.exit(1)"
+          node -e "const a=require('/tmp/a2u-ready.json');if(!a.ready||!a.postgresConnected||a.schemaVersion!==7)process.exit(1)"
           curl -fsS http://127.0.0.1:3100/api/auth/providers
   image:
     runs-on: ubuntu-24.04
@@ -104,7 +104,8 @@ jobs:
           set -euo pipefail
           docker network create a2u-ci-net
           docker network create --internal a2u-ci-runner-net
-          trap 'docker rm -f a2u-ci-app a2u-ci-pg a2u-runner >/dev/null 2>&1 || true; docker network rm a2u-ci-net a2u-ci-runner-net >/dev/null 2>&1 || true' EXIT
+          bash tests/ci-paid-tls.sh
+          trap 'docker rm -f a2u-ci-app a2u-ci-pg a2u-runner a2u-paid-runner >/dev/null 2>&1 || true; docker network rm a2u-ci-net a2u-ci-runner-net >/dev/null 2>&1 || true' EXIT
           docker run -d --name a2u-ci-pg --network a2u-ci-net -e POSTGRES_DB=a2u -e POSTGRES_USER=a2u_db_admin -e POSTGRES_PASSWORD=test_admin_password -e A2U_DB_USER=a2u_app -e A2U_DB_PASSWORD=test_app_password -v "$PWD/deploy/postgres/10-init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro" postgres:17-alpine
           for i in $(seq 1 60); do
             if docker exec a2u-ci-pg pg_isready -h 127.0.0.1 -U a2u_db_admin -d a2u; then break; fi
@@ -113,15 +114,15 @@ jobs:
           export A2U_ENCRYPTION_KEY=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
           export SESSION_SECRET=test-only-secret-never-use-in-production-0123456789
           docker run --rm --network a2u-ci-net -e A2U_ENCRYPTION_KEY -e SESSION_SECRET -e A2U_DB_USER=a2u_app -e DATABASE_URL=postgresql://a2u_db_admin:test_admin_password@a2u-ci-pg:5432/a2u a2u-ci node --experimental-transform-types serverMigrate.ts
-          trusted_id=$(docker run --rm --network a2u-ci-net -e A2U_ENCRYPTION_KEY -e SESSION_SECRET -e DATABASE_URL=postgresql://a2u_app:test_app_password@a2u-ci-pg:5432/a2u a2u-ci node --experimental-transform-types --input-type=module -e "import {registerUser} from './serverStore.ts'; import {closePool} from './src/db/index.ts'; const r=await registerUser('Trusted Runner','trusted-runner@example.invalid','TestPassword-1234!'); if(!r.user)throw Error('Test seed failed'); console.log('TRUSTED_ID='+r.user.id); await closePool();" | sed -n 's/^TRUSTED_ID=//p')
-          test -n "$trusted_id"
+          docker run --rm --network a2u-ci-net -e A2U_ENCRYPTION_KEY -e SESSION_SECRET -e DATABASE_URL=postgresql://a2u_app:test_app_password@a2u-ci-pg:5432/a2u a2u-ci node --experimental-transform-types --input-type=module -e "import {registerUser,persistBillingOrder,settleBillingOrder} from './serverStore.ts'; import {USAGE_PLAN_CATALOG} from './src/data/usagePlans.ts'; import {closePool} from './src/db/index.ts'; const r=await registerUser('Paid Runner','trusted-runner@example.invalid','TestPassword-1234!'); if(!r.user)throw Error('Seed failed'); await persistBillingOrder({id:'ci-paid-order',userId:r.user.id,gateway:'stripe',mode:'live',plan:USAGE_PLAN_CATALOG[1],period:'monthly',amountCents:1900,currency:'USD',createdAt:new Date().toISOString(),origin:'https://example.invalid'}); await settleBillingOrder('ci-paid-order','ci-verified-payment'); await closePool();"
           docker run -d --name a2u-runner --network a2u-ci-runner-net --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 64 --memory 256m --memory-swap 256m --cpus 1 --tmpfs /tmp:rw,noexec,nosuid,size=16m -e A2U_RUNNER_MODE=trusted-staging -e A2U_ISOLATED_JS_RUNNER_TOKEN=disposable-runner-token-ci-only-0123456789 a2u-runner-ci
-          docker run -d --name a2u-ci-app --network a2u-ci-net -p 127.0.0.1:3100:3100 -e A2U_ENCRYPTION_KEY -e SESSION_SECRET -e A2U_DISABLE_INLINE_SCHEDULER=true -e A2U_DISABLE_INLINE_WORKER=true -e DATABASE_URL=postgresql://a2u_app:test_app_password@a2u-ci-pg:5432/a2u -e ADMIN_BOOTSTRAP_TOKEN=disposable-bootstrap-token-ci-only -e A2U_JS_RUNNER_ENABLED=true -e A2U_RUNNER_MODE=trusted-staging -e A2U_ISOLATED_JS_RUNNER_URL=http://a2u-runner:3200/execute -e A2U_ISOLATED_JS_RUNNER_TOKEN=disposable-runner-token-ci-only-0123456789 -e A2U_ALLOW_TRUSTED_MEMBER_JS=true -e A2U_TRUSTED_JS_ISOLATION_ATTESTED=true a2u-ci
+          docker run -d --name a2u-paid-runner --network a2u-ci-runner-net --cgroupns private --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 64 --memory 512m --memory-swap 512m --cpus 2 --tmpfs /tmp:rw,noexec,nosuid,size=16m -v /tmp/a2u-paid-ci-tls/server:/tls:ro -e A2U_RUNNER_MODE=paid-isolated -e A2U_RUNNER_DEDICATED_HOST_APPROVED=true -e A2U_ISOLATED_JS_RUNNER_TOKEN=disposable-paid-runner-token-ci-only-0123456789 -e RUNNER_CLIENT_CA_FILE=/tls/client-ca.pem -e RUNNER_TLS_CERT_FILE=/tls/server.pem -e RUNNER_TLS_KEY_FILE=/tls/server-key.pem a2u-runner-ci
+          docker run -d --name a2u-ci-app --network a2u-ci-net -p 127.0.0.1:3100:3100 -e A2U_ENCRYPTION_KEY -e SESSION_SECRET -e A2U_DISABLE_INLINE_SCHEDULER=true -e A2U_DISABLE_INLINE_WORKER=true -e DATABASE_URL=postgresql://a2u_app:test_app_password@a2u-ci-pg:5432/a2u -e ADMIN_BOOTSTRAP_TOKEN=disposable-bootstrap-token-ci-only -e A2U_JS_RUNNER_ENABLED=true -e A2U_RUNNER_MODE=trusted-staging -e A2U_ISOLATED_JS_RUNNER_URL=http://a2u-runner:3200/execute -e A2U_ISOLATED_JS_RUNNER_TOKEN=disposable-runner-token-ci-only-0123456789 -e A2U_PAID_JS_ENABLED=true -e A2U_PAID_JS_DEDICATED_HOST_APPROVED=true -e A2U_PAID_JS_RUNNER_URL=https://a2u-paid-runner:3200/execute -e A2U_PAID_JS_RUNNER_TOKEN=disposable-paid-runner-token-ci-only-0123456789 -e A2U_PAID_JS_CA_FILE=/tls/server-ca.pem -e A2U_PAID_JS_CERT_FILE=/tls/client.pem -e A2U_PAID_JS_KEY_FILE=/tls/client-key.pem -v /tmp/a2u-paid-ci-tls/client:/tls:ro a2u-ci
           docker network connect a2u-ci-runner-net a2u-ci-app
           ready() {
             for i in $(seq 1 60); do
               if curl -fsS http://127.0.0.1:3100/api/ready > /tmp/a2u-image-ready.json; then
-                node -e "const r=require('/tmp/a2u-image-ready.json');if(!r.ready||r.schemaVersion!==6||!r.postgresConnected)process.exit(1)"
+                node -e "const r=require('/tmp/a2u-image-ready.json');if(!r.ready||r.schemaVersion!==7||!r.postgresConnected)process.exit(1)"
                 return 0
               fi
               sleep 1
@@ -133,6 +134,8 @@ jobs:
           docker exec a2u-ci-pg psql -U a2u_db_admin -d a2u -tAc "SELECT NOT rolsuper AND NOT rolcreatedb AND NOT rolcreaterole FROM pg_roles WHERE rolname='a2u_app'" | grep -qx t
           docker restart a2u-ci-app
           ready
+          docker exec a2u-ci-app node --experimental-transform-types --input-type=module -e "import {executePaidCode} from './serverPaidRunner.ts'; const result=await executePaidCode('return items;',[{json:{ok:true}}]); if(result[0]?.json?.ok!==true)process.exit(1); console.log('mTLS runner: PASS')"
+          docker exec a2u-ci-app node --input-type=module -e "import https from 'node:https'; import fs from 'node:fs'; const r=https.get('https://a2u-paid-runner:3200/health',{ca:fs.readFileSync('/tls/server-ca.pem'),headers:{Authorization:'Bearer '+process.env.A2U_PAID_JS_RUNNER_TOKEN},signal:AbortSignal.timeout(3000)},()=>process.exit(1));r.on('error',e=>{if(e.name==='AbortError')process.exit(1);console.log('Missing client certificate rejected: PASS')});"
           A2U_HTTP_TEST=disposable node tests/http-workspace-runner.test.mjs
           A2U_HTTP_TEST=disposable node tests/browser-workspace.e2e.mjs
 

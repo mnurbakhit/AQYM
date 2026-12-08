@@ -23,12 +23,9 @@ const ids=r=>r.data.workflows.map(w=>w.id).sort();
 assert.deepEqual(ids(y),ids(z));assert.equal(new Set([...ids(x),...ids(y)]).size,ids(x).length+ids(y).length);
 const foreign=x.data.workflows[0];
 assert.equal((await call('/api/workspace/workflows/'+foreign.id,trusted.token,'PUT',{workflow:foreign})).status,403);
-assert.equal((await call('/api/code/permission',trusted.token)).data.allowed,false);
-assert.equal((await call('/api/admin/code-grants/'+trusted.user.id,trusted.token,'PUT',{hours:24})).status,403);
-assert.equal((await call('/api/admin/code-grants/'+trusted.user.id,admin.token,'PUT',{hours:169})).status,400);
-assert.equal((await call('/api/admin/code-grants/'+trusted.user.id,admin.token,'PUT',{hours:24})).status,200);
 assert.equal((await call('/api/code/permission',trusted.token)).data.allowed,true);
 assert.equal((await call('/api/code/permission',denied.token)).data.allowed,false);
+assert.equal((await call('/api/admin/code-grants/'+trusted.user.id,admin.token,'PUT',{hours:24})).status,404);
 const payload={code:'return items.map(i=>({json:{name:i.json.name.trim(),email:i.json.email.toLowerCase()}}));',items:[{json:{name:' Test ',email:'TEST@EXAMPLE.INVALID'}}]};
 assert.equal((await call('/api/code/execute',null,'POST',payload)).status,401);
 assert.equal((await call('/api/code/execute',denied.token,'POST',{...payload,role:'super_admin',userId:trusted.user.id})).status,403);
@@ -38,9 +35,9 @@ for(const actor of [admin,trusted]){
 }
 assert.equal((await call('/api/code/execute',trusted.token,'POST',{code:'while(true){}',items:[]})).status,422);
 assert.equal((await call('/api/admin/settings',trusted.token,'PUT',{codeNodeEnabled:true})).status,403);
-assert.equal((await call('/api/admin/code-grants/'+trusted.user.id,admin.token,'PUT',{hours:null})).status,200);
+assert.equal((await call('/api/admin/code-orders/ci-paid-order/revoke',trusted.token,'PUT',{})).status,403);
+assert.equal((await call('/api/admin/code-orders/ci-paid-order/revoke',admin.token,'PUT',{})).status,200);
 assert.equal((await call('/api/code/execute',trusted.token,'POST',payload)).status,403);
-assert.equal((await call('/api/admin/code-grants/'+trusted.user.id,admin.token,'PUT',{hours:1})).status,200);
 assert.equal((await call('/api/admin/settings',admin.token,'PUT',{codeNodeEnabled:false})).status,200);
-assert.equal((await call('/api/code/execute',trusted.token,'POST',payload)).status,503);
-console.log('HTTP workspace isolation, admin/trusted member WASM, untrusted denial and global kill switch: PASS');
+assert.equal((await call('/api/code/execute',admin.token,'POST',payload)).status,503);
+console.log('HTTP workspace isolation, admin/paid member mTLS WASM, untrusted denial and global kill switch: PASS');

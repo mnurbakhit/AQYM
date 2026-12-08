@@ -913,7 +913,7 @@ export async function repoGetWorkspaceState(
            '[]'::json
          ) AS steps
        FROM a2u_executions e
-       LEFT JOIN a2u_execution_steps s ON s.execution_id = e.id
+       LEFT JOIN a2u_execution_steps s ON s.execution_id = e.id AND s.workspace_user_id = e.workspace_user_id
        WHERE e.workspace_user_id = $1
        GROUP BY e.id
        ORDER BY e.started_at DESC
@@ -1022,9 +1022,9 @@ async function upsertWorkflowInTx(
          active = $4,
          flow_type = $5,
          settings = $6::jsonb,
-         created_by_user_id = COALESCE($7, created_by_user_id),
-         created_by_name = COALESCE($8, created_by_name),
-         created_by_email = COALESCE($9, created_by_email),
+         created_by_user_id = COALESCE(created_by_user_id, $7),
+         created_by_name = COALESCE(created_by_name, $8),
+         created_by_email = COALESCE(created_by_email, $9),
          version = version + 1,
          updated_at = NOW()
        WHERE id = $1 AND workspace_user_id = $10
@@ -1144,12 +1144,28 @@ async function upsertWorkflowInTx(
   };
 }
 
+async function lockWorkspace(client: PoolClient, userId: string): Promise<void> {
+  await client.query('INSERT INTO a2u_workspaces (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING', [userId]);
+  await client.query('SELECT user_id FROM a2u_workspaces WHERE user_id = $1 FOR UPDATE', [userId]);
+}
+
+/** Create drafts atomically only if the authenticated workspace is empty. */
+export async function repoEnsureStarterWorkflows(userId: string, starters: RepoWorkflow[], maxWorkflows: number): Promise<void> {
+  await withTransaction(async client => {
+    await lockWorkspace(client, userId);
+    const existing = await client.query('SELECT id FROM a2u_workflows WHERE workspace_user_id = $1 LIMIT 1', [userId]);
+    if (existing.rowCount) return;
+    const allowed = maxWorkflows > 0 ? starters.slice(0, maxWorkflows) : starters;
+    for (const wf of allowed) await upsertWorkflowInTx(client, userId, { ...wf, active: false });
+  });
+}
+
 export async function repoSaveWorkflowVersioned(
   userId: string,
   wf: RepoWorkflow,
   expectedVersion?: number
 ): Promise<RepoWorkflow> {
-  return withTransaction((client) => upsertWorkflowInTx(client, userId, wf, expectedVersion));
+  return withTransaction(async client => { await lockWorkspace(client, userId); return upsertWorkflowInTx(client, userId, wf, expectedVersion); });
 }
 
 export async function repoDeleteWorkflowExplicit(userId: string, workflowId: string): Promise<boolean> {
@@ -1291,6 +1307,7 @@ export async function repoSyncWorkspaceUpserts(
   usage: RepoUsageCounters;
 }> {
   await withTransaction(async (client) => {
+    await lockWorkspace(client, userId);
     if (Array.isArray(payload.workflows)) {
       const existingWfRes = await client.query<{ id: string; active: boolean }>(
         'SELECT id, active FROM a2u_workflows WHERE workspace_user_id = $1 FOR UPDATE',
@@ -1337,6 +1354,8 @@ export async function repoSyncWorkspaceUpserts(
       }
       for (const ex of payload.executions.slice(0, 40)) {
         if (!ex?.id) continue;
+        const owned = await client.query('SELECT id FROM a2u_workflows WHERE id = $1 AND workspace_user_id = $2', [ex.workflowId, userId]);
+        if (!owned.rowCount) continue;
         await insertExecutionInTx(client, userId, ex, logsByExec.get(ex.id) ?? []);
       }
     }
@@ -1354,12 +1373,12 @@ async function insertExecutionInTx(
   const existing = await client.query<{ id: string }>('SELECT id FROM a2u_executions WHERE id = $1 LIMIT 1', [record.id]);
   if (existing.rows[0]) return; // Executions are immutable once recorded
 
-  await client.query(
+  const inserted = await client.query(
     `INSERT INTO a2u_executions (
        id, workspace_user_id, workflow_id, workflow_name, mode, status, started_at,
        duration_ms, triggered_by_name, error_message, execution_order, logs, created_at
      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12::jsonb, NOW())
-     ON CONFLICT (id) DO NOTHING`,
+     ON CONFLICT (id) DO NOTHING RETURNING id`,
     [
       record.id,
       userId,
@@ -1376,6 +1395,7 @@ async function insertExecutionInTx(
     ]
   );
 
+  if (!inserted.rowCount) return; // A concurrent insert won; never attach steps to its execution.
   const steps = Object.values(record.nodeResults ?? {}) as Array<Record<string, unknown>>;
   for (let i = 0; i < steps.length; i++) {
     const st = steps[i];

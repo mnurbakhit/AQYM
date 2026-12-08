@@ -60,6 +60,7 @@ import {
   getDecryptedCredentialForUser,
   getInsightsSummary,
   getOrCreateWorkspace,
+  ensureStarterWorkspace,
   getPlatformSettings,
   getPublicPlatformConfig,
   getSmsVerificationAdminState,
@@ -1881,6 +1882,12 @@ async function startServer() {
       });
     })
   );
+
+  app.post('/api/workspace/bootstrap', requireAuth, apiHandler(async (req, res) => {
+    const user = (req as AuthenticatedRequest).authUser!;
+    const ws = await ensureStarterWorkspace(user.id);
+    res.json({ workflows: ws.workflows });
+  }));
 
   app.get(
     '/api/workspace/state',

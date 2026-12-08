@@ -50,6 +50,7 @@ import { WorkflowLogsDrawer } from './components/WorkflowLogsDrawer';
 import { WorkflowsView } from './components/WorkflowsView';
 import { FLOW_TYPE_OPTIONS, NODE_CATALOG_MAP } from './data/nodeCatalog';
 import { STARTER_WORKFLOWS, WorkflowTemplate } from './data/starterWorkflows';
+import { instantiateWorkflow } from './utils/workflowIdentity';
 import { resolvePlanLimits } from './data/usagePlans';
 import { executeWorkflow } from './engine/executor';
 import { useI18n } from './i18n/I18nContext';
@@ -193,6 +194,8 @@ export default function App() {
   const skipNextSyncRef = useRef(false);
   const pendingWorkspaceSync = useRef(false);
   const sessionController = useRef<AbortController | null>(null);
+  const sessionTokenRef = useRef<string | null>(null);
+  const authAttemptRef = useRef(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -280,6 +283,9 @@ export default function App() {
         logs?: WorkflowLogEntry[];
       }
     ): Promise<boolean> => {
+      const signal = sessionController.current?.signal;
+      const current = () => sessionTokenRef.current === token && !signal?.aborted;
+      if (!current()) return false;
       try {
         const res = await fetch('/api/workspace/state', {
           method: 'PUT',
@@ -290,13 +296,16 @@ export default function App() {
             Authorization: `Bearer ${token}`,
           },
           body: JSON.stringify(payload),
+          signal,
         });
+        if (!current()) return false;
         const data = (await res.json().catch(() => ({}))) as {
           error?: string;
           code?: string;
           workflows?: Workflow[];
           credentials?: Credential[];
         };
+        if (!current()) return false;
         if (res.status === 409 || data.code === 'CONCURRENCY_CONFLICT') {
           setRunNotice({
             type: 'error',
@@ -305,12 +314,15 @@ export default function App() {
           const latest = await fetch('/api/workspace/state', {
             credentials: 'include',
             headers: { Authorization: `Bearer ${token}` },
+            signal,
           }).catch(() => null);
+          if (!current()) return false;
           if (latest?.ok) {
             const latestJson = (await latest.json().catch(() => ({}))) as {
               workflows?: Workflow[];
               credentials?: Credential[];
             };
+            if (!current()) return false;
             if (Array.isArray(latestJson.workflows)) {
               skipNextSyncRef.current = true;
               setWorkflows(latestJson.workflows);
@@ -358,6 +370,7 @@ export default function App() {
         }
         return true;
       } catch {
+        if (!current()) return false;
         setRunNotice({
           type: 'error',
           text: 'Could not reach server to save workspace changes. Your edits remain open in this tab.',
@@ -396,7 +409,7 @@ export default function App() {
     if (!authToken) return;
     const signal = sessionController.current?.signal;
     const pollServer = async () => {
-      if (signal?.aborted) return;
+      if (signal?.aborted || sessionTokenRef.current !== authToken) return;
       if (document.visibilityState !== 'visible') return;
       try {
         const res = await fetch('/api/workspace/state', {
@@ -410,7 +423,7 @@ export default function App() {
           limits?: PlanLimits;
           plan?: string | null;
         };
-        if (signal?.aborted) return;
+        if (signal?.aborted || sessionTokenRef.current !== authToken) return;
         if (data.plan !== undefined) setCurrentUser((user) => user && user.plan !== data.plan ? { ...user, plan: data.plan } : user);
         if (data.limits) setWorkspaceLimits(data.limits);
         if (Array.isArray(data.executions) && data.executions.length > 0) {
@@ -453,9 +466,18 @@ export default function App() {
     token: string,
     options?: { restored?: boolean }
   ) => {
+    const attempt = ++authAttemptRef.current;
+    sessionController.current?.abort();
+    sessionTokenRef.current = null;
+    setAuthToken(null);
+    setApiSessionToken(null);
+    setCurrentUser(null);
+    const controller = new AbortController();
+    sessionController.current = controller;
     const response = await fetch('/api/workspace/state', {
       credentials: 'include',
       headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal,
     });
     if (!response.ok) throw new Error('Could not load your A2U workspace.');
     const data = await response.json() as {
@@ -465,25 +487,33 @@ export default function App() {
       logs: WorkflowLogEntry[];
       limits: PlanLimits;
     };
+    if (attempt !== authAttemptRef.current || controller.signal.aborted) return;
+    let userWorkflows = data.workflows ?? [];
+    if (!userWorkflows.length) {
+      const boot = await fetch('/api/workspace/bootstrap', {
+        method: 'POST', credentials: 'include',
+        headers: { Authorization: `Bearer ${token}`, 'X-Requested-With': 'A2U' },
+        signal: controller.signal,
+      });
+      if (!boot.ok) throw new Error('Could not initialize your workspace. Please retry sign in.');
+      userWorkflows = ((await boot.json()) as { workflows: Workflow[] }).workflows;
+    }
+    if (attempt !== authAttemptRef.current || controller.signal.aborted) return;
     setWorkspaceLimits(data.limits);
-    const existingWorkflows = data.workflows ?? [];
-    const userWorkflows = existingWorkflows.length ? existingWorkflows : STARTER_WORKFLOWS.map((workflow) => ({
-      ...workflow,
-      createdByUserId: user.id,
-      createdByName: user.name,
-      createdByEmail: user.email,
-    }));
-    skipNextSyncRef.current = existingWorkflows.length > 0;
+    skipNextSyncRef.current = true;
+    pendingWorkspaceSync.current = false;
     setWorkflows(userWorkflows);
     setCredentials(data.credentials ?? []);
     setExecutions(data.executions ?? []);
     setWorkflowLogs(data.logs ?? []);
     setNodeResults({});
-    if (!userWorkflows.some((workflow) => workflow.id === activeWorkflowId)) {
-      setActiveWorkflowId(userWorkflows[0].id);
-    }
-    sessionController.current?.abort();
-    sessionController.current = new AbortController();
+    setDirty(false);
+    setActiveWorkflowId(userWorkflows[0]?.id ?? '');
+    setInspectorNodeId(null);
+    setSelectedNodeId(null);
+    setIsExecuting(false);
+    setActiveRunningNodeId(null);
+    sessionTokenRef.current = token;
     setCurrentUser(user);
     setAuthToken(token);
     setApiSessionToken(token);
@@ -526,6 +556,17 @@ export default function App() {
     }
     sessionController.current?.abort();
     sessionController.current = null;
+    sessionTokenRef.current = null;
+    authAttemptRef.current++;
+    setWorkflows([]);
+    setActiveWorkflowId('');
+    setCredentials([]);
+    setExecutions([]);
+    setWorkflowLogs([]);
+    setNodeResults({});
+    setDirty(false);
+    skipNextSyncRef.current = false;
+    pendingWorkspaceSync.current = false;
     setIsExecuting(false);
     setActiveRunningNodeId(null);
     setInspectorNodeId(null);
@@ -953,9 +994,11 @@ export default function App() {
       codeNodeEnabled: platformSettings?.codeNodeEnabled,
       signal,
       onNodeStart: (nodeId) => {
+        if (signal?.aborted) return;
         setActiveRunningNodeId(nodeId);
       },
       onNodeComplete: (res) => {
+        if (signal?.aborted) return;
         setNodeResults((prev) => ({
           ...prev,
           [res.nodeId]: res,
@@ -1203,7 +1246,7 @@ export default function App() {
     }
     const now = new Date().toISOString();
     const newWf: Workflow = {
-      id: `wf_${Date.now()}`,
+      id: `wf_${crypto.randomUUID()}`,
       name: `Untitled Workflow ${workflows.length + 1}`,
       description: 'New automation workflow',
       flowType: 'standard',
@@ -1234,22 +1277,8 @@ export default function App() {
       setSection('insights');
       return;
     }
-    const now = new Date().toISOString();
-    const workflowId = `wf_${crypto.randomUUID()}`;
-    const source = structuredClone(tpl.workflow);
-    const cloned: Workflow = {
-      ...source,
-      id: workflowId,
-      nodes: source.nodes.map((node) => node.type === 'webhook' ? {
-        ...node,
-        parameters: { ...node.parameters, hookId: `${node.parameters.hookId || 'template'}-${workflowId.slice(3)}` },
-      } : node),
-      createdAt: now,
-      updatedAt: now,
-      createdByUserId: currentUser?.id,
-      createdByName: currentUser?.name,
-      createdByEmail: currentUser?.email,
-    };
+    if (!currentUser) return;
+    const cloned = instantiateWorkflow(tpl.workflow, currentUser);
     setWorkflows((prev) => [cloned, ...prev]);
     setActiveWorkflowId(cloned.id);
     setNodeResults({});
@@ -1267,18 +1296,9 @@ export default function App() {
       setSection('insights');
       return;
     }
-    const now = new Date().toISOString();
-    const dup: Workflow = {
-      ...JSON.parse(JSON.stringify(wf)),
-      id: `wf_${Date.now()}`,
-      name: `${wf.name} (Copy)`,
-      active: false,
-      createdAt: now,
-      updatedAt: now,
-      createdByUserId: currentUser?.id,
-      createdByName: currentUser?.name,
-      createdByEmail: currentUser?.email,
-    };
+    if (!currentUser) return;
+    const dup = instantiateWorkflow(wf, currentUser, undefined, true);
+    dup.name = `${wf.name} (Copy)`;
     setWorkflows((prev) => [dup, ...prev]);
   };
 
@@ -1982,12 +2002,8 @@ export default function App() {
                 setSection('insights');
                 return;
               }
-              const stamped: Workflow = {
-                ...wf,
-                createdByUserId: wf.createdByUserId || currentUser?.id,
-                createdByName: wf.createdByName || currentUser?.name,
-                createdByEmail: wf.createdByEmail || currentUser?.email,
-              };
+              if (!currentUser) return;
+              const stamped = instantiateWorkflow(wf, currentUser);
               setWorkflows((prev) => [stamped, ...prev]);
               setActiveWorkflowId(stamped.id);
               setNodeResults({});
@@ -2015,12 +2031,8 @@ export default function App() {
                 setSection('insights');
                 return;
               }
-              const stamped: Workflow = {
-                ...wf,
-                createdByUserId: wf.createdByUserId || currentUser?.id,
-                createdByName: wf.createdByName || currentUser?.name,
-                createdByEmail: wf.createdByEmail || currentUser?.email,
-              };
+              if (!currentUser) return;
+              const stamped = instantiateWorkflow(wf, currentUser);
               setWorkflows((prev) => [stamped, ...prev]);
               setActiveWorkflowId(stamped.id);
               setNodeResults({});

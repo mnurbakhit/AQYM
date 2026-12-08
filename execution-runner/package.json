@@ -1,0 +1,16 @@
+{
+  "name": "a2u-wasm-runner",
+  "version": "2.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test.mjs"
+  },
+  "dependencies": {
+    "quickjs-emscripten": "0.31.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

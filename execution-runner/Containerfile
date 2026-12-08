@@ -1,0 +1,10 @@
+FROM node:24-alpine
+WORKDIR /runner
+COPY package.json ./
+# Candidate only: generate and verify a lockfile before public use.
+RUN npm install --ignore-scripts --no-audit --no-fund
+COPY execute.mjs server.mjs test.mjs ./
+RUN npm test
+USER node
+ENV RUNNER_HOST=0.0.0.0 PORT=3200
+CMD ["node","server.mjs"]

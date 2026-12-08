@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Rootful Podman, fixed A2U installation only. Never use compose to switch a live image.
+set -euo pipefail
+set +x
+umask 077
+ROOT=/opt/a2u
+ENV_FILE="$ROOT/.env"
+RUNTIME_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+die(){ echo "ERROR: $*" >&2; exit 1; }
+require_root(){ [[ "$(id -u)" == 0 ]] || die "Run as root"; }
+env_value(){ awk -v key="$1" 'index($0,key "=")==1 {v=substr($0,length(key)+2);n++} END {if(n>1)exit 2;print v}' "$2"; }
+is_running(){ [[ "$(podman inspect --format '{{.State.Running}}' "$1" 2>/dev/null)" == true ]]; }
+stop_named(){ if podman container exists "$1" && is_running "$1"; then podman stop -t 90 "$1" >/dev/null; fi; }
+start_named(){ podman container exists "$1" || die "Missing container $1"; if ! is_running "$1"; then podman start "$1" >/dev/null; fi; }
+wait_for(){
+  local n="$1"; shift
+  for ((i=0;i<n;i++)); do if "$@" >/dev/null 2>&1; then return 0; fi; sleep 2; done
+  return 1
+}
+db_ready(){ podman exec a2u-postgres pg_isready -h 127.0.0.1 -p 5432 -U a2u_db_admin -d a2u; }
+api_ready(){ curl -fsS --max-time 4 http://127.0.0.1:3100/api/ready | python3 -c 'import json,sys;r=json.load(sys.stdin);sys.exit(0 if r.get("ready") and r.get("postgresConnected") and r.get("secretsReady") else 1)'; }
+runner_ready(){ podman exec a2u-runner node -e 'fetch("http://127.0.0.1:3200/health",{headers:{Authorization:"Bearer "+process.env.A2U_ISOLATED_JS_RUNNER_TOKEN},signal:AbortSignal.timeout(2000)}).then(async r=>{if(!r.ok||!(await r.json()).ok)process.exit(1)}).catch(()=>process.exit(1))'; }
+runner_integration(){ podman exec a2u-app node -e 'fetch(process.env.A2U_ISOLATED_JS_RUNNER_URL,{method:"POST",headers:{Authorization:"Bearer "+process.env.A2U_ISOLATED_JS_RUNNER_TOKEN,"Content-Type":"application/json"},body:JSON.stringify({code:"return items;",items:[{json:{ready:true}}]}),signal:AbortSignal.timeout(5000)}).then(async r=>{if(!r.ok||(await r.json()).items?.[0]?.json?.ready!==true)process.exit(1)}).catch(()=>process.exit(1))'; }
+runner_enabled(){ [[ "$(env_value A2U_JS_RUNNER_ENABLED "$ENV_FILE")" == true ]]; }
+schema_version(){ podman exec a2u-postgres psql -X -U a2u_db_admin -d a2u -Atqc 'SELECT COALESCE(max(version),0) FROM a2u_schema_migrations'; }
+require_no_background(){
+  for n in a2u-worker a2u-scheduler; do if is_running "$n"; then die "$n must be stopped and drained"; fi; done
+  [[ "$(podman exec a2u-postgres psql -X -U a2u_db_admin -d a2u -Atqc "SELECT count(*) FROM a2u_execution_jobs WHERE status='running'")" == 0 ]] || die "Unresolved running execution jobs; review leases before maintenance";
+}
+require_layout(){
+  require_root
+  [[ -f "$ENV_FILE" && ! -L "$ENV_FILE" && -f "$ROOT/.a2u-db-admin.env" && ! -L "$ROOT/.a2u-db-admin.env" ]] || die "Expected local environment files missing"
+  [[ "$(stat -c '%a:%u' "$ENV_FILE")" == 600:0 && "$(stat -c '%a:%u' "$ROOT/.a2u-db-admin.env")" == 600:0 ]] || die "Environment files must be root-only (600)"
+  [[ "$(env_value A2U_DB_USER "$ENV_FILE")" == a2u_app && "$(env_value A2U_DB_NAME "$ENV_FILE")" == a2u ]] || die "Unsupported DB identity"
+  podman network exists a2u-net || die "Missing A2U network"
+  for n in a2u-postgres-data a2u-app-data a2u-app-logs; do podman volume exists "$n" || die "Missing volume $n"; done
+  podman container exists a2u-postgres || die "Missing PostgreSQL container"
+}
+require_no_manager(){
+  for unit in a2u.service podman-compose@a2u.service a2u-autostart.service a2u-runtime.service; do
+    if systemctl is-active --quiet "$unit"; then die "Stop conflicting manager $unit in an approved maintenance window first"; fi
+  done
+}
+lock_runtime(){ mkdir -p "$ROOT/backups"; chmod 700 "$ROOT/backups"; exec 8>"$ROOT/backups/.runtime.lock"; flock -n 8 || die "Another runtime operation is active"; }
+write_app_env(){
+  local original="$1" output="$2" tag="$3" sha="$4" password
+  password="$(env_value A2U_DB_PASSWORD "$original")"
+  [[ "$password" =~ ^[a-f0-9]{48}$ ]] || die "Unsupported generated DB password format"
+  sed -E '/^(A2U_IMAGE_TAG|A2U_SOURCE_COMMIT|DATABASE_URL|A2U_ALLOW_TRUSTED_MEMBER_JS|A2U_TRUSTED_JS_ISOLATION_ATTESTED|A2U_TRUSTED_JS_USER_IDS)=/d' "$original" > "$output"
+  printf '\nA2U_IMAGE_TAG=%s\nA2U_SOURCE_COMMIT=%s\nDATABASE_URL=postgresql://a2u_app:%s@a2u-postgres:5432/a2u\nA2U_ALLOW_TRUSTED_MEMBER_JS=false\nA2U_TRUSTED_JS_ISOLATION_ATTESTED=false\nA2U_TRUSTED_JS_USER_IDS=\n' "$tag" "$sha" "$password" >> "$output"
+  chmod 600 "$output"
+}
+activate_env(){ install -m 600 "$1" "$ROOT/.env.runtime-new"; /bin/mv -f "$ROOT/.env.runtime-new" "$ENV_FILE"; cmp -s "$1" "$ENV_FILE"; }
+create_app(){
+  local image="$1"
+  podman run -d --pull=never --name a2u-app --requires=a2u-postgres --network a2u-net --network-alias a2u-app --restart=unless-stopped \
+    --env-file "$ENV_FILE" --env NODE_ENV=production --env PORT=3100 --env NODE_OPTIONS=--max-old-space-size=768 \
+    --env A2U_STRICT_SECURITY_HEADERS=true --env A2U_DISABLE_INLINE_SCHEDULER=true --env A2U_DISABLE_INLINE_WORKER=true \
+    --env A2U_REQUIRE_POSTGRES=true --env A2U_ENABLE_LIVE_PAYMENT_AUTOMATION=false \
+    --cap-drop ALL --security-opt no-new-privileges --pids-limit 128 \
+    -v a2u-app-data:/app/.flowcraft-data -v a2u-app-logs:/app/logs -p 127.0.0.1:3100:3100 \
+    --health-cmd 'wget -qO- http://127.0.0.1:3100/api/ready >/dev/null 2>&1 || exit 1' \
+    --health-interval 20s --health-timeout 5s --health-retries 4 --health-start-period 25s "$image" >/dev/null
+}
+verify_app(){ wait_for 45 api_ready || return 1; if runner_enabled; then wait_for 10 runner_integration || return 1; fi; }

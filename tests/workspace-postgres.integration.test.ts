@@ -38,7 +38,7 @@ test('legacy starter IDs, two new workspaces, concurrent bootstrap, stale writes
   await syncUserWorkspace(b.id,{executions:[record]});
   assert.equal((await getPool().query('SELECT id FROM a2u_executions WHERE id=$1',[record.id])).rowCount,0);
   // Race the same execution id from two owners; exactly one can insert steps.
-  const step={nodeId:'n',nodeName:'Node',nodeType:'code',status:'success',startedAt:new Date().toISOString(),durationMs:1,inputItems:[],outputByHandle:{main:[{json:{owner:'a'}}]}};
+  const step={nodeId:'n',nodeName:'Node',nodeType:'code',status:'success' as const,startedAt:new Date().toISOString(),durationMs:1,inputItems:[],outputByHandle:{main:[{json:{owner:'a'}}]}};
   await Promise.all([
    syncUserWorkspace(a.id,{executions:[{...record,nodeResults:{n:step}}]}),
    syncUserWorkspace(b.id,{executions:[{...record,workflowId:own.id,workflowName:own.name,nodeResults:{n:{...step,outputByHandle:{main:[{json:{owner:'b'}}]}}}}]})

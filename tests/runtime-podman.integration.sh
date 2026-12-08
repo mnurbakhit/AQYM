@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Disposable CI runner only. Never run this fixture on a real deployment.
+set -euo pipefail
+set +x
+umask 077
+[[ "${GITHUB_ACTIONS:-}" == true && "${A2U_PODMAN_TEST:-}" == disposable && "$(id -u)" == 0 ]] || { echo "Disposable rootful CI required"; exit 2; }
+repo="$(git rev-parse --show-toplevel)"
+candidate="$(git rev-parse HEAD)"
+base=b2b2687da52cebbe3abd11cd4e3354e0f4c4c627
+[[ ! -e /opt/a2u ]] || { echo "Refusing existing /opt/a2u"; exit 1; }
+for n in a2u-postgres a2u-app a2u-runner a2u-worker a2u-scheduler ci-unrelated-sentinel; do
+  if podman container exists "$n"; then echo "Refusing existing container";exit 1;fi
+done
+for v in a2u-postgres-data a2u-app-data a2u-app-logs; do
+  if podman volume exists "$v"; then echo "Refusing existing volume";exit 1;fi
+done
+if podman network exists a2u-net; then echo "Refusing existing network";exit 1;fi
+work="$(mktemp -d)"
+mkdir -m 700 /opt/a2u
+cleanup(){
+  local rc=$?
+  if [[ "$rc" != 0 ]]; then
+    echo "Disposable lifecycle rehearsal failed (exit $rc)."
+    # Only readiness, container status and safe phase labels; no inspect/env/compose logs.
+    podman ps -a --format '{{.Names}} {{.Status}}' || true
+    curl -sS --max-time 3 http://127.0.0.1:3100/api/ready || true
+  fi
+  for n in a2u-app a2u-runner a2u-worker a2u-scheduler a2u-postgres ci-unrelated-sentinel; do podman rm -f "$n" >/dev/null 2>&1 || true;done
+  for v in a2u-postgres-data a2u-app-data a2u-app-logs; do podman volume rm "$v" >/dev/null 2>&1 || true;done
+  podman network rm a2u-net >/dev/null 2>&1 || true
+  rm -rf -- "$work" /opt/a2u
+}
+trap cleanup EXIT
+source deploy/runtime/common.sh
+mkdir "$work/old"
+git archive "$base" | tar -xf - -C "$work/old"
+oldtag="git-${base:0:12}"
+oldimage="localhost/a2u-platform:$oldtag"
+podman pull docker.io/library/postgres:17-alpine >/dev/null
+podman build -f "$work/old/deploy/Containerfile" -t "$oldimage" "$work/old" > "$work/old-build.log" 2>&1
+podman build -f execution-runner/Containerfile -t localhost/a2u-wasm-runner:staging execution-runner > "$work/runner-build.log" 2>&1
+podman network create a2u-net >/dev/null
+for v in a2u-postgres-data a2u-app-data a2u-app-logs; do podman volume create "$v" >/dev/null;done
+app_password="$(openssl rand -hex 24)"
+admin_password="$(openssl rand -hex 24)"
+runner_token="$(openssl rand -hex 32)"
+printf 'POSTGRES_PASSWORD=%s\n' "$admin_password" > /opt/a2u/.a2u-db-admin.env
+{
+  printf 'A2U_DB_USER=a2u_app\nA2U_DB_NAME=a2u\nA2U_DB_PASSWORD=%s\n' "$app_password"
+  printf 'DATABASE_URL=postgresql://a2u_app:%s@a2u-postgres:5432/a2u\n' "$app_password"
+  printf 'SESSION_SECRET=%s\nA2U_ENCRYPTION_KEY=%s\nA2U_ENCRYPTION_KEY_VERSION=2\n' "$(openssl rand -hex 32)" "$(openssl rand -hex 32)"
+  printf 'A2U_BACKUP_PASSPHRASE=%s\n' "$(openssl rand -hex 32)"
+  printf 'A2U_IMAGE_TAG=%s\nA2U_SOURCE_COMMIT=%s\n' "$oldtag" "$base"
+  printf 'A2U_JS_RUNNER_ENABLED=true\nA2U_RUNNER_MODE=trusted-staging\nA2U_ISOLATED_JS_RUNNER_URL=http://a2u-runner:3200/execute\nA2U_ISOLATED_JS_RUNNER_TOKEN=%s\n' "$runner_token"
+  printf 'A2U_ALLOW_TRUSTED_MEMBER_JS=false\nA2U_BOOT_BACKGROUND=false\n'
+} > "$ENV_FILE"
+printf 'A2U_DB_USER=a2u_app\nA2U_DB_PASSWORD=%s\nPOSTGRES_USER=a2u_db_admin\nPOSTGRES_DB=a2u\nPGDATA=/var/lib/postgresql/data/pgdata\nPOSTGRES_PASSWORD=%s\n' "$app_password" "$admin_password" > "$work/pg.env"
+printf 'DATABASE_URL=postgresql://a2u_db_admin:%s@a2u-postgres:5432/a2u\nA2U_DB_USER=a2u_app\nNODE_ENV=production\n' "$admin_password" > "$work/migrate.env"
+grep -E '^(SESSION_SECRET|A2U_ENCRYPTION_KEY|A2U_ENCRYPTION_KEY_VERSION)=' "$ENV_FILE" >> "$work/migrate.env"
+printf 'A2U_RUNNER_MODE=trusted-staging\nA2U_ISOLATED_JS_RUNNER_TOKEN=%s\nRUNNER_HOST=0.0.0.0\nPORT=3200\n' "$runner_token" > "$work/runner.env"
+unset app_password admin_password runner_token
+podman run -d --name a2u-postgres --network a2u-net --network-alias a2u-postgres --env-file "$work/pg.env" -v a2u-postgres-data:/var/lib/postgresql/data -v "$repo/deploy/postgres/10-init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro" docker.io/library/postgres:17-alpine >/dev/null
+wait_for 45 db_ready
+podman run --rm --network a2u-net --env-file "$work/migrate.env" "$oldimage" node --experimental-transform-types serverMigrate.ts >/dev/null
+[[ "$(schema_version)" == 5 ]]
+podman run -d --name a2u-runner --network a2u-net --network-alias a2u-runner --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m --cap-drop ALL --security-opt no-new-privileges --pids-limit 64 --env-file "$work/runner.env" localhost/a2u-wasm-runner:staging >/dev/null
+wait_for 30 runner_ready
+podman run -d --name ci-unrelated-sentinel --network none --entrypoint /bin/sleep docker.io/library/postgres:17-alpine 3600 >/dev/null
+pgid="$(podman inspect a2u-postgres --format '{{.Id}}')"
+sentinel="$(podman inspect ci-unrelated-sentinel --format '{{.Id}}')"
+create_app "$oldimage";verify_app
+# Seed real account + owned workflow via old application HTTP API. Keep cookie/token in private file.
+python3 - "$work/account" <<'PY'
+import json,urllib.request,sys
+base="http://127.0.0.1:3100"
+def call(path,data,token=None,method="POST"):
+ h={"Content-Type":"application/json","X-Requested-With":"A2U"}
+ if token:h["Authorization"]="Bearer "+token
+ with urllib.request.urlopen(urllib.request.Request(base+path,data=json.dumps(data).encode(),headers=h,method=method),timeout=15) as r:return json.load(r)
+a=call("/api/auth/register",{"name":"Podman Fixture","email":"podman-fixture@example.invalid","password":"TestPassword-1234!","preferredLocale":"en"})
+wf={"id":"wf_user_enrichment","name":"Preserved production fixture","description":"ci","active":False,"flowType":"standard","createdAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T00:00:00.000Z","nodes":[],"edges":[]}
+call("/api/workspace/workflows/"+wf["id"],{"workflow":wf},a["token"],"PUT")
+with open(sys.argv[1],"w") as f:json.dump({"token":a["token"],"id":a["user"]["id"]},f)
+PY
+mkdir -m 700 /opt/a2u/backups
+export RESTIC_REPOSITORY=/opt/a2u/backups/restic
+export RESTIC_PASSWORD="$(env_value A2U_BACKUP_PASSPHRASE "$ENV_FILE")"
+restic init >/dev/null
+echo "Old schema 5 ready; starting reviewed image migration rehearsal."
+bash deploy/runtime/upgrade.sh --candidate "$candidate" --apply --approve-additive-v6
+[[ "$(schema_version)" == 6 ]]
+verify_app
+verify_fixture(){
+  python3 - "$work/account" <<'PY'
+import json,urllib.request,sys
+a=json.load(open(sys.argv[1]))
+req=urllib.request.Request("http://127.0.0.1:3100/api/workspace/state",headers={"Authorization":"Bearer "+a["token"]})
+with urllib.request.urlopen(req,timeout=10) as r:d=json.load(r)
+assert any(w["id"]=="wf_user_enrichment" and w["name"]=="Preserved production fixture" for w in d["workflows"])
+PY
+  [[ "$(podman inspect a2u-postgres --format '{{.Id}}')" == "$pgid" ]]
+  [[ "$(podman inspect ci-unrelated-sentinel --format '{{.Id}}')" == "$sentinel" ]]
+  is_running ci-unrelated-sentinel
+}
+verify_fixture
+echo "Additive migration and old account/workflow retention: PASS"
+bash deploy/runtime/lifecycle.sh stop
+bash deploy/runtime/lifecycle.sh start
+verify_fixture
+echo "Named Podman stop/start and runner readiness: PASS"
+bash deploy/runtime/rollback.sh --last-image
+[[ "$(schema_version)" == 6 ]]
+verify_fixture
+verify_app
+[[ "$(env_value A2U_SOURCE_COMMIT "$ENV_FILE")" == "$base" ]]
+echo "Old image rollback on retained schema 6: PASS"
+restic snapshots --json | python3 -c 'import json,sys;assert len(json.load(sys.stdin))>=2'
+echo "Verified encrypted backup, disposable restore, upgrade and image rollback: PASS"

@@ -135,3 +135,18 @@ jobs:
           ready
           A2U_HTTP_TEST=disposable node tests/http-workspace-runner.test.mjs
           A2U_HTTP_TEST=disposable node tests/browser-workspace.e2e.mjs
+
+  podman-lifecycle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y podman restic
+      - name: Disposable rootful Podman upgrade, backup restore and image rollback
+        run: |
+          sudo git config --global --add safe.directory "$PWD"
+          sudo env GITHUB_ACTIONS=true A2U_PODMAN_TEST=disposable bash tests/runtime-podman.integration.sh

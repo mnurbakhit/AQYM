@@ -11,7 +11,7 @@ case "${1:-}" in
 esac
 bash deploy/scripts/preflight.sh "$mode"
 # Fixed names are intentional. Refuse to adopt or overwrite any existing stack.
-if podman ps -a --format '{{.Names}}' | grep -Eq '^a2u-(app|postgres|worker|scheduler|redis)$' ||
+if podman ps -a --format '{{.Names}}' | grep -Eq '^a2u-(app|postgres|worker|scheduler|redis|runner)$' ||
    podman network ls --format '{{.Name}}' | grep -qx a2u-net ||
    podman volume ls --format '{{.Name}}' | grep -Eq '^a2u-(postgres-data|app-data|app-logs|redis-data)$' ||
    [[ -n "$(ss -H -ltn 'sport = :3100')" ]]; then
@@ -31,6 +31,7 @@ setval ADMIN_BOOTSTRAP_TOKEN "$(openssl rand -hex 24)"
 setval A2U_BACKUP_PASSPHRASE "$(openssl rand -hex 32)"
 setval A2U_DEPLOY_MODE "$mode"
 setval A2U_IMAGE_TAG "git-$(git rev-parse --short=12 HEAD)"
+setval A2U_SOURCE_COMMIT "$(git rev-parse HEAD)"
 mv "$tmp" .env
 mkdir -p backups logs
 chmod 700 backups logs

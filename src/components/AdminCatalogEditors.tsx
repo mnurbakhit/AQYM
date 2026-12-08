@@ -227,7 +227,7 @@ export function UsagePlanEditor({ plans, busy, error, onSave, onRemove }: {
                   </div>
                 )}
                 <label className="sm:col-span-2">Description<textarea className={fieldClass} maxLength={500} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></label>
-                {limitFields.map(({ key, label, minimum }) => <label key={key}>{label}<input className={fieldClass} type="number" required min={minimum ?? 1} value={Number.isNaN(draft.limits[key]) ? '' : (draft.limits[key] ?? (draft.monthlyPriceUsd > 0 ? draft.limits.dailyExecutionsLimit : 0))} onChange={(event) => setDraft({ ...draft, limits: { ...draft.limits, [key]: event.target.valueAsNumber } })} /></label>)}
+                {limitFields.map(({ key, label, minimum }) => <label key={key}>{label}<input className={fieldClass} type="number" required min={minimum ?? 1} value={Number.isNaN(draft.limits[key]) ? '' : (draft.limits[key] ?? (draft.monthlyPriceUsd > 0 ? Math.min(draft.limits.dailyExecutionsLimit,100000) : 0))} onChange={(event) => setDraft({ ...draft, limits: { ...draft.limits, [key]: event.target.valueAsNumber } })} /></label>)}
               </div>
             </fieldset>
             {submitted && !editing && plans.some((plan) => plan.id === draft.id) ? (

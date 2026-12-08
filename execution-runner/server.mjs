@@ -1,11 +1,24 @@
 import http from 'node:http';
+import https from 'node:https';
+import fs from 'node:fs';
 import { timingSafeEqual } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 const token = process.env.A2U_ISOLATED_JS_RUNNER_TOKEN || '';
-if (token.length < 32 || process.env.A2U_RUNNER_MODE !== 'trusted-staging') {
-  throw new Error('Runner requires a strong token and explicit trusted-staging mode. Public execution is not approved.');
+const mode=process.env.A2U_RUNNER_MODE;
+const paid=mode==='paid-isolated';
+if(token.length<32||(!paid&&mode!=='trusted-staging'))throw Error('Explicit runner mode and strong token required');
+function paidTls(){
+  if(process.env.A2U_RUNNER_DEDICATED_HOST_APPROVED!=='true'||process.getuid?.()===0)throw Error('Dedicated non-root runner required');
+  // Refuse unlimited or missing cgroup v2 limits. Namespace must expose the container's own cgroup.
+  const read=name=>fs.readFileSync('/sys/fs/cgroup/'+name,'utf8').trim();
+  const memory=Number(read('memory.max')),pids=Number(read('pids.max'));
+  const [quota,period]=read('cpu.max').split(' ').map(Number);
+  if(!Number.isFinite(memory)||memory<=0||memory>536870912||!Number.isFinite(pids)||pids<=0||pids>64||
+     !Number.isFinite(quota)||!Number.isFinite(period)||quota<=0||period<=0||quota/period>2||read('memory.swap.max')!=='0')throw Error('Bounded cgroup v2 CPU/memory/swap/PID limits required');
+  return {ca:fs.readFileSync(process.env.RUNNER_CLIENT_CA_FILE),cert:fs.readFileSync(process.env.RUNNER_TLS_CERT_FILE),key:fs.readFileSync(process.env.RUNNER_TLS_KEY_FILE),requestCert:true,rejectUnauthorized:true,minVersion:'TLSv1.3'};
 }
+const tlsOptions=paid?paidTls():null;
 const MAX = 1024 * 1024;
 const CODE_MAX = 32768;
 const TIMEOUT = 2500;
@@ -52,13 +65,15 @@ function execute(payload, res) {
   });
   child.stdin.end(payload);
 }
-const server = http.createServer({maxHeaderSize:8192}, async (req,res) => {
+const handle = async (req,res) => {
+  if(paid&&!req.socket.authorized){req.destroy();return;}
   if (!authorized(req)) { req.resume(); return json(res,401,{error:'Unauthorized'}); }
-  if (req.method === 'GET' && req.url === '/health') return json(res,200,{ok:true,mode:'trusted-staging',active});
+  if (req.method === 'GET' && req.url === '/health') return json(res,200,{ok:true,mode,active});
   if (req.method !== 'POST' || req.url !== '/execute') { req.resume(); return json(res,404,{error:'Not found'}); }
   if (active >= 2) { req.resume(); return json(res,429,{error:'Runner busy'}); }
   active++;
   let handedOff = false;
+  const bodyTimer=setTimeout(()=>req.destroy(),2000);
   try {
     if (!String(req.headers['content-type'] || '').startsWith('application/json')) return json(res,415,{error:'JSON required'});
     let size = 0;
@@ -70,11 +85,13 @@ const server = http.createServer({maxHeaderSize:8192}, async (req,res) => {
     }
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     if (typeof body.code !== 'string' || Buffer.byteLength(body.code) > CODE_MAX || !Array.isArray(body.items)) return json(res,400,{error:'Invalid code or items'});
+    if(req.destroyed && !req.complete || res.destroyed)return;
     handedOff = true;
     execute(JSON.stringify({code:body.code,items:body.items}),res);
   } catch { json(res,400,{error:'Invalid request'}); }
-  finally { if (!handedOff) active--; }
-});
+  finally { clearTimeout(bodyTimer); if (!handedOff) active--; }
+};
+const server=paid?https.createServer({...tlsOptions,maxHeaderSize:8192},handle):http.createServer({maxHeaderSize:8192},handle);
 server.requestTimeout = 5000;
 server.headersTimeout = 3000;
 server.maxConnections = 32;

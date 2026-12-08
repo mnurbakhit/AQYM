@@ -61,7 +61,7 @@ export async function executeWorkspaceCode(actor: Actor, settings: Settings, cod
   if (!permission.allowed) throw new Error(permission.reason);
   signal?.throwIfAborted();
   if (hasSqlConfig()) {
-    const token = await acquireCodeLease(actor.id, memberExecutionConfigured());
+    const token = await acquireCodeLease(actor.id, memberExecutionConfigured(), actor.role==='super_admin');
     if (!token) throw new CodeRateLimitError();
     try { signal?.throwIfAborted(); return await (actor.role==='super_admin'?executeTrustedCode(code,items,signal):executePaidCode(code,items,signal)); }
     finally { await releaseCodeLease(actor.id, token).catch(()=>{}); }

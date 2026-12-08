@@ -97,6 +97,18 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
     null
   );
 
+  const [javascriptUsage,setJavascriptUsage]=useState<{allowed:boolean;reason:string;dailyLimit?:number;usedToday?:number;planId?:string}|null>(null);
+  useEffect(()=>{
+    setJavascriptUsage(null);
+    if(!authToken)return;
+    const controller=new AbortController();
+    const load=async()=>{try{
+      const r=await fetch('/api/code/permission',{headers:{Authorization:`Bearer ${authToken}`},signal:controller.signal,cache:'no-store'});
+      if(r.ok){const v=await r.json();if(!controller.signal.aborted)setJavascriptUsage(v);}
+    }catch{}};
+    void load();const timer=setInterval(load,15000);
+    return ()=>{controller.abort();clearInterval(timer);};
+  },[authToken]);
   const loadInsightsSummary = useCallback(async () => {
     if (!authToken) {
       setSummary(null);
@@ -685,6 +697,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
               </span>
             </div>
             <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+              {javascriptUsage && <span className="block">JavaScript: {javascriptUsage.dailyLimit!==undefined ? `${javascriptUsage.usedToday??0}/${javascriptUsage.dailyLimit} today (UTC)` : javascriptUsage.allowed?'Admin policy':'Not available'}{!javascriptUsage.allowed && ` · ${javascriptUsage.reason}`}</span>}
               AI: {effectiveDailyAiReq}/{formatQuota(activeLimits.dailyAiRequestsLimit)} today ·{' '}
               <button
                 onClick={() => setActiveTab('plans')}
@@ -1327,6 +1340,10 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                           <dd className="font-mono tabular-nums font-semibold">
                             {plan.limits.dailyExecutionsLimit.toLocaleString()}
                           </dd>
+                        </div>
+                        <div className="flex items-center justify-between">
+                          <dt className="text-slate-500 dark:text-slate-400">Daily JavaScript attempts</dt>
+                          <dd className="font-mono tabular-nums font-semibold">{plan.monthlyPriceUsd>0?(plan.limits.dailyJavaScriptExecutionsLimit||Math.min(plan.limits.dailyExecutionsLimit,100000)).toLocaleString():'Not included'}</dd>
                         </div>
                         <div className="flex items-center justify-between">
                           <dt className="text-slate-500 dark:text-slate-400">Daily AI requests</dt>

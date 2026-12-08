@@ -17,7 +17,7 @@ export function paidCodeEntitlement(rows: PaidOrderRow[], userId: string, now = 
       row.amount_minor!<=0 || row.amount_minor!==order.amountCents) continue;
     const start=Date.parse(order.accessStartsAt||''), end=Date.parse(order.accessExpiresAt||'');
     const paid=Date.parse(order.paidAt), persisted=Date.parse(String(row.paid_at instanceof Date?row.paid_at.toISOString():row.paid_at));
-    if (!Number.isFinite(paid)||!Number.isFinite(persisted)||paid>now||persisted>now||!(start<=now&&end>now&&start>=paid)) continue;
+    if (!Number.isFinite(paid)||!Number.isFinite(persisted)||paid>now||persisted>now||!(start<=now&&end>now)) continue;
     return {orderId:row.id,planId:order.plan.id,dailyLimit:paidJavaScriptLimit(order.plan),expiresAt:new Date(end).toISOString()};
   }
   return null;

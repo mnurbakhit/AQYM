@@ -16,6 +16,7 @@ const REQUIRED_TABLES = [
   'a2u_schema_migrations',
   'a2u_server_secrets',
   'a2u_code_runtime',
+  'a2u_code_payment_blocks',
   'a2u_users',
   'a2u_sessions',
   'a2u_workspaces',
@@ -935,6 +936,10 @@ const MIGRATIONS: MigrationDef[] = [
         ADD COLUMN IF NOT EXISTS daily_attempts INTEGER NOT NULL DEFAULT 0 CHECK (daily_attempts >= 0);
         ALTER TABLE a2u_billing_orders ADD COLUMN IF NOT EXISTS code_revoked_at TIMESTAMPTZ;
         CREATE INDEX IF NOT EXISTS idx_a2u_code_active_lease ON a2u_code_runtime(lease_until);
+        CREATE TABLE IF NOT EXISTS a2u_code_payment_blocks (
+          gateway TEXT NOT NULL, payment_id TEXT NOT NULL, event_kind TEXT NOT NULL,
+          blocked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(), PRIMARY KEY(gateway,payment_id)
+        );
       `);
     },
   },

@@ -18,6 +18,22 @@ export async function getCodeUsage(userId:string):Promise<number> {
   return Number(r.rows[0]?.daily_attempts||0);
 }
 
+/** Caller must verify the provider signature and live platform scope first.
+ * Shares the settlement payment lock; durable even if a reversal arrives first.
+ */
+export async function blockVerifiedPayment(gateway:'stripe'|'paypal',paymentId:string,eventKind:string):Promise<void>{
+ if(!paymentId||paymentId.length>512||!eventKind||eventKind.length>120)throw Error('Invalid payment reversal');
+ const client=await getPool().connect();
+ try{
+  await client.query('BEGIN');
+  await client.query("SELECT pg_advisory_xact_lock(240022,hashtext($1))",[gateway+':live:'+paymentId]);
+  const inserted=await client.query("INSERT INTO a2u_code_payment_blocks(gateway,payment_id,event_kind) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING payment_id",[gateway,paymentId,eventKind]);
+  await client.query("UPDATE a2u_billing_orders SET code_revoked_at=statement_timestamp() WHERE gateway=$1 AND mode='live' AND plan_id IS NOT NULL AND COALESCE(data->>'connectionId','')='' AND data->>'paymentId'=$2 AND code_revoked_at IS NULL",[gateway,paymentId]);
+  if(inserted.rowCount)await client.query("INSERT INTO a2u_audit_logs(id,timestamp,actor_email,action,target,details,metadata) VALUES($1,NOW(),$2,'PAID_CODE_PAYMENT_BLOCKED',$3,$4,'{}'::jsonb)",['aud_'+crypto.randomUUID(),gateway+'-webhook',paymentId,eventKind]);
+  await client.query('COMMIT');
+ }catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}
+}
+
 /** Audited operator response to refunds, chargebacks or billing disputes.
  * Does not issue a refund or change the receipt/payment history.
  */

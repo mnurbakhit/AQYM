@@ -1637,6 +1637,7 @@ export async function repoSettleVerifiedPlanOrder(orderId:string,paymentId:strin
      !(order.plan.monthlyPriceUsd>0)||order.plan.id==='free'||row.amount_minor!==order.amountCents||!(order.amountCents>0))throw Error('Not a verified platform plan checkout');
    if(row.paid_at){if(order.paymentId!==paymentId)throw Error('Checkout is already settled with another payment');return order;}
    if(row.status!=='pending'||row.code_revoked_at)throw Error('Checkout is not eligible for settlement');
+   if((await client.query('SELECT 1 FROM a2u_code_payment_blocks WHERE gateway=$1 AND payment_id=$2',[order.gateway,paymentId])).rowCount)throw Error('This payment was refunded or disputed. Contact billing support.');
    const duplicate=await client.query("SELECT id FROM a2u_billing_orders WHERE gateway=$1 AND mode='live' AND COALESCE(data->>'connectionId','')='' AND data->>'paymentId'=$2 AND id<>$3 LIMIT 1",[order.gateway,paymentId,orderId]);
    if(duplicate.rowCount)throw Error('This payment already belongs to another checkout.');
    const previous=await client.query("SELECT data FROM a2u_billing_orders WHERE user_id=$1 AND mode='live' AND status='paid' AND paid_at IS NOT NULL AND plan_id IS NOT NULL AND code_revoked_at IS NULL",[order.userId]);

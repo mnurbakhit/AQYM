@@ -10,7 +10,7 @@ if(url.hostname!=='127.0.0.1'||url.pathname!=='/a2u_test'||process.env.SQL_HOST)
 const {getPool,closePool}=await import('../src/db/index.ts');
 const {ensureMigrationsApplied,runMigrations,getMigrationStatus}=await import('../src/db/migrations.ts');
 const {registerUser,persistBillingOrder,settleBillingOrder}=await import('../serverStore.ts');
-const {getCodeEntitlement,getCodeUsage,acquireCodeLease,releaseCodeLease,revokePaidCodeOrder}=await import('../serverCodeRuntime.ts');
+const {getCodeEntitlement,getCodeUsage,acquireCodeLease,releaseCodeLease,revokePaidCodeOrder,blockVerifiedPayment}=await import('../serverCodeRuntime.ts');
 const {USAGE_PLAN_CATALOG}=await import('../src/data/usagePlans.ts');
 test('v6 additive migration; paid plan, UTC budget, global admission, fencing and revocation',async()=>{
  await ensureMigrationsApplied();
@@ -62,9 +62,18 @@ test('v6 additive migration; paid plan, UTC budget, global admission, fencing an
   await releaseCodeLease(id,next);assert.equal(await getCodeUsage(id),2);assert.equal(await acquireCodeLease(id,true,false),null);
   await pool.query("UPDATE a2u_code_runtime SET daily_key=(NOW() AT TIME ZONE 'UTC')::date-1 WHERE user_id=$1",[id]);
   const renewed=await acquireCodeLease(id,true,false);assert.ok(renewed);await releaseCodeLease(id,renewed);
-  await revokePaidCodeOrder('ci-admin@example.invalid',order);
+  const lateOrder=crypto.randomUUID(),blockedPayment='pi_'+crypto.randomUUID();
+  await blockVerifiedPayment('stripe',blockedPayment,'charge.refunded');
+  await persistBillingOrder({id:lateOrder,userId:c,gateway:'stripe',mode:'live',plan:USAGE_PLAN_CATALOG[1],period:'monthly',amountCents:1900,currency:'USD',createdAt:new Date().toISOString(),origin:'https://example.invalid'});
+  await assert.rejects(settleBillingOrder(lateOrder,blockedPayment),/refunded or disputed/);
+  const receipt=(await pool.query("SELECT data FROM a2u_billing_orders WHERE id=$1",[order])).rows[0].data;
+  await blockVerifiedPayment('stripe',receipt.paymentId,'charge.refunded');
+  await blockVerifiedPayment('stripe',receipt.paymentId,'charge.refunded');
+  assert.equal(await getCodeEntitlement(id),null);
+  const manualOrder=await purchase(id);
+  await revokePaidCodeOrder('ci-admin@example.invalid',manualOrder);
   assert.equal(await getCodeEntitlement(id),null);assert.equal(await acquireCodeLease(id,true,false),null);
-  assert.equal((await pool.query("SELECT count(*)::int n FROM a2u_audit_logs WHERE target=$1 AND action='PAID_CODE_REVOKED'",[order])).rows[0].n,1);
+  assert.equal((await pool.query("SELECT count(*)::int n FROM a2u_audit_logs WHERE target=$1 AND action='PAID_CODE_REVOKED'",[manualOrder])).rows[0].n,1);
   await pool.query("UPDATE a2u_users SET status='suspended' WHERE id=$1",[b]);assert.equal(await acquireCodeLease(b,true,false),null);
  }finally{fs.rmSync(tmp,{recursive:true,force:true});await closePool()}
 });

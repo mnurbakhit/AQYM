@@ -1,5 +1,6 @@
 // Run only against the disposable Docker integration stack created by CI.
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 const base='http://127.0.0.1:3100';
 if(process.env.A2U_HTTP_TEST!=='disposable')throw Error('Disposable HTTP stack required');
 const call=async(path,token,method='GET',body)=>{
@@ -36,6 +37,14 @@ for(const actor of [admin,trusted]){
 assert.equal((await call('/api/code/execute',trusted.token,'POST',{code:'while(true){}',items:[]})).status,422);
 assert.equal((await call('/api/admin/settings',trusted.token,'PUT',{codeNodeEnabled:true})).status,403);
 assert.equal((await call('/api/admin/code-orders/ci-paid-order/revoke',trusted.token,'PUT',{})).status,403);
+const event=JSON.stringify({livemode:true,type:'charge.refunded',data:{object:{payment_intent:'pi_ci_verified_payment',amount_refunded:1900}}});
+const time=Math.floor(Date.now()/1000);
+const good=crypto.createHmac('sha256','whsec_disposable_ci_only').update(time+'.'+event).digest('hex');
+const webhook=signature=>fetch(base+'/api/billing/webhooks/stripe/live',{method:'POST',headers:{'Content-Type':'application/json','Stripe-Signature':signature},body:event});
+assert.equal((await webhook('t='+time+',v1='+'0'.repeat(64))).status,400);
+assert.equal((await call('/api/code/permission',trusted.token)).data.allowed,true);
+assert.equal((await webhook('t='+time+',v1='+good)).status,200);
+assert.equal((await call('/api/code/permission',trusted.token)).data.allowed,false);
 assert.equal((await call('/api/admin/code-orders/ci-paid-order/revoke',admin.token,'PUT',{})).status,200);
 assert.equal((await call('/api/code/execute',trusted.token,'POST',payload)).status,403);
 assert.equal((await call('/api/admin/settings',admin.token,'PUT',{codeNodeEnabled:false})).status,200);

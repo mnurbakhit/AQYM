@@ -16,8 +16,8 @@ try{
  const page=await browser.newPage({viewport:{width:1440,height:900}});
  const login=async(account)=>{
    await page.getByTestId('home-signin').click();
-   await page.getByPlaceholder('you@company.com').fill(account.user.email);
-   await page.getByPlaceholder('Minimum 6 characters').fill(password);
+   await page.locator('input[type=email]').fill(account.user.email);
+   await page.locator('input[type=password]').fill(password);
    await page.locator('form button[type=submit]').click();
    await page.waitForSelector('[data-testid=workspace-shell]');
    assert.equal(await page.getByTestId('workspace-shell').getAttribute('data-user-id'),account.user.id);

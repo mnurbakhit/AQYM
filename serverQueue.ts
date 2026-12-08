@@ -238,17 +238,18 @@ export async function claimDueSchedules(
     }>(
       `SELECT s.id, s.workflow_id, s.workspace_user_id, s.trigger_node_id, s.interval_ms, s.next_run_at
        FROM a2u_schedules s
-       JOIN a2u_workflows w ON w.id = s.workflow_id
+       JOIN a2u_workflows w ON w.id = s.workflow_id AND w.workspace_user_id = s.workspace_user_id
        JOIN a2u_users u ON u.id = s.workspace_user_id
        WHERE s.active = TRUE
          AND w.active = TRUE
          AND u.status <> 'suspended'
+         AND (NOT $2::boolean OR u.role = 'super_admin')
          AND s.next_run_at <= NOW()
          AND (s.locked_until IS NULL OR s.locked_until < NOW())
        ORDER BY s.next_run_at ASC
        LIMIT $1
        FOR UPDATE OF s SKIP LOCKED`,
-      [safeLimit]
+      [safeLimit, process.env.A2U_BACKGROUND_TRUSTED_ONLY === 'true']
     );
 
     const claimed: ClaimedSchedule[] = [];

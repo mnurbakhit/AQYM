@@ -48,12 +48,12 @@ export async function acquireCodeLease(userId: string, allowMember: boolean): Pr
     if (!u.rowCount || u.rows[0].status !== 'active' || (u.rows[0].role !== 'super_admin' && (!allowMember || !['member','admin'].includes(u.rows[0].role)))) {await client.query('ROLLBACK');return null;}
     await client.query('INSERT INTO a2u_code_runtime(user_id) VALUES($1) ON CONFLICT DO NOTHING',[userId]);
     const r=await client.query(`UPDATE a2u_code_runtime SET
-      attempts=CASE WHEN window_started_at <= NOW()-INTERVAL '60 seconds' THEN 1 ELSE attempts+1 END,
-      window_started_at=CASE WHEN window_started_at <= NOW()-INTERVAL '60 seconds' THEN NOW() ELSE window_started_at END,
-      lease_token=$2,lease_until=NOW()+INTERVAL '30 seconds'
-      WHERE user_id=$1 AND ($3::boolean OR grant_until > NOW())
-      AND (lease_until IS NULL OR lease_until <= NOW())
-      AND (attempts < 30 OR window_started_at <= NOW()-INTERVAL '60 seconds') RETURNING user_id`,
+      attempts=CASE WHEN window_started_at <= statement_timestamp()-INTERVAL '60 seconds' THEN 1 ELSE attempts+1 END,
+      window_started_at=CASE WHEN window_started_at <= statement_timestamp()-INTERVAL '60 seconds' THEN statement_timestamp() ELSE window_started_at END,
+      lease_token=$2,lease_until=statement_timestamp()+INTERVAL '30 seconds'
+      WHERE user_id=$1 AND ($3::boolean OR grant_until > statement_timestamp())
+      AND (lease_until IS NULL OR lease_until <= statement_timestamp())
+      AND (attempts < 30 OR window_started_at <= statement_timestamp()-INTERVAL '60 seconds') RETURNING user_id`,
       [userId,token,u.rows[0].role==='super_admin']);
     await client.query('COMMIT');return r.rowCount===1?token:null;
   } catch(e){await client.query('ROLLBACK').catch(()=>{});throw e;}finally{client.release();}

@@ -15,7 +15,7 @@ for role in worker scheduler; do
   podman create --pull=never --name "a2u-$role" --network a2u-net --restart=no \
     --env-file "$ENV_FILE" --env NODE_ENV=production --env NODE_OPTIONS=--max-old-space-size=384 \
     --env A2U_REQUIRE_POSTGRES=true --env A2U_DISABLE_INLINE_WORKER=true --env A2U_DISABLE_INLINE_SCHEDULER=true \
-    --env A2U_ENABLE_LIVE_PAYMENT_AUTOMATION=false --env A2U_ALLOW_TRUSTED_MEMBER_JS=false \
+    --env A2U_ENABLE_LIVE_PAYMENT_AUTOMATION=false --env A2U_ALLOW_TRUSTED_MEMBER_JS=false --env A2U_BACKGROUND_TRUSTED_ONLY=true \
     --cap-drop ALL --security-opt no-new-privileges --pids-limit 128 \
     -v a2u-app-data:/app/.flowcraft-data -v a2u-app-logs:/app/logs "$image" node --experimental-transform-types "deploy/$role.ts" >/dev/null
 done

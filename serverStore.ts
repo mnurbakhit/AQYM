@@ -4573,6 +4573,7 @@ export async function processQueuedExecutionJob(
     const workflow = (await repoGetWorkflowForUser(job.workspaceUserId, job.workflowId)) as ServerWorkflow | null;
     const owner = await getStoredUserById(job.workspaceUserId);
     if (!workflow || !workflow.active || !owner || isSuspended(owner)) throw new Error('Workflow unavailable');
+    if (process.env.A2U_BACKGROUND_TRUSTED_ONLY === 'true' && owner.role !== 'super_admin') throw new Error('Background execution is restricted to Super Admin in trusted staging.');
     controller.signal.throwIfAborted();
     // Do not race a detached execution promise against a timeout. Cancellation is
     // cooperative at node boundaries; an in-flight external action may still finish.

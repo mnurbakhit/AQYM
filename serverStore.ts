@@ -1,7 +1,8 @@
 import { STARTER_WORKFLOWS } from './src/data/starterWorkflows.ts';
 import { instantiateWorkflow } from './src/utils/workflowIdentity.ts';
 import { loadServerEnvironment } from './serverEnvironment.ts';
-import { executeTrustedCode, runnerConfigured } from './serverRunner.ts';
+import { runnerConfigured } from './serverRunner.ts';
+import { executeWorkspaceCode } from './serverCodePolicy.ts';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -443,7 +444,7 @@ function defaultPlatformSettings(): PlatformModuleSettings {
     ssrfProtectionEnabled: true,
     strictWebhookSecretEnabled: false,
     twoFactorAuthEnabled: true,
-    codeNodeEnabled: runnerConfigured(),
+    codeNodeEnabled: false,
     realtimeSchedulerEnabled: true,
     webhookIngestionEnabled: true,
     aiErrorFixerEnabled: true,
@@ -3687,7 +3688,8 @@ async function executeServerNode(
   credentials: ServerCredential[],
   byName: Record<string, ServerDataItem[]>,
   getAiClient: () => GoogleGenAI | null,
-  webhookPayload?: unknown
+  webhookPayload?: unknown,
+  signal?: AbortSignal
 ): Promise<Record<string, ServerDataItem[]>> {
   const params = node.parameters || {};
   if (node.disabled) return { main: inputItems };
@@ -3815,10 +3817,8 @@ async function executeServerNode(
 
     case 'code': {
       const owner = await getStoredUserById(userId);
-      if (owner?.role !== 'super_admin' || !settings.codeNodeEnabled || !runnerConfigured()) {
-        throw new Error('Code execution is available only to an explicitly enabled trusted staging administrator.');
-      }
-      const output = await executeTrustedCode(String(params.jsCode || 'return items;'), inputItems);
+      if (!owner) throw new UnauthorizedResourceError();
+      const output = await executeWorkspaceCode(owner, settings, String(params.jsCode || 'return items;'), inputItems, signal);
       return { main: output.map(r =>
         r && typeof r === 'object' && 'json' in r && r.json && typeof r.json === 'object' && !Array.isArray(r.json)
           ? { json: r.json as Record<string,unknown> }
@@ -4465,7 +4465,8 @@ export async function runPublishedWorkflowOnServer(args: {
         ws.credentials,
         byName,
         getAiClient,
-        TRIGGER_TYPES.has(node.type) ? webhookPayload : undefined
+        TRIGGER_TYPES.has(node.type) ? webhookPayload : undefined,
+        signal
       );
       signal?.throwIfAborted();
       const nDur = Date.now() - nStart;

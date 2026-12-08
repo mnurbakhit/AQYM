@@ -313,7 +313,8 @@ async function executeSingleNode(
   currentWorkflowId: string,
   recursionDepth: number,
   webhookOverridePayload?: unknown,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  policy?: { disabledConnectorTypes: string[]; codeNodeEnabled: boolean; codeNodeDeniedReason?: string }
 ): Promise<Record<string, DataItem[]>> {
   const params = node.parameters || {};
 
@@ -1637,7 +1638,7 @@ ${text}`;
       const codeBody = String(params.jsCode || 'return items;');
       const response = await fetchJsonSafe<{items?:unknown[]}>('/api/code/execute',{
         method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({code:codeBody,items:inputItems})
+        body:JSON.stringify({code:codeBody,items:inputItems}), signal
       },{retries:0});
       const result = response.data.items;
       if (!Array.isArray(result)) {
@@ -1863,6 +1864,7 @@ ${text}`;
         mode: 'single_node',
         webhookPayload: inputItems.map((it) => it.json),
         recursionDepth: recursionDepth + 1,
+        ...policy,
         signal,
       });
       if (subExec.status === 'error') {
@@ -1893,6 +1895,7 @@ export interface ExecuteWorkflowOptions {
   webhookPayload?: unknown;
   disabledConnectorTypes?: string[];
   codeNodeEnabled?: boolean;
+  codeNodeDeniedReason?: string;
   recursionDepth?: number;
   signal?: AbortSignal;
   onNodeStart?: (nodeId: string) => void;
@@ -1907,7 +1910,8 @@ export async function executeWorkflow({
   targetNodeId,
   webhookPayload,
   disabledConnectorTypes = [],
-  codeNodeEnabled = true,
+  codeNodeEnabled = false,
+  codeNodeDeniedReason,
   recursionDepth = 0,
   signal,
   onNodeStart,
@@ -2010,7 +2014,7 @@ export async function executeWorkflow({
 
     try {
       if (node.type === 'code' && !codeNodeEnabled) {
-        throw new Error('JavaScript Code nodes are currently disabled by the Super Admin.');
+        throw new Error(codeNodeDeniedReason || 'JavaScript Code nodes are currently disabled by the Super Admin.');
       }
       if (disabledSet.has(node.type)) {
         throw new Error(`Connector "${NODE_CATALOG_MAP[node.type]?.name || node.type}" is disabled by the Super Admin.`);
@@ -2025,7 +2029,8 @@ export async function executeWorkflow({
         workflow.id,
         recursionDepth,
         isTrigger ? webhookPayload : undefined,
-        signal
+        signal,
+        { disabledConnectorTypes, codeNodeEnabled, codeNodeDeniedReason }
       );
       if (signal?.aborted) break;
 

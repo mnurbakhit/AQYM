@@ -1,5 +1,6 @@
 import { googleConfigured, beginGoogleOAuth, finishGoogleOAuth } from './serverGoogleOAuth.ts';
-import { executeTrustedCode, runnerConfigured } from './serverRunner.ts';
+import { runnerConfigured } from './serverRunner.ts';
+import { codePermission, executeWorkspaceCode, CodeRateLimitError } from './serverCodePolicy.ts';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -531,13 +532,24 @@ async function startServer() {
     next();
   };
 
-  app.post('/api/code/execute', requireAuth, requireSuperAdmin, apiHandler(async (req,res) => {
+  app.get('/api/code/permission', requireAuth, apiHandler(async (req,res) => {
+    const user = (req as AuthenticatedRequest).authUser!;
+    res.json(codePermission(user, await getPlatformSettings(), true));
+  }));
+
+  app.post('/api/code/execute', requireAuth, apiHandler(async (req,res) => {
+    const user = (req as AuthenticatedRequest).authUser!;
     const settings = await getPlatformSettings();
-    if (!runnerConfigured() || !settings.codeNodeEnabled || settings.maintenanceMode) {
-      res.status(503).json({error:'Trusted staging code execution is disabled.'}); return;
+    const permission = codePermission(user, settings, true);
+    if (!permission.allowed) { res.status(permission.status).json({error:permission.reason}); return; }
+    const controller = new AbortController();
+    res.on('close', () => controller.abort());
+    try { res.json({items:await executeWorkspaceCode(user,settings,req.body?.code,req.body?.items,controller.signal,true)}); }
+    catch (error) {
+      if (controller.signal.aborted) return;
+      if (error instanceof CodeRateLimitError) { res.status(429).json({error:error.message}); return; }
+      res.status(422).json({error:'Runner rejected or failed the execution.'});
     }
-    try { res.json({items:await executeTrustedCode(req.body?.code,req.body?.items)}); }
-    catch { res.status(422).json({error:'Runner rejected or failed the execution.'}); }
   }));
 
   app.get('/api/admin/runner', requireAuth, requireSuperAdmin, apiHandler(async (_req,res) => {
@@ -1906,6 +1918,7 @@ async function startServer() {
         usage: quota.usage,
         limits: quota.limits,
         plan: quota.plan,
+        codePermission: codePermission(user, await getPlatformSettings(), true),
         serverTime: new Date().toISOString(),
       });
     })
@@ -2366,7 +2379,7 @@ async function startServer() {
         }
 
         const disabledSet = new Set(settings.disabledConnectorTypes ?? []);
-        if (settings.codeNodeEnabled !== true) disabledSet.add('code');
+        if (!codePermission(user, settings, true).allowed) disabledSet.add('code');
 
         const catalogSummary = NODE_CATALOG.filter(
           (n) =>

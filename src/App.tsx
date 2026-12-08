@@ -154,6 +154,7 @@ export default function App() {
   }, [supportAdminToken, supportEvents.revision]);
 
   const [platformSettings, setPlatformSettings] = useState<PlatformModuleSettings | null>(null);
+  const [codePermission, setCodePermission] = useState<{ allowed: boolean; reason: string }>({ allowed: false, reason: 'JavaScript permission has not been verified.' });
   const [authModalState, setAuthModalState] = useState<{
     open: boolean;
     mode: 'login' | 'register';
@@ -271,6 +272,15 @@ export default function App() {
 
   const handleAdminSettingsUpdated = useCallback((settings: PlatformModuleSettings) => {
     setPlatformSettings(settings);
+    const token = sessionTokenRef.current;
+    const signal = sessionController.current?.signal;
+    if (!token) return;
+    void fetch('/api/code/permission', { headers: { Authorization: `Bearer ${token}` }, signal, cache: 'no-store' })
+      .then(async r => {
+        if (!r.ok) return;
+        const permission = await r.json();
+        if (sessionTokenRef.current === token && !signal?.aborted) setCodePermission(permission);
+      }).catch(() => {});
   }, []);
 
   const pushWorkspaceToServer = useCallback(
@@ -422,8 +432,10 @@ export default function App() {
           logs?: WorkflowLogEntry[];
           limits?: PlanLimits;
           plan?: string | null;
+          codePermission?: { allowed: boolean; reason: string };
         };
         if (signal?.aborted || sessionTokenRef.current !== authToken) return;
+        if (data.codePermission) setCodePermission(data.codePermission);
         if (data.plan !== undefined) setCurrentUser((user) => user && user.plan !== data.plan ? { ...user, plan: data.plan } : user);
         if (data.limits) setWorkspaceLimits(data.limits);
         if (Array.isArray(data.executions) && data.executions.length > 0) {
@@ -486,6 +498,7 @@ export default function App() {
       executions: ExecutionRecord[];
       logs: WorkflowLogEntry[];
       limits: PlanLimits;
+      codePermission?: { allowed: boolean; reason: string };
     };
     if (attempt !== authAttemptRef.current || controller.signal.aborted) return;
     let userWorkflows = data.workflows ?? [];
@@ -500,6 +513,7 @@ export default function App() {
     }
     if (attempt !== authAttemptRef.current || controller.signal.aborted) return;
     setWorkspaceLimits(data.limits);
+    setCodePermission(data.codePermission ?? { allowed: false, reason: 'JavaScript permission has not been verified.' });
     skipNextSyncRef.current = true;
     pendingWorkspaceSync.current = false;
     setWorkflows(userWorkflows);
@@ -575,6 +589,7 @@ export default function App() {
     setLogsOpen(false);
     setAuthToken(null);
     setWorkspaceLimits(undefined);
+    setCodePermission({ allowed: false, reason: 'Sign in to verify JavaScript permission.' });
     setApiSessionToken(null);
     setCurrentUser(null);
     setSection('editor');
@@ -991,7 +1006,8 @@ export default function App() {
       targetNodeId,
       webhookPayload: webhookOverride,
       disabledConnectorTypes: platformSettings?.disabledConnectorTypes,
-      codeNodeEnabled: platformSettings?.codeNodeEnabled,
+      codeNodeEnabled: codePermission.allowed && platformSettings?.codeNodeEnabled !== false,
+      codeNodeDeniedReason: codePermission.reason,
       signal,
       onNodeStart: (nodeId) => {
         if (signal?.aborted) return;
@@ -1889,7 +1905,7 @@ export default function App() {
                     onSelectNode={handleAddNode}
                     enabledCategories={platformSettings?.enabledCategories}
                     disabledConnectorTypes={platformSettings?.disabledConnectorTypes}
-                    codeNodeEnabled={platformSettings?.codeNodeEnabled}
+                    codeNodeEnabled={codePermission.allowed && platformSettings?.codeNodeEnabled !== false}
                     contextHint={
                       paletteState.connectFrom
                         ? paletteState.atPosition ? 'Places and connects the node at the drop location' : 'Connects automatically from selected output'

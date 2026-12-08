@@ -1,0 +1,39 @@
+// Run only against the disposable Docker integration stack created by CI.
+import assert from 'node:assert/strict';
+const base='http://127.0.0.1:3100';
+if(process.env.A2U_HTTP_TEST!=='disposable')throw Error('Disposable HTTP stack required');
+const call=async(path,token,method='GET',body)=>{
+ const r=await fetch(base+path,{method,headers:{'Content-Type':'application/json','X-Requested-With':'A2U',...(token?{Authorization:'Bearer '+token}:{})},...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(10000)});
+ return {status:r.status,data:await r.json()};
+};
+const register=async(email)=>{const r=await call('/api/auth/register',null,'POST',{name:'HTTP Test',email,password:'TestPassword-1234!',preferredLocale:'en'});assert.equal(r.status,201);return r.data;};
+let admin=await register('runner-admin@example.invalid');
+const claim=await call('/api/admin/claim',admin.token,'POST',{passcode:'disposable-bootstrap-token-ci-only'});assert.equal(claim.status,200);admin=claim.data;
+const trusted=(await call('/api/auth/login',null,'POST',{email:'trusted-runner@example.invalid',password:'TestPassword-1234!'})).data;
+assert.ok(trusted.token);assert.equal(trusted.user.role,'member');
+const denied=await register('runner-denied@example.invalid');
+const update=await call('/api/admin/settings',admin.token,'PUT',{codeNodeEnabled:true,manualRunsEnabled:true});assert.equal(update.status,200);assert.equal(update.data.settings.codeNodeEnabled,true);
+const [x,y,z]=await Promise.all([
+ call('/api/workspace/bootstrap',admin.token,'POST',{}),
+ call('/api/workspace/bootstrap',trusted.token,'POST',{}),
+ call('/api/workspace/bootstrap',trusted.token,'POST',{})
+]);
+assert.equal(x.status,200);assert.equal(y.status,200);assert.equal(z.status,200);
+const ids=r=>r.data.workflows.map(w=>w.id).sort();
+assert.deepEqual(ids(y),ids(z));assert.equal(new Set([...ids(x),...ids(y)]).size,ids(x).length+ids(y).length);
+const foreign=x.data.workflows[0];
+assert.equal((await call('/api/workspace/workflows/'+foreign.id,trusted.token,'PUT',{workflow:foreign})).status,403);
+assert.equal((await call('/api/code/permission',trusted.token)).data.allowed,true);
+assert.equal((await call('/api/code/permission',denied.token)).data.allowed,false);
+const payload={code:'return items.map(i=>({json:{name:i.json.name.trim(),email:i.json.email.toLowerCase()}}));',items:[{json:{name:' Test ',email:'TEST@EXAMPLE.INVALID'}}]};
+assert.equal((await call('/api/code/execute',null,'POST',payload)).status,401);
+assert.equal((await call('/api/code/execute',denied.token,'POST',{...payload,role:'super_admin',userId:trusted.user.id})).status,403);
+for(const actor of [admin,trusted]){
+ const out=await call('/api/code/execute',actor.token,'POST',payload);
+ assert.equal(out.status,200);assert.deepEqual(out.data.items,[{json:{name:'Test',email:'test@example.invalid'}}]);
+}
+assert.equal((await call('/api/code/execute',trusted.token,'POST',{code:'while(true){}',items:[]})).status,422);
+assert.equal((await call('/api/admin/settings',trusted.token,'PUT',{codeNodeEnabled:true})).status,403);
+assert.equal((await call('/api/admin/settings',admin.token,'PUT',{codeNodeEnabled:false})).status,200);
+assert.equal((await call('/api/code/execute',trusted.token,'POST',payload)).status,503);
+console.log('HTTP workspace isolation, admin/trusted member WASM, untrusted denial and global kill switch: PASS');

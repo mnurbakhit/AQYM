@@ -50,6 +50,8 @@ import { WorkflowLogsDrawer } from './components/WorkflowLogsDrawer';
 import { WorkflowsView } from './components/WorkflowsView';
 import { FLOW_TYPE_OPTIONS, NODE_CATALOG_MAP } from './data/nodeCatalog';
 import { STARTER_WORKFLOWS, WorkflowTemplate } from './data/starterWorkflows';
+import { instantiateWorkflow } from './utils/workflowIdentity';
+import { createWorkflowSyncTracker } from './utils/workspaceSync';
 import { resolvePlanLimits } from './data/usagePlans';
 import { executeWorkflow } from './engine/executor';
 import { useI18n } from './i18n/I18nContext';
@@ -153,6 +155,7 @@ export default function App() {
   }, [supportAdminToken, supportEvents.revision]);
 
   const [platformSettings, setPlatformSettings] = useState<PlatformModuleSettings | null>(null);
+  const [codePermission, setCodePermission] = useState<{ allowed: boolean; reason: string }>({ allowed: false, reason: 'JavaScript permission has not been verified.' });
   const [authModalState, setAuthModalState] = useState<{
     open: boolean;
     mode: 'login' | 'register';
@@ -190,9 +193,13 @@ export default function App() {
   }>({ open: false });
 
   // Prevent sync races when loading workspace from server
-  const skipNextSyncRef = useRef(false);
+  const workflowSync = useRef(createWorkflowSyncTracker());
+  const syncQueue = useRef<Promise<boolean>>(Promise.resolve(true));
+  const syncBlocked = useRef(false);
   const pendingWorkspaceSync = useRef(false);
   const sessionController = useRef<AbortController | null>(null);
+  const sessionTokenRef = useRef<string | null>(null);
+  const authAttemptRef = useRef(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -268,6 +275,15 @@ export default function App() {
 
   const handleAdminSettingsUpdated = useCallback((settings: PlatformModuleSettings) => {
     setPlatformSettings(settings);
+    const token = sessionTokenRef.current;
+    const signal = sessionController.current?.signal;
+    if (!token) return;
+    void fetch('/api/code/permission', { headers: { Authorization: `Bearer ${token}` }, signal, cache: 'no-store' })
+      .then(async r => {
+        if (!r.ok) return;
+        const permission = await r.json();
+        if (sessionTokenRef.current === token && !signal?.aborted) setCodePermission(permission);
+      }).catch(() => {});
   }, []);
 
   const pushWorkspaceToServer = useCallback(
@@ -280,90 +296,51 @@ export default function App() {
         logs?: WorkflowLogEntry[];
       }
     ): Promise<boolean> => {
-      try {
-        const res = await fetch('/api/workspace/state', {
-          method: 'PUT',
-          credentials: 'include',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Requested-With': 'A2U',
-            Authorization: `Bearer ${token}`,
-          },
-          body: JSON.stringify(payload),
-        });
-        const data = (await res.json().catch(() => ({}))) as {
-          error?: string;
-          code?: string;
-          workflows?: Workflow[];
-          credentials?: Credential[];
-        };
-        if (res.status === 409 || data.code === 'CONCURRENCY_CONFLICT') {
-          setRunNotice({
-            type: 'error',
-            text: data.error || 'Version conflict detected: this record was updated in another session. Reloading latest state...',
+      const signal = sessionController.current?.signal;
+      const tracker = workflowSync.current;
+      const current = () => sessionTokenRef.current === token && !signal?.aborted && workflowSync.current === tracker;
+      if (!current()) return false;
+      const run = async (): Promise<boolean> => {
+        if (!current() || syncBlocked.current) return false;
+        const changed = tracker.prepare(payload.workflows ?? []);
+        // Credentials use explicit record-level endpoints; do not rewrite encrypted records in bulk.
+        if (!changed.length && !payload.executions?.length) return true;
+        try {
+          const res = await fetch('/api/workspace/state', {
+            method: 'PUT', credentials: 'include', signal,
+            headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'A2U', Authorization: `Bearer ${token}` },
+            body: JSON.stringify({ workflows: changed, executions: payload.executions, logs: payload.logs }),
           });
-          const latest = await fetch('/api/workspace/state', {
-            credentials: 'include',
-            headers: { Authorization: `Bearer ${token}` },
-          }).catch(() => null);
-          if (latest?.ok) {
-            const latestJson = (await latest.json().catch(() => ({}))) as {
-              workflows?: Workflow[];
-              credentials?: Credential[];
-            };
-            if (Array.isArray(latestJson.workflows)) {
-              skipNextSyncRef.current = true;
-              setWorkflows(latestJson.workflows);
-            }
-            if (Array.isArray(latestJson.credentials)) {
-              skipNextSyncRef.current = true;
-              setCredentials(latestJson.credentials);
-            }
+          const data = (await res.json().catch(() => ({}))) as { error?: string; workflows?: Workflow[] };
+          if (!current()) return false;
+          if (!res.ok) {
+            if (res.status === 409 || res.status === 403) syncBlocked.current = true;
+            setRunNotice({ type: 'error', text: (data.error || `Workspace save failed (HTTP ${res.status}).`) + (syncBlocked.current ? ' Edits remain in this tab; export them and reload before retrying.' : '') });
+            return false;
           }
-          return false;
-        }
-        if (!res.ok) {
-          setRunNotice({
-            type: 'error',
-            text: data.error || `Failed to persist workspace changes (HTTP ${res.status}).`,
+          const versions = tracker.acknowledge(changed, data.workflows ?? []);
+          if (versions.size) setWorkflows(prev => {
+            let modified = false;
+            const next = prev.map(w => {
+              const version = versions.get(w.id);
+              if (version === undefined || version === w.version) return w;
+              modified = true;
+              return { ...w, version };
+            });
+            return modified ? next : prev;
           });
+          return true;
+        } catch {
+          if (!current()) return false;
+          // Unknown commit outcome: do not retry a stale snapshot or replace local edits.
+          syncBlocked.current = true;
+          setRunNotice({ type: 'error', text: 'Workspace save not confirmed. Edits remain in this tab; export them and reload before retrying.' });
           return false;
         }
-        if (Array.isArray(data.workflows)) {
-          const versionMap = new Map(data.workflows.map((w) => [w.id, w.version]));
-          skipNextSyncRef.current = true;
-          setWorkflows((prev) =>
-            prev.map((w) => {
-              const v = versionMap.get(w.id);
-              return v !== undefined && v !== w.version ? { ...w, version: v } : w;
-            })
-          );
-        }
-        if (Array.isArray(data.credentials)) {
-          const credMetaMap = new Map(data.credentials.map((c) => [c.id, c]));
-          skipNextSyncRef.current = true;
-          setCredentials((prev) =>
-            prev.map((c) => {
-              const srv = credMetaMap.get(c.id);
-              if (!srv) return c;
-              return {
-                ...c,
-                value: '',
-                hasValue: srv.hasValue ?? c.hasValue,
-                maskedValue: srv.maskedValue ?? c.maskedValue,
-                version: srv.version ?? c.version,
-              };
-            })
-          );
-        }
-        return true;
-      } catch {
-        setRunNotice({
-          type: 'error',
-          text: 'Could not reach server to save workspace changes. Your edits remain open in this tab.',
-        });
-        return false;
-      }
+      };
+      const queued = syncQueue.current.then(run, run);
+      syncQueue.current = queued;
+      return queued;
     },
     []
   );
@@ -371,10 +348,7 @@ export default function App() {
   // Sync local changes to authenticated user workspace (debounced)
   useEffect(() => {
     if (!authToken) return;
-    if (skipNextSyncRef.current) {
-      skipNextSyncRef.current = false;
-      return;
-    }
+    if (syncBlocked.current) return;
     pendingWorkspaceSync.current = true;
     const timer = window.setTimeout(() => {
       pendingWorkspaceSync.current = false;
@@ -396,7 +370,7 @@ export default function App() {
     if (!authToken) return;
     const signal = sessionController.current?.signal;
     const pollServer = async () => {
-      if (signal?.aborted) return;
+      if (signal?.aborted || sessionTokenRef.current !== authToken) return;
       if (document.visibilityState !== 'visible') return;
       try {
         const res = await fetch('/api/workspace/state', {
@@ -409,8 +383,10 @@ export default function App() {
           logs?: WorkflowLogEntry[];
           limits?: PlanLimits;
           plan?: string | null;
+          codePermission?: { allowed: boolean; reason: string };
         };
-        if (signal?.aborted) return;
+        if (signal?.aborted || sessionTokenRef.current !== authToken) return;
+        if (data.codePermission) setCodePermission(data.codePermission);
         if (data.plan !== undefined) setCurrentUser((user) => user && user.plan !== data.plan ? { ...user, plan: data.plan } : user);
         if (data.limits) setWorkspaceLimits(data.limits);
         if (Array.isArray(data.executions) && data.executions.length > 0) {
@@ -418,7 +394,6 @@ export default function App() {
             const seen = new Set(prev.map((e) => e.id));
             const incoming = data.executions!.filter((e) => e?.id && !seen.has(e.id));
             if (incoming.length === 0) return prev;
-            skipNextSyncRef.current = true;
             return [...incoming, ...prev]
               .sort(
                 (a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime()
@@ -431,7 +406,6 @@ export default function App() {
             const seen = new Set(prev.map((l) => l.id));
             const incoming = data.logs!.filter((l) => l?.id && !seen.has(l.id));
             if (incoming.length === 0) return prev;
-            skipNextSyncRef.current = true;
             return [...incoming, ...prev]
               .sort(
                 (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime()
@@ -453,9 +427,18 @@ export default function App() {
     token: string,
     options?: { restored?: boolean }
   ) => {
+    const attempt = ++authAttemptRef.current;
+    sessionController.current?.abort();
+    sessionTokenRef.current = null;
+    setAuthToken(null);
+    setApiSessionToken(null);
+    setCurrentUser(null);
+    const controller = new AbortController();
+    sessionController.current = controller;
     const response = await fetch('/api/workspace/state', {
       credentials: 'include',
       headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal,
     });
     if (!response.ok) throw new Error('Could not load your A2U workspace.');
     const data = await response.json() as {
@@ -464,26 +447,38 @@ export default function App() {
       executions: ExecutionRecord[];
       logs: WorkflowLogEntry[];
       limits: PlanLimits;
+      codePermission?: { allowed: boolean; reason: string };
     };
+    if (attempt !== authAttemptRef.current || controller.signal.aborted) return;
+    let userWorkflows = data.workflows ?? [];
+    if (!userWorkflows.length) {
+      const boot = await fetch('/api/workspace/bootstrap', {
+        method: 'POST', credentials: 'include',
+        headers: { Authorization: `Bearer ${token}`, 'X-Requested-With': 'A2U' },
+        signal: controller.signal,
+      });
+      if (!boot.ok) throw new Error('Could not initialize your workspace. Please retry sign in.');
+      userWorkflows = ((await boot.json()) as { workflows: Workflow[] }).workflows;
+    }
+    if (attempt !== authAttemptRef.current || controller.signal.aborted) return;
+    workflowSync.current = createWorkflowSyncTracker(userWorkflows);
+    syncQueue.current = Promise.resolve(true);
+    syncBlocked.current = false;
     setWorkspaceLimits(data.limits);
-    const existingWorkflows = data.workflows ?? [];
-    const userWorkflows = existingWorkflows.length ? existingWorkflows : STARTER_WORKFLOWS.map((workflow) => ({
-      ...workflow,
-      createdByUserId: user.id,
-      createdByName: user.name,
-      createdByEmail: user.email,
-    }));
-    skipNextSyncRef.current = existingWorkflows.length > 0;
+    setCodePermission(data.codePermission ?? { allowed: false, reason: 'JavaScript permission has not been verified.' });
+    pendingWorkspaceSync.current = false;
     setWorkflows(userWorkflows);
     setCredentials(data.credentials ?? []);
     setExecutions(data.executions ?? []);
     setWorkflowLogs(data.logs ?? []);
     setNodeResults({});
-    if (!userWorkflows.some((workflow) => workflow.id === activeWorkflowId)) {
-      setActiveWorkflowId(userWorkflows[0].id);
-    }
-    sessionController.current?.abort();
-    sessionController.current = new AbortController();
+    setDirty(false);
+    setActiveWorkflowId(userWorkflows[0]?.id ?? '');
+    setInspectorNodeId(null);
+    setSelectedNodeId(null);
+    setIsExecuting(false);
+    setActiveRunningNodeId(null);
+    sessionTokenRef.current = token;
     setCurrentUser(user);
     setAuthToken(token);
     setApiSessionToken(token);
@@ -510,14 +505,16 @@ export default function App() {
     }
   };
 
-  const handleSignOut = () => {
-    if (authToken && pendingWorkspaceSync.current) {
-      void pushWorkspaceToServer(authToken, { workflows, credentials, executions, logs: workflowLogs });
+  const handleSignOut = async () => {
+    if (authToken) {
+      const saved = await pushWorkspaceToServer(authToken, { workflows, executions, logs: workflowLogs });
+      if (sessionTokenRef.current !== authToken) return;
+      if (!saved && !window.confirm('Workspace changes are not saved. Sign out without saving?')) return;
     }
     void fetch('/api/auth/logout', {
       method: 'POST',
       credentials: 'include',
-      headers: { 'X-Requested-With': 'A2U' },
+      headers: { 'X-Requested-With': 'A2U', ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}) },
     }).catch(() => undefined);
     try {
       sessionStorage.removeItem(SECTION_SESSION_KEY);
@@ -526,6 +523,19 @@ export default function App() {
     }
     sessionController.current?.abort();
     sessionController.current = null;
+    sessionTokenRef.current = null;
+    authAttemptRef.current++;
+    workflowSync.current = createWorkflowSyncTracker();
+    syncQueue.current = Promise.resolve(true);
+    syncBlocked.current = false;
+    setWorkflows([]);
+    setActiveWorkflowId('');
+    setCredentials([]);
+    setExecutions([]);
+    setWorkflowLogs([]);
+    setNodeResults({});
+    setDirty(false);
+    pendingWorkspaceSync.current = false;
     setIsExecuting(false);
     setActiveRunningNodeId(null);
     setInspectorNodeId(null);
@@ -534,6 +544,7 @@ export default function App() {
     setLogsOpen(false);
     setAuthToken(null);
     setWorkspaceLimits(undefined);
+    setCodePermission({ allowed: false, reason: 'Sign in to verify JavaScript permission.' });
     setApiSessionToken(null);
     setCurrentUser(null);
     setSection('editor');
@@ -900,6 +911,8 @@ export default function App() {
     }
 
     if (authToken) {
+      const saved = await pushWorkspaceToServer(authToken, { workflows: workflows.map(w => w.id === targetWf.id ? targetWf : w) });
+      if (!saved || signal?.aborted || sessionTokenRef.current !== authToken) return;
       try {
         const qRes = await fetch('/api/workspace/usage/execution', {
           method: 'POST',
@@ -950,12 +963,15 @@ export default function App() {
       targetNodeId,
       webhookPayload: webhookOverride,
       disabledConnectorTypes: platformSettings?.disabledConnectorTypes,
-      codeNodeEnabled: platformSettings?.codeNodeEnabled,
+      codeNodeEnabled: codePermission.allowed && platformSettings?.codeNodeEnabled !== false,
+      codeNodeDeniedReason: codePermission.reason,
       signal,
       onNodeStart: (nodeId) => {
+        if (signal?.aborted) return;
         setActiveRunningNodeId(nodeId);
       },
       onNodeComplete: (res) => {
+        if (signal?.aborted) return;
         setNodeResults((prev) => ({
           ...prev,
           [res.nodeId]: res,
@@ -1203,7 +1219,7 @@ export default function App() {
     }
     const now = new Date().toISOString();
     const newWf: Workflow = {
-      id: `wf_${Date.now()}`,
+      id: `wf_${crypto.randomUUID()}`,
       name: `Untitled Workflow ${workflows.length + 1}`,
       description: 'New automation workflow',
       flowType: 'standard',
@@ -1234,22 +1250,8 @@ export default function App() {
       setSection('insights');
       return;
     }
-    const now = new Date().toISOString();
-    const workflowId = `wf_${crypto.randomUUID()}`;
-    const source = structuredClone(tpl.workflow);
-    const cloned: Workflow = {
-      ...source,
-      id: workflowId,
-      nodes: source.nodes.map((node) => node.type === 'webhook' ? {
-        ...node,
-        parameters: { ...node.parameters, hookId: `${node.parameters.hookId || 'template'}-${workflowId.slice(3)}` },
-      } : node),
-      createdAt: now,
-      updatedAt: now,
-      createdByUserId: currentUser?.id,
-      createdByName: currentUser?.name,
-      createdByEmail: currentUser?.email,
-    };
+    if (!currentUser) return;
+    const cloned = instantiateWorkflow(tpl.workflow, currentUser);
     setWorkflows((prev) => [cloned, ...prev]);
     setActiveWorkflowId(cloned.id);
     setNodeResults({});
@@ -1267,43 +1269,41 @@ export default function App() {
       setSection('insights');
       return;
     }
-    const now = new Date().toISOString();
-    const dup: Workflow = {
-      ...JSON.parse(JSON.stringify(wf)),
-      id: `wf_${Date.now()}`,
-      name: `${wf.name} (Copy)`,
-      active: false,
-      createdAt: now,
-      updatedAt: now,
-      createdByUserId: currentUser?.id,
-      createdByName: currentUser?.name,
-      createdByEmail: currentUser?.email,
-    };
+    if (!currentUser) return;
+    const dup = instantiateWorkflow(wf, currentUser, undefined, true);
+    dup.name = `${wf.name} (Copy)`;
     setWorkflows((prev) => [dup, ...prev]);
   };
 
   const handleDeleteWorkflow = async (id: string) => {
     if (workflows.length <= 1) return;
+    const tracker = workflowSync.current;
+    tracker.remove(id);
     if (authToken) {
       try {
+        await syncQueue.current;
+        if (sessionTokenRef.current !== authToken) return;
         const res = await fetch(`/api/workspace/workflows/${encodeURIComponent(id)}`, {
           method: 'DELETE',
           credentials: 'include',
           headers: { 'X-Requested-With': 'A2U', Authorization: `Bearer ${authToken}` },
         });
+        if (sessionTokenRef.current !== authToken) return;
         if (!res.ok && res.status !== 404) {
+          tracker.undoRemove(id);
           const data = (await res.json().catch(() => ({}))) as { error?: string };
           setRunNotice({ type: 'error', text: data.error || 'Could not delete workflow from database.' });
           return;
         }
       } catch {
+        if (sessionTokenRef.current !== authToken) return;
+        tracker.undoRemove(id);
         setRunNotice({ type: 'error', text: 'Network error while deleting workflow from server.' });
         return;
       }
     }
     const remaining = workflows.filter((w) => w.id !== id);
-    skipNextSyncRef.current = true;
-    setWorkflows(remaining);
+    setWorkflows(prev => prev.filter(w => w.id !== id));
     if (activeWorkflowId === id && remaining[0]) {
       setActiveWorkflowId(remaining[0].id);
       setNodeResults({});
@@ -1869,7 +1869,7 @@ export default function App() {
                     onSelectNode={handleAddNode}
                     enabledCategories={platformSettings?.enabledCategories}
                     disabledConnectorTypes={platformSettings?.disabledConnectorTypes}
-                    codeNodeEnabled={platformSettings?.codeNodeEnabled}
+                    codeNodeEnabled={codePermission.allowed && platformSettings?.codeNodeEnabled !== false}
                     contextHint={
                       paletteState.connectFrom
                         ? paletteState.atPosition ? 'Places and connects the node at the drop location' : 'Connects automatically from selected output'
@@ -1982,12 +1982,8 @@ export default function App() {
                 setSection('insights');
                 return;
               }
-              const stamped: Workflow = {
-                ...wf,
-                createdByUserId: wf.createdByUserId || currentUser?.id,
-                createdByName: wf.createdByName || currentUser?.name,
-                createdByEmail: wf.createdByEmail || currentUser?.email,
-              };
+              if (!currentUser) return;
+              const stamped = instantiateWorkflow(wf, currentUser);
               setWorkflows((prev) => [stamped, ...prev]);
               setActiveWorkflowId(stamped.id);
               setNodeResults({});
@@ -2015,12 +2011,8 @@ export default function App() {
                 setSection('insights');
                 return;
               }
-              const stamped: Workflow = {
-                ...wf,
-                createdByUserId: wf.createdByUserId || currentUser?.id,
-                createdByName: wf.createdByName || currentUser?.name,
-                createdByEmail: wf.createdByEmail || currentUser?.email,
-              };
+              if (!currentUser) return;
+              const stamped = instantiateWorkflow(wf, currentUser);
               setWorkflows((prev) => [stamped, ...prev]);
               setActiveWorkflowId(stamped.id);
               setNodeResults({});
@@ -2107,18 +2099,19 @@ export default function App() {
                     body: JSON.stringify(credential),
                   });
                   const data = (await res.json().catch(() => ({}))) as { credential?: Credential; error?: string };
+                  if (sessionTokenRef.current !== authToken) return;
                   if (!res.ok) {
                     setRunNotice({ type: 'error', text: data.error || 'Could not save encrypted credential.' });
                     return;
                   }
                   const savedCred = data.credential ?? { ...credential, value: '' };
-                  skipNextSyncRef.current = true;
-                  setCredentials((previous) => {
+                        setCredentials((previous) => {
                     const exists = previous.some(({ id }) => id === savedCred.id);
                     return exists ? previous.map((entry) => entry.id === savedCred.id ? savedCred : entry) : [savedCred, ...previous];
                   });
                   return;
                 } catch {
+                  if (sessionTokenRef.current !== authToken) return;
                   setRunNotice({ type: 'error', text: 'Network error while saving encrypted credential.' });
                   return;
                 }
@@ -2136,18 +2129,19 @@ export default function App() {
                     credentials: 'include',
                     headers: { 'X-Requested-With': 'A2U', Authorization: `Bearer ${authToken}` },
                   });
+                  if (sessionTokenRef.current !== authToken) return;
                   if (!res.ok && res.status !== 404) {
                     const data = (await res.json().catch(() => ({}))) as { error?: string };
                     setRunNotice({ type: 'error', text: data.error || 'Could not delete credential.' });
                     return;
                   }
                 } catch {
+                  if (sessionTokenRef.current !== authToken) return;
                   setRunNotice({ type: 'error', text: 'Network error while deleting credential.' });
                   return;
                 }
               }
-              skipNextSyncRef.current = true;
-              setCredentials((prev) => prev.filter((c) => c.id !== id));
+                setCredentials((prev) => prev.filter((c) => c.id !== id));
             }}
           />
         )}

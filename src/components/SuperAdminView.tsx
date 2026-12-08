@@ -961,7 +961,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                   {
                     key: 'codeNodeEnabled' as const,
                     title: 'JavaScript Code Sandbox Module',
-                    desc: 'Allow custom JavaScript Code node evaluation inside workflows and background runners.',
+                    desc: 'Enable the trusted-staging JavaScript sandbox. Super Admin or server-allowlisted trusted users only; public execution is not supported.',
                   },
                   {
                     key: 'manualRunsEnabled' as const,

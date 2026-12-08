@@ -60,6 +60,7 @@ export async function fetchJsonSafe<T = Record<string, unknown>>(
   init: RequestInit = {},
   options: SafeFetchOptions = {}
 ): Promise<{ status: number; data: T }> {
+  init.signal?.throwIfAborted();
   const retries = options.retries ?? 2;
   const attachAuth = options.attachAuth ?? true;
 
@@ -74,6 +75,7 @@ export async function fetchJsonSafe<T = Record<string, unknown>>(
   let lastError: Error | null = null;
 
   for (let attempt = 0; attempt <= retries; attempt++) {
+    init.signal?.throwIfAborted();
     try {
       const res = await fetch(url, {
         ...init,
@@ -132,6 +134,7 @@ export async function fetchJsonSafe<T = Record<string, unknown>>(
 
       return { status: res.status, data: (parsed ?? {}) as T };
     } catch (err) {
+      init.signal?.throwIfAborted();
       lastError = err instanceof Error ? err : new Error(String(err));
       const isNetworkOrHtml =
         lastError.message.includes('Failed to fetch') ||

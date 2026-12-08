@@ -1,5 +1,8 @@
+import { STARTER_WORKFLOWS } from './src/data/starterWorkflows.ts';
+import { instantiateWorkflow } from './src/utils/workflowIdentity.ts';
 import { loadServerEnvironment } from './serverEnvironment.ts';
-import { executeTrustedCode, runnerConfigured } from './serverRunner.ts';
+import { runnerConfigured } from './serverRunner.ts';
+import { executeWorkspaceCode } from './serverCodePolicy.ts';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -87,6 +90,7 @@ import {
   repoGetWebhookOwners,
   repoGetWorkflowForUser,
   repoGetWorkspaceState,
+  repoEnsureStarterWorkflows,
   repoListAuditLogs,
   repoListBillingOrders,
   repoListPaymentConnections,
@@ -440,7 +444,7 @@ function defaultPlatformSettings(): PlatformModuleSettings {
     ssrfProtectionEnabled: true,
     strictWebhookSecretEnabled: false,
     twoFactorAuthEnabled: true,
-    codeNodeEnabled: runnerConfigured(),
+    codeNodeEnabled: false,
     realtimeSchedulerEnabled: true,
     webhookIngestionEnabled: true,
     aiErrorFixerEnabled: true,
@@ -1311,6 +1315,20 @@ export async function getUserEffectiveLimits(user: StoredUser): Promise<{
   const [plans, orders] = await Promise.all([getUsagePlans(), getBillingOrders(user.id)]);
   const res = computeEffectivePlanAndLimits(user, plans, orders);
   return { plan: res.plan, limits: res.limits };
+}
+
+export async function ensureStarterWorkspace(userId: string): Promise<UserWorkspaceData> {
+  const owner = await getStoredUserById(userId);
+  if (!owner || isSuspended(owner)) throw new UnauthorizedResourceError();
+  const { limits } = await getUserEffectiveLimits(owner);
+  const starters = STARTER_WORKFLOWS.map(source => instantiateWorkflow(source, owner, 'wf_' + crypto.randomUUID()));
+  if (isPostgresActive()) {
+    await repoEnsureStarterWorkflows(userId, starters, limits.maxWorkflows);
+    return getOrCreateWorkspace(userId, false);
+  }
+  const workspace = await getOrCreateWorkspace(userId, false);
+  if (workspace.workflows.length) return workspace;
+  return syncUserWorkspace(userId, { workflows: limits.maxWorkflows > 0 ? starters.slice(0, limits.maxWorkflows) : starters });
 }
 
 export async function getOrCreateWorkspace(
@@ -3322,9 +3340,9 @@ export async function saveSingleWorkflow(
     }
     const enriched: ServerWorkflow = {
       ...workflow,
-      createdByUserId: workflow.createdByUserId || owner?.id || userId,
-      createdByName: workflow.createdByName || owner?.name || 'Workspace Owner',
-      createdByEmail: workflow.createdByEmail || owner?.email,
+      createdByUserId: userId,
+      createdByName: owner?.name || 'Workspace Owner',
+      createdByEmail: owner?.email,
     };
     return (await repoSaveWorkflowVersioned(userId, enriched, expectedVersion)) as ServerWorkflow;
   }
@@ -3438,9 +3456,9 @@ export async function syncUserWorkspace(
     const normalizedWorkflows = Array.isArray(payload.workflows)
       ? payload.workflows.map((wf) => ({
           ...wf,
-          createdByUserId: wf.createdByUserId || owner?.id || userId,
-          createdByName: wf.createdByName || owner?.name || 'Workspace Owner',
-          createdByEmail: wf.createdByEmail || owner?.email,
+          createdByUserId: userId,
+          createdByName: owner?.name || 'Workspace Owner',
+          createdByEmail: owner?.email,
         }))
       : undefined;
     const synced = await repoSyncWorkspaceUpserts(
@@ -3482,9 +3500,9 @@ export async function syncUserWorkspace(
       map.set(wf.id, {
         ...wf,
         version: existing ? (existing.version ?? 1) + 1 : 1,
-        createdByUserId: wf.createdByUserId || owner?.id || userId,
-        createdByName: wf.createdByName || owner?.name || 'Workspace Owner',
-        createdByEmail: wf.createdByEmail || owner?.email,
+        createdByUserId: userId,
+        createdByName: owner?.name || 'Workspace Owner',
+        createdByEmail: owner?.email,
       });
     }
     ws.workflows = [...map.values()];
@@ -3670,7 +3688,8 @@ async function executeServerNode(
   credentials: ServerCredential[],
   byName: Record<string, ServerDataItem[]>,
   getAiClient: () => GoogleGenAI | null,
-  webhookPayload?: unknown
+  webhookPayload?: unknown,
+  signal?: AbortSignal
 ): Promise<Record<string, ServerDataItem[]>> {
   const params = node.parameters || {};
   if (node.disabled) return { main: inputItems };
@@ -3798,10 +3817,8 @@ async function executeServerNode(
 
     case 'code': {
       const owner = await getStoredUserById(userId);
-      if (owner?.role !== 'super_admin' || !settings.codeNodeEnabled || !runnerConfigured()) {
-        throw new Error('Code execution is available only to an explicitly enabled trusted staging administrator.');
-      }
-      const output = await executeTrustedCode(String(params.jsCode || 'return items;'), inputItems);
+      if (!owner) throw new UnauthorizedResourceError();
+      const output = await executeWorkspaceCode(owner, settings, String(params.jsCode || 'return items;'), inputItems, signal);
       return { main: output.map(r =>
         r && typeof r === 'object' && 'json' in r && r.json && typeof r.json === 'object' && !Array.isArray(r.json)
           ? { json: r.json as Record<string,unknown> }
@@ -4448,7 +4465,8 @@ export async function runPublishedWorkflowOnServer(args: {
         ws.credentials,
         byName,
         getAiClient,
-        TRIGGER_TYPES.has(node.type) ? webhookPayload : undefined
+        TRIGGER_TYPES.has(node.type) ? webhookPayload : undefined,
+        signal
       );
       signal?.throwIfAborted();
       const nDur = Date.now() - nStart;

@@ -23,7 +23,11 @@ assert_same_schema() {
   }
 }
 switch_image() {
-  set_release "$1" "$2"
-  "${COMPOSE[@]}" up -d --no-deps --no-build --force-recreate a2u-app
+  set_release "$1" "$2" || return 1
+  "${COMPOSE[@]}" up -d --no-deps --no-build --force-recreate a2u-app || return 1
+  local expected actual
+  expected="$(podman image inspect "localhost/a2u-platform:$1" --format '{{.Id}}')" || return 1
+  actual="$(podman inspect a2u-app --format '{{.Image}}')" || return 1
+  [[ "${expected#sha256:}" == "${actual#sha256:}" ]] || return 1
   verify_ready
 }

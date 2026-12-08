@@ -1,7 +1,5 @@
-# A2U v2.1 draft validation
-- Branch creation and commits: PASS (GitHub API confirmed).
-- Production build, PostgreSQL, Podman, migration, authentication, runner execution, sandbox, backup/restore, load tests: NOT TESTED in authoring environment.
-- npm registry dependency lookup: FAIL (DNS EAI_AGAIN).
-- Node syntax and shell syntax checks to be performed separately if source materialization is available.
-- Main and production server untouched.
-- Release blockers: secure public runner, direct OAuth, migration verification, queue fencing/atomicity, credential settings, authenticated backups and tested rollback. Not production-ready.
+# A2U v2.1 — validation report
+Status: **DRAFT / NOT PRODUCTION READY**.
+Local actual checks: Node 22.16.0, exact serverRunner.ts Git blob SHA 581aadaf7540ead1ca5f542e44801e2fb51c12ca, verified with git hash-object. Eight runner bridge unit tests passed (mock HTTP; no sandbox execution). npm dependency lookup failed EAI_AGAIN (registry DNS unavailable); Podman, Docker, Bun, PostgreSQL and Restic runtime tools are unavailable in this authoring environment. No production machine or database was touched.
+CI workflow added for independent unit, WASM, app PostgreSQL and image build validation. The presence of a workflow is not a passing test; inspect actual GitHub Actions results.
+Remaining gates: complete legacy migration fixture validation (including logs and execution history), least privilege DB role split, secure public execution isolation, real Google OAuth, existing identity recovery/linking, full cancellation of in-flight actions, transactional payment dispatch, tenant/SSRF and log redaction audit, container startup on cgroup v1/cgroup v2, Restic restore/release recovery and load tests. No public deployment or main merge.

@@ -1,0 +1,88 @@
+name: A2U v2.1 isolated validation
+on:
+  push:
+    branches: [feature/a2u-vps-wasm]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --experimental-transform-types --test tests/runner-bridge.test.mjs
+      - run: for f in deploy/scripts/*.sh; do bash -n "$f"; done
+      - run: node --check execution-runner/server.mjs && node --check execution-runner/execute.mjs
+  wasm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: execution-runner
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - run: npm test
+  app-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: a2u_test
+          POSTGRES_USER: a2u_test
+          POSTGRES_PASSWORD: disposable_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U a2u_test -d a2u_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://a2u_test:disposable_test_password@127.0.0.1:5432/a2u_test
+      A2U_TEST_DATABASE: disposable
+      A2U_DISABLE_INLINE_SCHEDULER: 'true'
+      A2U_DISABLE_INLINE_WORKER: 'true'
+      A2U_REQUIRE_POSTGRES: 'true'
+      A2U_FIREBASE_AUTH_ENABLED: 'false'
+      A2U_JS_RUNNER_ENABLED: 'false'
+      A2U_ENABLE_LIVE_PAYMENT_AUTOMATION: 'false'
+      A2U_ENCRYPTION_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+      SESSION_SECRET: 'test-only-secret-never-use-in-production-0123456789'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run lint
+      - run: bun run build
+      - run: node --experimental-transform-types --test tests/postgres.integration.test.ts
+      - run: |
+          PORT=3100 node --experimental-transform-types server.ts > /tmp/a2u-test.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3100/api/ready > /tmp/a2u-ready.json; then break; fi
+            sleep 1
+          done
+          cat /tmp/a2u-ready.json
+          node -e "const a=require('/tmp/a2u-ready.json');if(!a.ready||!a.postgresConnected||a.schemaVersion!==5)process.exit(1)"
+          curl -fsS http://127.0.0.1:3100/api/auth/providers
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f deploy/Containerfile -t a2u-ci .

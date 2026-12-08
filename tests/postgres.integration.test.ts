@@ -1,0 +1,43 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+if(process.env.A2U_TEST_DATABASE!=='disposable'||!process.env.DATABASE_URL)throw new Error('Disposable database required');
+const url=new URL(process.env.DATABASE_URL);
+if(url.hostname!=='127.0.0.1'||url.pathname!=='/a2u_test'||process.env.SQL_HOST)throw new Error('Tests refuse non-test database');
+const {getPool,closePool}=await import('../src/db/index.ts');
+const {ensureMigrationsApplied,getMigrationStatus}=await import('../src/db/migrations.ts');
+const {registerUser,authenticateUserStep1,verifySessionToken}=await import('../serverStore.ts');
+const {saveServerEnvironment,loadServerEnvironment}=await import('../serverEnvironment.ts');
+const q=await import('../serverQueue.ts');
+test('PostgreSQL v5 native auth, vault, atomic schedule and worker fencing',async()=>{
+  await ensureMigrationsApplied();
+  try{
+    const status=await getMigrationStatus();assert.equal(status.ready,true);assert.equal(status.latestVersion,5);
+    const email='test-'+crypto.randomUUID()+'@example.invalid';
+    const pass='TestPassword-1234!';
+    const account=await registerUser('Test Account',email,pass);
+    assert.ok('user' in account);assert.equal(account.user.role,'member');
+    const login=await authenticateUserStep1(email,pass);assert.ok('token' in login);
+    const who=await verifySessionToken(login.token);assert.equal(who?.id,account.user.id);
+    await saveServerEnvironment(new Map([['GEMINI_API_KEY','dummy-key-for-disposable-test']]));
+    const rows=await getPool().query("SELECT encrypted_value FROM a2u_server_secrets WHERE name='GEMINI_API_KEY'");
+    assert.ok(rows.rows[0].encrypted_value.startsWith('enc:'));assert.ok(!rows.rows[0].encrypted_value.includes('dummy-key'));
+    delete process.env.GEMINI_API_KEY;await loadServerEnvironment(true);
+    assert.equal(process.env.GEMINI_API_KEY,'dummy-key-for-disposable-test');
+    const user=account.user.id,wf='wf_'+crypto.randomUUID(),sch='sch_'+crypto.randomUUID();
+    await getPool().query("INSERT INTO a2u_workflows(id,workspace_user_id,name,active) VALUES($1,$2,'Test',TRUE)",[wf,user]);
+    await getPool().query("INSERT INTO a2u_schedules(id,workflow_id,workspace_user_id,trigger_node_id,interval_ms,next_run_at) VALUES($1,$2,$3,'trigger',60000,NOW()-INTERVAL '1 second')",[sch,wf,user]);
+    const claimed=await q.claimDueSchedules('test-scheduler',1);assert.equal(claimed.length,1);
+    assert.equal((await q.claimDueSchedules('test-scheduler-2',1)).length,0);
+    const jobs=await q.claimExecutionJobs('test-worker',1,1,90);assert.equal(jobs.length,1);
+    const job=jobs[0];assert.equal(job.workflowId,wf);
+    assert.equal(await q.extendJobLease(job.id,'wrong-worker',job.fencingToken),false);
+    assert.equal(await q.completeExecutionJob(job.id,'fake','test-worker','0'),false);
+    assert.equal(await q.failExecutionJob(job.id,'wrong-worker',job.fencingToken),false);
+    assert.equal(await q.extendJobLease(job.id,'test-worker',job.fencingToken),true);
+    assert.equal(await q.completeExecutionJob(job.id,'test-result','test-worker',job.fencingToken),true);
+    assert.equal(await q.completeExecutionJob(job.id,'stale-result','test-worker',job.fencingToken),false);
+    const record=await getPool().query('SELECT status,execution_id FROM a2u_execution_jobs WHERE id=$1',[job.id]);
+    assert.deepEqual(record.rows[0],{status:'completed',execution_id:'test-result'});
+  }finally{await closePool();}
+});

@@ -96,6 +96,20 @@ const STORAGE_KEYS = {
   theme: 'flowcraft_theme_v1',
 };
 
+const SECTION_SESSION_KEY = 'a2u_active_section_v1';
+const VALID_SECTIONS: MainSection[] = [
+  'editor',
+  'workflows',
+  'ai_builder',
+  'templates',
+  'executions',
+  'insights',
+  'credentials',
+  'support',
+  'profile',
+  'super_admin',
+];
+
 export default function App() {
   const { setLocale, configureLanguages, translateTexts, t } = useI18n();
   const [darkMode, setDarkMode] = useState<boolean>(() => {
@@ -103,13 +117,21 @@ export default function App() {
     return saved ? saved === 'dark' : true;
   });
 
-  const [section, setSection] = useState<MainSection>('editor');
+  const [section, setSection] = useState<MainSection>(() => {
+    try {
+      const saved = sessionStorage.getItem(SECTION_SESSION_KEY) as MainSection | null;
+      return saved && VALID_SECTIONS.includes(saved) ? saved : 'editor';
+    } catch {
+      return 'editor';
+    }
+  });
   const [editorSubTab, setEditorSubTab] = useState<EditorSubTab>('canvas');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [showPublicHome, setShowPublicHome] = useState(false);
   const [billingAuth, setBillingAuth] = useState(false);
+  const [authRestoring, setAuthRestoring] = useState(true);
 
-  // In-memory account session (never stored in localStorage)
+  // In-memory account session token hydrated via HttpOnly cookie on reload (never stored in localStorage)
   const [workspaceLimits, setWorkspaceLimits] = useState<PlanLimits>();
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
@@ -208,6 +230,40 @@ export default function App() {
     Object.entries(STORAGE_KEYS).forEach(([name, key]) => {
       if (name !== 'theme') localStorage.removeItem(key);
     });
+  }, []);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(SECTION_SESSION_KEY, section);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [section]);
+
+  useEffect(() => {
+    let active = true;
+    const restoreSession = async () => {
+      try {
+        const response = await fetch('/api/auth/me', {
+          credentials: 'include',
+          cache: 'no-store',
+        });
+        if (!response.ok) return;
+        const data = (await response.json()) as { user?: AuthUser; token?: string };
+        if (active && data.user && data.token) {
+          await handleAuthenticated(data.user, data.token, { restored: true });
+        }
+      } catch {
+        // Stay signed out if session cookie is absent or expired
+      } finally {
+        if (active) setAuthRestoring(false);
+      }
+    };
+    void restoreSession();
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleAdminSettingsUpdated = useCallback((settings: PlatformModuleSettings) => {
@@ -320,8 +376,15 @@ export default function App() {
     return () => window.clearInterval(interval);
   }, [authToken]);
 
-  const handleAuthenticated = async (user: AuthUser, token: string) => {
-    const response = await fetch('/api/workspace/state', { headers: { Authorization: `Bearer ${token}` } });
+  const handleAuthenticated = async (
+    user: AuthUser,
+    token: string,
+    options?: { restored?: boolean }
+  ) => {
+    const response = await fetch('/api/workspace/state', {
+      credentials: 'include',
+      headers: { Authorization: `Bearer ${token}` },
+    });
     if (!response.ok) throw new Error('Could not load your A2U workspace.');
     const data = await response.json() as {
       workflows: Workflow[];
@@ -355,7 +418,9 @@ export default function App() {
     setShowPublicHome(billingAuth || new URLSearchParams(window.location.search).has('checkout'));
     setBillingAuth(false);
     if (user.preferredLocale) setLocale(user.preferredLocale);
-    setRunNotice({ type: 'success', text: `Signed in as ${user.name} · A2U workspace synced` });
+    if (!options?.restored) {
+      setRunNotice({ type: 'success', text: `Signed in as ${user.name} · A2U workspace synced` });
+    }
   };
 
   const saveWorkspaceLanguage = async (locale: AppLocale) => {
@@ -376,6 +441,16 @@ export default function App() {
   const handleSignOut = () => {
     if (authToken && pendingWorkspaceSync.current) {
       void pushWorkspaceToServer(authToken, { workflows, credentials, executions, logs: workflowLogs });
+    }
+    void fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'X-Requested-With': 'A2U' },
+    }).catch(() => undefined);
+    try {
+      sessionStorage.removeItem(SECTION_SESSION_KEY);
+    } catch {
+      // Ignore storage errors
     }
     sessionController.current?.abort();
     sessionController.current = null;
@@ -1184,6 +1259,14 @@ export default function App() {
         ]
       : []),
   ];
+
+  if (authRestoring) {
+    return (
+      <div className="h-screen w-screen flex items-center justify-center bg-slate-50 dark:bg-[#0D1017] text-slate-500 dark:text-slate-400">
+        <Loader2 className="w-6 h-6 animate-spin text-orange-500" />
+      </div>
+    );
+  }
 
   // Show AQYM public website homepage before login or when user toggles back to Website
   if (!currentUser || showPublicHome) {

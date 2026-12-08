@@ -179,7 +179,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     try {
       const res = await fetch('/api/auth/login/verify', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'A2U' },
         body: JSON.stringify({
           challengeToken: challenge.challengeToken,
           method: challenge.activeMethod,
@@ -229,7 +230,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
       const res = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'A2U' },
         body: JSON.stringify(body),
       });
 

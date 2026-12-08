@@ -16,6 +16,7 @@ import type {
   WorkspaceLanguage,
 } from './src/types/workflow.ts';
 import { defaultSupportEmailConfig } from './serverSupportMailer.ts';
+import { getMasterEncryptionKey } from './serverCrypto.ts';
 import { NODE_CATALOG_MAP } from './src/data/nodeCatalog.ts';
 import {
   buildOtpAuthUri,
@@ -50,7 +51,10 @@ if (!STORE_FILE.startsWith(DATA_DIR + path.sep)) {
   throw new Error('Invalid persistence path configuration');
 }
 
-const SESSION_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const SESSION_SECRET =
+  process.env.SESSION_SECRET?.trim() ||
+  process.env.A2U_SESSION_SECRET?.trim() ||
+  crypto.createHmac('sha256', getMasterEncryptionKey()).update('a2u:session-secret:v1').digest('hex');
 
 export type UserRole = 'super_admin' | 'admin' | 'member';
 export type UserStatus = 'active' | 'suspended';

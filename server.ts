@@ -31,6 +31,7 @@ import {
   chooseFreePlan,
   completeChallengeLogin,
   confirmTwoFactorSetup,
+  createSessionToken,
   disableTwoFactor,
   isLocalPlanTesting,
   setLocalTestPlan,
@@ -354,22 +355,106 @@ async function startServer() {
     });
   });
 
-  type AuthenticatedRequest = express.Request & { authUser?: PublicUser };
+  type AuthenticatedRequest = express.Request & { authUser?: PublicUser; authToken?: string };
+
+  const SESSION_COOKIE_NAME = 'a2u_session';
+  const SESSION_COOKIE_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
+
+  const parseCookieHeader = (cookieHeader: string | undefined): Record<string, string> => {
+    const out: Record<string, string> = {};
+    if (!cookieHeader) return out;
+    for (const part of cookieHeader.split(';')) {
+      const idx = part.indexOf('=');
+      if (idx <= 0) continue;
+      const key = part.slice(0, idx).trim();
+      const val = part.slice(idx + 1).trim();
+      if (!key) continue;
+      try {
+        out[key] = decodeURIComponent(val);
+      } catch {
+        out[key] = val;
+      }
+    }
+    return out;
+  };
+
+  const isHttpsRequest = (req: express.Request): boolean =>
+    req.secure || req.get('x-forwarded-proto') === 'https';
+
+  const setSessionCookie = (req: express.Request, res: express.Response, token: string): void => {
+    const secure = isHttpsRequest(req);
+    const attrs = [
+      `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+      'Path=/',
+      `Max-Age=${SESSION_COOKIE_MAX_AGE_SECONDS}`,
+      'HttpOnly',
+      secure ? 'SameSite=None' : 'SameSite=Lax',
+    ];
+    if (secure) attrs.push('Secure', 'Partitioned');
+    res.append('Set-Cookie', attrs.join('; '));
+  };
+
+  const clearSessionCookie = (req: express.Request, res: express.Response): void => {
+    const secure = isHttpsRequest(req);
+    const attrs = [
+      `${SESSION_COOKIE_NAME}=`,
+      'Path=/',
+      'Max-Age=0',
+      'HttpOnly',
+      secure ? 'SameSite=None' : 'SameSite=Lax',
+    ];
+    if (secure) attrs.push('Secure', 'Partitioned');
+    res.append('Set-Cookie', attrs.join('; '));
+  };
+
+  const hasValidCsrfCheck = (req: express.Request): boolean => {
+    if (req.get('X-Requested-With')) return true;
+    const origin = req.get('Origin');
+    const host = (req.get('X-Forwarded-Host') || req.get('Host') || '').split(',')[0].trim();
+    if (!origin || !host) return false;
+    try {
+      return new URL(origin).host === host;
+    } catch {
+      return false;
+    }
+  };
+
+  const resolveAuthContext = (
+    req: express.Request
+  ): { user: PublicUser; token: string; source: 'bearer' | 'cookie' } | null => {
+    const authHeader = req.headers.authorization || '';
+    const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    if (bearerToken) {
+      const user = verifySessionToken(bearerToken);
+      return user ? { user, token: bearerToken, source: 'bearer' } : null;
+    }
+    const cookies = parseCookieHeader(req.headers.cookie);
+    const cookieToken = cookies[SESSION_COOKIE_NAME] || '';
+    if (cookieToken) {
+      const user = verifySessionToken(cookieToken);
+      return user ? { user, token: cookieToken, source: 'cookie' } : null;
+    }
+    return null;
+  };
 
   const getOptionalAuthUser = (req: express.Request): PublicUser | null => {
-    const authHeader = req.headers.authorization || '';
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
-    return token ? verifySessionToken(token) : null;
+    return resolveAuthContext(req)?.user ?? null;
   };
 
   const requireAuth: express.RequestHandler = (req, res, next) => {
-    const user = getOptionalAuthUser(req);
-    if (!user) {
+    const ctx = resolveAuthContext(req);
+    if (!ctx) {
       res.status(401).json({ error: 'Authentication required. Please sign in.' });
       return;
     }
+    const isMutating = !['GET', 'HEAD', 'OPTIONS'].includes(req.method.toUpperCase());
+    if (ctx.source === 'cookie' && isMutating && !hasValidCsrfCheck(req)) {
+      res.status(403).json({ error: 'Origin check failed for cookie-authenticated request.' });
+      return;
+    }
     res.set('Cache-Control', 'private, no-store');
-    (req as AuthenticatedRequest).authUser = user;
+    (req as AuthenticatedRequest).authUser = ctx.user;
+    (req as AuthenticatedRequest).authToken = ctx.token;
     next();
   };
 
@@ -661,6 +746,7 @@ async function startServer() {
       res.status(result.status).json({ error: result.error });
       return;
     }
+    setSessionCookie(req, res, result.token);
     res.status(201).json(result);
   }));
 
@@ -700,6 +786,7 @@ async function startServer() {
       return;
     }
 
+    setSessionCookie(req, res, step1.token);
     res.json(step1);
   }));
 
@@ -740,12 +827,20 @@ async function startServer() {
       res.status(done.status).json({ error: done.error });
       return;
     }
+    setSessionCookie(req, res, done.token);
     res.json(done);
   }));
 
   app.get('/api/auth/me', requireAuth, (req, res) => {
     const user = (req as AuthenticatedRequest).authUser!;
-    res.json({ user });
+    const freshToken = createSessionToken(user);
+    setSessionCookie(req, res, freshToken);
+    res.json({ user, token: freshToken });
+  });
+
+  app.post('/api/auth/logout', (req, res) => {
+    clearSessionCookie(req, res);
+    res.json({ ok: true });
   });
 
   // User Profile & Two-Factor Authenticator routes

@@ -64,6 +64,9 @@ export async function fetchJsonSafe<T = Record<string, unknown>>(
   const attachAuth = options.attachAuth ?? true;
 
   const headers = new Headers(init.headers || {});
+  if (url.startsWith('/api/') && !headers.has('X-Requested-With')) {
+    headers.set('X-Requested-With', 'A2U');
+  }
   if (attachAuth && apiSessionToken && url.startsWith('/api/') && !headers.has('Authorization')) {
     headers.set('Authorization', `Bearer ${apiSessionToken}`);
   }
@@ -74,6 +77,7 @@ export async function fetchJsonSafe<T = Record<string, unknown>>(
     try {
       const res = await fetch(url, {
         ...init,
+        credentials: init.credentials ?? 'include',
         headers,
       });
       const contentType = res.headers.get('content-type') || '';

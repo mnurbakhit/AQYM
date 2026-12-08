@@ -1,7 +1,11 @@
 import crypto from 'crypto';
 import type { SmsVerificationConfig, WebsitePlatformSettings } from './src/types/workflow.ts';
+import { getMasterEncryptionKey } from './serverCrypto.ts';
 
-const RUNTIME_SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
+const RUNTIME_SECRET =
+  process.env.SESSION_SECRET?.trim() ||
+  process.env.A2U_SESSION_SECRET?.trim() ||
+  crypto.createHmac('sha256', getMasterEncryptionKey()).update('a2u:runtime-secret:v1').digest('hex');
 
 function deriveAesKey(purpose: string): Buffer {
   return crypto.createHash('sha256').update(`${RUNTIME_SECRET}:${purpose}`).digest();

@@ -8,6 +8,8 @@ ENV_FILE="$ROOT/.env"
 RUNTIME_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 die(){ echo "ERROR: $*" >&2; exit 1; }
 require_root(){ [[ "$(id -u)" == 0 ]] || die "Run as root"; }
+# Keep the lifecycle flock in the controlling shell, not Podman/conmon or container children.
+podman(){ command podman "$@" 8>&-; }
 env_value(){ awk -v key="$1" 'index($0,key "=")==1 {v=substr($0,length(key)+2);n++} END {if(n>1)exit 2;print v}' "$2"; }
 is_running(){ [[ "$(podman inspect --format '{{.State.Running}}' "$1" 2>/dev/null)" == true ]]; }
 stop_named(){ if podman container exists "$1" && is_running "$1"; then podman stop -t 90 "$1" >/dev/null; fi; }

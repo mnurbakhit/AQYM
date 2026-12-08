@@ -20,4 +20,17 @@ if env_value DUP "$tmp/duplicate"; then exit 1; fi
 # Invalid invocation must fail before any Podman call.
 if bash deploy/runtime/upgrade.sh --candidate invalid --apply --approve-additive-v6; then exit 1; fi
 if bash deploy/runtime/rollback.sh --restore-live; then exit 1; fi
-echo 'Runtime shell environment and explicit invocation checks: PASS'
+# A Podman invocation must not inherit the lifecycle lock descriptor.
+mkdir "$tmp/bin"
+cat > "$tmp/bin/podman" <<'EOF'
+#!/usr/bin/env bash
+[[ ! -e /proc/self/fd/8 ]]
+EOF
+chmod 700 "$tmp/bin/podman"
+export PATH="$tmp/bin:$PATH"
+exec 8>"$tmp/test.lock"
+flock -n 8
+podman run
+flock -n 8
+exec 8>&-
+echo 'Runtime shell environment, lock isolation and explicit invocation checks: PASS'

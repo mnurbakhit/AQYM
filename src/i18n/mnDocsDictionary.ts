@@ -579,5 +579,16 @@ export const MN_EXTENDED_PHRASES: Record<string, string> = {
   'Test Support Inbox email sent.': 'Туршилтын имэйл амжилттай илгээгдлээ.',
   '•••••••• (saved on server)': '•••••••• (серверт хадгалагдсан)',
   'App password or SMTP password': 'Апп нууц үг эсвэл SMTP нууц үг',
+
+  // Light & Dark Mode Brand Logo Uploader
+  'Brand Logo (Light & Dark Mode)': 'Брэндийн лого (Цайвар ба Бараан горим)',
+  'Upload separate logos for light and dark themes (PNG / JPG / WEBP, max 400 KB). Automatically switches with the active theme.':
+    'Цайвар болон бараан горимд тусдаа лого оруулна уу (PNG / JPG / WEBP, дээд тал нь 400 KB). Горим солигдоход лого автоматаар солигдоно.',
+  'Light Mode Logo': 'Цайвар горимын лого',
+  'Dark Mode Logo': 'Бараан горимын лого',
+  'Shown on light backgrounds': 'Цайвар дэвсгэр дээр харагдана',
+  'Shown on dark backgrounds': 'Бараан дэвсгэр дээр харагдана',
+  'Drop or click to upload': 'Чирж оруулах эсвэл дарж байршуулах',
+  'https://... or upload logo': 'https://... эсвэл лого байршуулах',
 };
 

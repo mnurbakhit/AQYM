@@ -103,4 +103,18 @@ export function applySiteBrandingToDocument(website?: WebsitePlatformSettings): 
   }
 }
 
+export function resolveThemeLogoUrl(
+  website: WebsitePlatformSettings | undefined,
+  darkMode: boolean
+): string {
+  if (!website || website.showLogo === false) return '';
+  const light = isSafeBrowserAssetUrl(website.logoLightUrl);
+  const dark = isSafeBrowserAssetUrl(website.logoDarkUrl);
+  const legacy = isSafeBrowserAssetUrl(website.logoUrl);
+  if (darkMode) {
+    return dark || legacy || light;
+  }
+  return light || legacy || dark;
+}
+
 export { isSafeBrowserAssetUrl };

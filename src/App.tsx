@@ -54,7 +54,7 @@ import { resolvePlanLimits } from './data/usagePlans';
 import { executeWorkflow } from './engine/executor';
 import { useI18n } from './i18n/I18nContext';
 import { setApiSessionToken } from './utils/apiClient';
-import { applySiteBrandingToDocument, isSafeBrowserAssetUrl } from './utils/siteBranding';
+import { applySiteBrandingToDocument, isSafeBrowserAssetUrl, resolveThemeLogoUrl } from './utils/siteBranding';
 import {
   AiFixResult,
   AppLocale,
@@ -1232,38 +1232,49 @@ export default function App() {
           {/* Brand */}
           <div className="h-14 px-3.5 border-b border-slate-200 dark:border-[#242B3A] flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
-              {platformSettings?.websiteSettings?.showLogo !== false &&
-              isSafeBrowserAssetUrl(platformSettings?.websiteSettings?.logoUrl) ? (
-                <img
-                  src={isSafeBrowserAssetUrl(platformSettings?.websiteSettings?.logoUrl)}
-                  alt={platformSettings?.websiteSettings?.platformName || t('brand.name')}
-                  referrerPolicy="no-referrer"
-                  className="w-7 h-7 rounded-md object-contain shrink-0"
-                />
-              ) : (
-                <svg
-                  viewBox="0 0 28 28"
-                  className="w-7 h-7 shrink-0"
-                  fill="none"
-                  aria-hidden="true"
-                >
-                  <rect width="28" height="28" rx="7" fill="#EA4B2B" />
-                  <circle cx="8.5" cy="14" r="2.75" fill="#FFFFFF" />
-                  <circle cx="19.5" cy="9" r="2.5" fill="#FFFFFF" />
-                  <circle cx="19.5" cy="19" r="2.5" fill="#FFFFFF" />
-                  <path
-                    d="M11 14H14.5C15.5 14 15.5 9 17 9M11 14H14.5C15.5 14 15.5 19 17 19"
-                    stroke="#FFFFFF"
-                    strokeWidth="1.8"
-                    strokeLinecap="round"
-                  />
-                </svg>
-              )}
-              {!sidebarCollapsed && (
-                <span className="text-base font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap truncate">
-                  {platformSettings?.websiteSettings?.platformName?.trim() || t('brand.name')}
-                </span>
-              )}
+              {(() => {
+                const sidebarLogo = resolveThemeLogoUrl(platformSettings?.websiteSettings, darkMode);
+                if (sidebarLogo) {
+                  return (
+                    <img
+                      src={sidebarLogo}
+                      alt={platformSettings?.websiteSettings?.platformName || t('brand.name')}
+                      referrerPolicy="no-referrer"
+                      className={
+                        sidebarCollapsed
+                          ? 'w-7 h-7 rounded-md object-contain shrink-0'
+                          : 'h-7 w-auto max-w-[140px] object-contain shrink-0'
+                      }
+                    />
+                  );
+                }
+                return (
+                  <>
+                    <svg
+                      viewBox="0 0 28 28"
+                      className="w-7 h-7 shrink-0"
+                      fill="none"
+                      aria-hidden="true"
+                    >
+                      <rect width="28" height="28" rx="7" fill="#EA4B2B" />
+                      <circle cx="8.5" cy="14" r="2.75" fill="#FFFFFF" />
+                      <circle cx="19.5" cy="9" r="2.5" fill="#FFFFFF" />
+                      <circle cx="19.5" cy="19" r="2.5" fill="#FFFFFF" />
+                      <path
+                        d="M11 14H14.5C15.5 14 15.5 9 17 9M11 14H14.5C15.5 14 15.5 19 17 19"
+                        stroke="#FFFFFF"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                    {!sidebarCollapsed && (
+                      <span className="text-base font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap truncate">
+                        {platformSettings?.websiteSettings?.platformName?.trim() || t('brand.name')}
+                      </span>
+                    )}
+                  </>
+                );
+              })()}
             </div>
             <button
               onClick={() => setSidebarCollapsed((c) => !c)}

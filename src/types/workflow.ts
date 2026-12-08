@@ -337,6 +337,8 @@ export interface WebsitePlatformSettings {
   platformName: string;
   siteTitle: string;
   logoUrl: string;
+  logoLightUrl?: string;
+  logoDarkUrl?: string;
   faviconUrl: string;
   heroImageUrl: string;
   pipelineImageUrl: string;

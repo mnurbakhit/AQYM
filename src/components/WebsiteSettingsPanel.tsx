@@ -9,11 +9,13 @@ import {
   Loader2,
   Mail,
   MapPin,
+  Moon,
   Phone,
   Plus,
   Save,
   Search,
   Sparkles,
+  Sun,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -29,6 +31,8 @@ const DEFAULT_WEBSITE_DRAFT: WebsitePlatformSettings = {
   platformName: 'A2U',
   siteTitle: 'A2U — Visual Workflow Automation',
   logoUrl: '',
+  logoLightUrl: '',
+  logoDarkUrl: '',
   faviconUrl: '',
   heroImageUrl: '/src/assets/images/aqym_platform_hero_1796588414262.jpg',
   pipelineImageUrl: '/src/assets/images/aqym_cloud_pipeline_1796588415060.jpg',
@@ -108,8 +112,18 @@ export const WebsiteSettingsPanel: React.FC<WebsiteSettingsPanelProps> = ({
     });
   }, [settings]);
 
+  const [draggingField, setDraggingField] = useState<'logoLightUrl' | 'logoDarkUrl' | null>(null);
+
   const handleImageFile = (
-    field: 'logoUrl' | 'faviconUrl' | 'heroImageUrl' | 'pipelineImageUrl' | 'ogImageUrl' | 'aboutImageUrl',
+    field:
+      | 'logoUrl'
+      | 'logoLightUrl'
+      | 'logoDarkUrl'
+      | 'faviconUrl'
+      | 'heroImageUrl'
+      | 'pipelineImageUrl'
+      | 'ogImageUrl'
+      | 'aboutImageUrl',
     file?: File
   ) => {
     if (!file) return;
@@ -126,10 +140,29 @@ export const WebsiteSettingsPanel: React.FC<WebsiteSettingsPanelProps> = ({
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
-        setDraft((prev) => ({ ...prev, [field]: reader.result as string }));
+        const dataUrl = reader.result as string;
+        setDraft((prev) => {
+          const next = { ...prev, [field]: dataUrl };
+          if (field === 'logoLightUrl' || field === 'logoDarkUrl') {
+            next.logoUrl = next.logoLightUrl || next.logoDarkUrl || '';
+          }
+          return next;
+        });
       }
     };
     reader.readAsDataURL(file);
+  };
+
+  const handleClearLogoVariant = (variant: 'logoLightUrl' | 'logoDarkUrl') => {
+    setDraft((prev) => {
+      const next = { ...prev, [variant]: '' };
+      if (!next.logoLightUrl && !next.logoDarkUrl) {
+        next.logoUrl = '';
+      } else {
+        next.logoUrl = next.logoLightUrl || next.logoDarkUrl || '';
+      }
+      return next;
+    });
   };
 
   const updateHighlight = (index: number, patch: Partial<AboutHighlightItem>) => {
@@ -257,15 +290,169 @@ export const WebsiteSettingsPanel: React.FC<WebsiteSettingsPanelProps> = ({
               />
             </div>
 
-            {/* Media fields with Show/Hide & Upload */}
+            {/* Brand Logo Uploader (Light & Dark Mode) */}
+            <div className="p-4 rounded-xl border border-slate-200 dark:border-[#242B3A] bg-slate-50/70 dark:bg-[#0D1017] space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    <ImageIcon className="w-3.5 h-3.5 text-[#EA4B2B]" />
+                    Brand Logo (Light & Dark Mode)
+                  </span>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                    Upload separate logos for light and dark themes (PNG / JPG / WEBP, max 400 KB). Automatically switches with the active theme.
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-1.5 text-[11px] font-medium cursor-pointer text-slate-600 dark:text-slate-300">
+                  {draft.showLogo ? (
+                    <Eye className="w-3.5 h-3.5 text-emerald-500" />
+                  ) : (
+                    <EyeOff className="w-3.5 h-3.5 text-slate-400" />
+                  )}
+                  <input
+                    type="checkbox"
+                    checked={draft.showLogo}
+                    onChange={(e) => setDraft((p) => ({ ...p, showLogo: e.target.checked }))}
+                    className="w-3.5 h-3.5 accent-[#EA4B2B]"
+                  />
+                  <span>{draft.showLogo ? 'Shown' : 'Hidden'}</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                {(
+                  [
+                    {
+                      field: 'logoLightUrl' as const,
+                      title: 'Light Mode Logo',
+                      subtitle: 'Shown on light backgrounds',
+                      isDarkPreview: false,
+                    },
+                    {
+                      field: 'logoDarkUrl' as const,
+                      title: 'Dark Mode Logo',
+                      subtitle: 'Shown on dark backgrounds',
+                      isDarkPreview: true,
+                    },
+                  ] as const
+                ).map((variant) => {
+                  const rawValue = draft[variant.field] || '';
+                  const effectivePreview = rawValue || (!draft.logoLightUrl && !draft.logoDarkUrl ? draft.logoUrl : '');
+                  const isDragging = draggingField === variant.field;
+                  return (
+                    <div
+                      key={variant.field}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setDraggingField(variant.field);
+                      }}
+                      onDragLeave={() => setDraggingField((cur) => (cur === variant.field ? null : cur))}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setDraggingField(null);
+                        handleImageFile(variant.field, e.dataTransfer.files?.[0]);
+                      }}
+                      className={`rounded-xl border p-3 space-y-2.5 transition-colors ${
+                        isDragging
+                          ? 'border-[#EA4B2B] bg-[#EA4B2B]/5'
+                          : 'border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5">
+                          {variant.isDarkPreview ? (
+                            <Moon className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                          ) : (
+                            <Sun className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                          )}
+                          <div>
+                            <div className="text-xs font-semibold text-slate-800 dark:text-slate-100">
+                              {variant.title}
+                            </div>
+                            <div className="text-[10px] text-slate-500 dark:text-slate-400">
+                              {variant.subtitle}
+                            </div>
+                          </div>
+                        </div>
+                        {(rawValue || effectivePreview) && (
+                          <button
+                            type="button"
+                            onClick={() => handleClearLogoVariant(variant.field)}
+                            className="text-[11px] font-medium text-slate-400 hover:text-red-500 cursor-pointer"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Live theme-matched preview box */}
+                      <label
+                        className={`flex flex-col items-center justify-center h-20 rounded-lg border border-dashed px-3 transition-colors cursor-pointer ${
+                          variant.isDarkPreview
+                            ? 'bg-[#0D1017] border-[#2C3548] hover:border-[#EA4B2B] text-slate-400'
+                            : 'bg-white border-slate-300 hover:border-[#EA4B2B] text-slate-500'
+                        }`}
+                      >
+                        {effectivePreview ? (
+                          <img
+                            src={effectivePreview}
+                            alt={variant.title}
+                            className="max-h-12 max-w-full object-contain"
+                          />
+                        ) : (
+                          <div className="flex flex-col items-center gap-1 text-center">
+                            <Upload className="w-4 h-4 opacity-70" />
+                            <span className="text-[11px] font-medium">Drop or click to upload</span>
+                          </div>
+                        )}
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp"
+                          onChange={(e) => {
+                            handleImageFile(variant.field, e.target.files?.[0]);
+                            e.target.value = '';
+                          }}
+                          className="hidden"
+                        />
+                      </label>
+
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={rawValue}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setDraft((p) => {
+                              const next = { ...p, [variant.field]: val };
+                              next.logoUrl = next.logoLightUrl || next.logoDarkUrl || '';
+                              return next;
+                            });
+                          }}
+                          placeholder="https://... or upload logo"
+                          className="flex-1 min-w-0 px-2.5 py-1.5 text-[11px] rounded-md bg-slate-50 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D]"
+                        />
+                        <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-[#262D3D] bg-slate-50 dark:bg-[#0D1017] text-[11px] font-medium hover:border-[#EA4B2B] cursor-pointer shrink-0">
+                          <Upload className="w-3 h-3" />
+                          <span>Upload</span>
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp"
+                            onChange={(e) => {
+                              handleImageFile(variant.field, e.target.files?.[0]);
+                              e.target.value = '';
+                            }}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Other Media fields with Show/Hide & Upload */}
             {(
               [
-                {
-                  field: 'logoUrl' as const,
-                  showKey: 'showLogo' as const,
-                  label: 'Header Logo Image (PNG / JPG / WEBP)',
-                  placeholder: 'https://... or upload logo image',
-                },
                 {
                   field: 'faviconUrl' as const,
                   showKey: 'showFavicon' as const,

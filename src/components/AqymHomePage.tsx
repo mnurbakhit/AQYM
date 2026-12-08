@@ -27,7 +27,7 @@ import { AI_MODEL_OPTIONS, NODE_CATALOG } from '../data/nodeCatalog';
 import { WORKFLOW_TEMPLATES } from '../data/starterWorkflows';
 import { useI18n } from '../i18n/I18nContext';
 import { AuthUser, WebsitePlatformSettings } from '../types/workflow';
-import { isSafeBrowserAssetUrl } from '../utils/siteBranding';
+import { isSafeBrowserAssetUrl, resolveThemeLogoUrl } from '../utils/siteBranding';
 import { PlanCheckout } from './PlanCheckout';
 import type { LocalPlanPreview } from '../data/billing';
 
@@ -158,8 +158,7 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
   );
 
   const brandName = websiteSettings?.platformName?.trim() || 'A2U';
-  const showLogo = websiteSettings?.showLogo !== false;
-  const safeLogoUrl = showLogo ? isSafeBrowserAssetUrl(websiteSettings?.logoUrl) : '';
+  const safeLogoUrl = resolveThemeLogoUrl(websiteSettings, darkMode);
   const showHeroImage = websiteSettings?.showHeroImage !== false;
   const heroSrc = isSafeBrowserAssetUrl(websiteSettings?.heroImageUrl) || DEFAULT_HERO_IMAGE;
   const showPipelineImage = websiteSettings?.showPipelineImage !== false;

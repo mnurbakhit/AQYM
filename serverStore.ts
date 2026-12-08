@@ -1500,6 +1500,8 @@ export function updatePlatformSettings(
       platformName: cleanText(w.platformName, nextWebsite.platformName, 60) || 'A2U',
       siteTitle: cleanText(w.siteTitle, nextWebsite.siteTitle, 120) || 'A2U — Visual Workflow Automation',
       logoUrl: cleanImg(w.logoUrl, nextWebsite.logoUrl),
+      logoLightUrl: cleanImg(w.logoLightUrl, nextWebsite.logoLightUrl ?? ''),
+      logoDarkUrl: cleanImg(w.logoDarkUrl, nextWebsite.logoDarkUrl ?? ''),
       faviconUrl: cleanImg(w.faviconUrl, nextWebsite.faviconUrl),
       heroImageUrl: cleanImg(w.heroImageUrl, nextWebsite.heroImageUrl),
       pipelineImageUrl: cleanImg(w.pipelineImageUrl, nextWebsite.pipelineImageUrl),

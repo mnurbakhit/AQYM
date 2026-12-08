@@ -62,6 +62,8 @@ export function defaultWebsiteSettings(): WebsitePlatformSettings {
     platformName: 'A2U',
     siteTitle: 'A2U — Visual Workflow Automation',
     logoUrl: '',
+    logoLightUrl: '',
+    logoDarkUrl: '',
     faviconUrl: '',
     heroImageUrl: '/src/assets/images/aqym_platform_hero_1796588414262.jpg',
     pipelineImageUrl: '/src/assets/images/aqym_cloud_pipeline_1796588415060.jpg',

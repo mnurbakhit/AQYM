@@ -284,7 +284,7 @@ async function callAiModel(args: {
   };
   if (provider === 'openrouter') {
     headers['HTTP-Referer'] = window.location.origin;
-    headers['X-Title'] = 'AQYM Automation';
+    headers['X-Title'] = 'A2U Automation';
   }
 
   const res = await callProxyHttp({
@@ -358,7 +358,7 @@ async function executeSingleNode(
     case 'qpay_checkout':
     case 'hipay_checkout':
     case 'payment_checkout':
-      throw new Error('Usage-plan checkout is available on the AQYM website. Use a merchant Payment node for your workflow.');
+      throw new Error('Usage-plan checkout is available on the A2U website. Use a merchant Payment node for your workflow.');
 
     case 'verify_payment':
     case 'payment_status': {
@@ -691,7 +691,7 @@ ${text}`;
       if (!webhookUrl) {
         throw new Error('Provide a Discord Webhook URL in the node parameters.');
       }
-      const username = String(params.username || 'AQYM Bot');
+      const username = String(params.username || 'A2U Bot');
       const outItems: DataItem[] = [];
 
       for (let i = 0; i < itemsToProcess.length; i++) {
@@ -1127,7 +1127,7 @@ ${text}`;
       const outItems: DataItem[] = [];
       for (let i = 0; i < itemsToProcess.length; i++) {
         const item = itemsToProcess[i];
-        const title = String(resolveExpression(String(params.title || 'AQYM Notification'), item, i, nodeOutputsByName));
+        const title = String(resolveExpression(String(params.title || 'A2U Notification'), item, i, nodeOutputsByName));
         const text = String(resolveExpression(String(params.message || ''), item, i, nodeOutputsByName));
         const themeColor = String(params.themeColor || 'EA4B2B').replace('#', '');
         await callProxyHttp({

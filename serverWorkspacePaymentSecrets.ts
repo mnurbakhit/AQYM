@@ -8,6 +8,11 @@ const folder = fileURLToPath(new URL('./.flowcraft-data/', import.meta.url));
 const keyFile = path.join(folder, 'payment-connections.key');
 
 function encryptionKey(create = false): Buffer {
+  const envRaw = process.env.A2U_ENCRYPTION_KEY?.trim();
+  if (envRaw && !fs.existsSync(keyFile)) {
+    if (/^[a-fA-F0-9]{64}$/.test(envRaw)) return Buffer.from(envRaw, 'hex');
+    return crypto.createHash('sha256').update(envRaw, 'utf8').digest();
+  }
   if (create && !fs.existsSync(keyFile)) {
     fs.mkdirSync(folder, { recursive: true });
     try { fs.writeFileSync(keyFile, crypto.randomBytes(32), { flag: 'wx', mode: 0o600 }); }

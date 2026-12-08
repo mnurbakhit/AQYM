@@ -9,11 +9,13 @@ import type { BillingOrder, BillingReceipt, BillingSettings, Gateway, PaymentMod
 import type { SupportTicket, TicketMessage } from './src/data/support.ts';
 import type {
   SmsVerificationConfig,
+  SupportEmailNotificationConfig,
   SupportTier,
   UsagePlanDefinition,
   WebsitePlatformSettings,
   WorkspaceLanguage,
 } from './src/types/workflow.ts';
+import { defaultSupportEmailConfig } from './serverSupportMailer.ts';
 import { NODE_CATALOG_MAP } from './src/data/nodeCatalog.ts';
 import {
   buildOtpAuthUri,
@@ -134,6 +136,7 @@ export interface PlatformModuleSettings {
   };
   websiteSettings?: WebsitePlatformSettings;
   smsVerification?: SmsVerificationConfig;
+  supportEmailNotification?: SupportEmailNotificationConfig;
   defaultLanguage: AppLocale;
   customPlans?: UsagePlanDefinition[];
   removedPlanIds?: string[];
@@ -338,7 +341,8 @@ function defaultPlatformSettings(): PlatformModuleSettings {
     },
     websiteSettings: defaultWebsiteSettings(),
     smsVerification: defaultSmsVerificationConfig(),
-    defaultLanguage: 'en',
+    supportEmailNotification: defaultSupportEmailConfig(),
+    defaultLanguage: 'mn',
     updatedAt: new Date().toISOString(),
   };
 }
@@ -362,15 +366,45 @@ function ensureStoreLoaded(): PersistedStore {
     if (fs.existsSync(STORE_FILE)) {
       const raw = fs.readFileSync(STORE_FILE, 'utf-8');
       const parsed = JSON.parse(raw) as Partial<PersistedStore>;
+      const migrateBrandText = (val: unknown) =>
+        typeof val === 'string' ? val.replace(/\bAQYM\b/g, 'A2U') : val;
+      const defSettings = defaultPlatformSettings();
+      const rawWebsite = (parsed.platformSettings?.websiteSettings || {}) as Partial<WebsitePlatformSettings>;
+      const migratedWebsite: WebsitePlatformSettings = {
+        ...defaultWebsiteSettings(),
+        ...rawWebsite,
+        platformName: (migrateBrandText(rawWebsite.platformName) as string) || 'A2U',
+        siteTitle: (migrateBrandText(rawWebsite.siteTitle) as string) || 'A2U — Visual Workflow Automation',
+        seoDescription: (migrateBrandText(rawWebsite.seoDescription) as string) || defaultWebsiteSettings().seoDescription,
+        footerText: (migrateBrandText(rawWebsite.footerText) as string) || defaultWebsiteSettings().footerText,
+        aboutSubtitle: (migrateBrandText(rawWebsite.aboutSubtitle) as string) || defaultWebsiteSettings().aboutSubtitle,
+        aboutStory: (migrateBrandText(rawWebsite.aboutStory) as string) || defaultWebsiteSettings().aboutStory,
+      };
+      const rawSms = (parsed.platformSettings?.smsVerification || {}) as Partial<SmsVerificationConfig>;
+      const migratedSms: SmsVerificationConfig = {
+        ...defaultSmsVerificationConfig(),
+        ...rawSms,
+        senderName: (migrateBrandText(rawSms.senderName) as string) || 'A2U',
+      };
+      const migratedDefaultLang = parsed.platformSettings?.defaultLanguage || 'mn';
+      const migratedCustomLanguages = Array.isArray(parsed.platformSettings?.customLanguages)
+        ? parsed.platformSettings!.customLanguages.map((lang) => {
+            if (!lang.translations) return lang;
+            const nextTranslations: Record<string, string> = {};
+            for (const [k, v] of Object.entries(lang.translations)) {
+              nextTranslations[k] = typeof v === 'string' ? v.replace(/\bAQYM\b/g, 'A2U') : v;
+            }
+            return { ...lang, translations: nextTranslations };
+          })
+        : undefined;
       const rawUsers = Array.isArray(parsed.users) ? parsed.users : [];
       const hydratedUsers: StoredUser[] = rawUsers.map((u, idx) => ({
         ...u,
         role: u.role || (idx === 0 ? 'super_admin' : 'member'),
         status: u.status || 'active',
         plan: (u.role || (idx === 0 ? 'super_admin' : 'member')) === 'super_admin' ? undefined : u.plan,
-        preferredLocale: u.preferredLocale || 'en',
+        preferredLocale: u.preferredLocale || migratedDefaultLang,
       }));
-      const defSettings = defaultPlatformSettings();
       storeCache = {
         users: hydratedUsers,
         workspaces:
@@ -380,6 +414,8 @@ function ensureStoreLoaded(): PersistedStore {
         platformSettings: {
           ...defSettings,
           ...(parsed.platformSettings || {}),
+          defaultLanguage: migratedDefaultLang,
+          ...(migratedCustomLanguages ? { customLanguages: migratedCustomLanguages } : {}),
           disabledConnectorTypes: Array.isArray(parsed.platformSettings?.disabledConnectorTypes)
             ? parsed.platformSettings!.disabledConnectorTypes.filter((t): t is string => typeof t === 'string')
             : [],
@@ -387,14 +423,8 @@ function ensureStoreLoaded(): PersistedStore {
             ...defSettings.enabledCategories,
             ...(parsed.platformSettings?.enabledCategories || {}),
           },
-          websiteSettings: {
-            ...defaultWebsiteSettings(),
-            ...(parsed.platformSettings?.websiteSettings || {}),
-          },
-          smsVerification: {
-            ...defaultSmsVerificationConfig(),
-            ...(parsed.platformSettings?.smsVerification || {}),
-          },
+          websiteSettings: migratedWebsite,
+          smsVerification: migratedSms,
         },
         adminAuditLogs: Array.isArray(parsed.adminAuditLogs) ? parsed.adminAuditLogs : [],
         supportTickets: Array.isArray(parsed.supportTickets) ? parsed.supportTickets : [],
@@ -440,7 +470,7 @@ function toPublicUser(user: StoredUser): PublicUser {
     suspendedUntil: isSuspended(user) ? user.suspendedUntil : undefined,
     plan,
     ...(user.role !== 'super_admin' && user.customLimits ? { customLimits: user.customLimits } : {}),
-    preferredLocale: user.preferredLocale || 'en',
+    preferredLocale: user.preferredLocale || 'mn',
     avatarUrl: user.avatarUrl || '',
     phone: user.phone || '',
     phoneVerified: Boolean(user.phoneVerified),
@@ -858,7 +888,7 @@ export function registerUser(
   name: string,
   email: string,
   password: string,
-  preferredLocale: AppLocale = 'en',
+  preferredLocale: AppLocale = 'mn',
   phone?: string,
   phoneVerified = false
 ): { user: PublicUser; token: string } | { error: string; status: number } {
@@ -1095,7 +1125,7 @@ export function beginTwoFactorSetup(
   }
   const user = store.users.find((u) => u.id === userId);
   if (!user) return { error: 'User not found.', status: 404 };
-  const issuer = store.platformSettings.websiteSettings?.platformName || 'AQYM';
+  const issuer = store.platformSettings.websiteSettings?.platformName || 'A2U';
   const secret = generateTotpSecret();
   user.pendingTotpSecretEncrypted = sealUserSecret(secret);
   saveStore();
@@ -1183,6 +1213,23 @@ export function getSmsVerificationAdminState(): SmsVerificationConfig {
           process.env.TWILIO_FROM_PHONE?.trim())
     ),
   };
+}
+
+export function getSupportEmailAdminState(): SupportEmailNotificationConfig {
+  const base =
+    ensureStoreLoaded().platformSettings.supportEmailNotification ?? defaultSupportEmailConfig();
+  return {
+    ...defaultSupportEmailConfig(),
+    ...base,
+    hasSmtpPassword: Boolean(process.env.SUPPORT_SMTP_PASS?.trim()),
+  };
+}
+
+export function getSuperAdminEmails(): string[] {
+  const store = ensureStoreLoaded();
+  return store.users
+    .filter((u) => u.role === 'super_admin' && u.status !== 'suspended' && u.email)
+    .map((u) => u.email.trim().toLowerCase());
 }
 
 export function getPublicPlatformConfig() {
@@ -1450,8 +1497,8 @@ export function updatePlatformSettings(
       : nextWebsite.aboutHighlights;
     nextWebsite = {
       ...nextWebsite,
-      platformName: cleanText(w.platformName, nextWebsite.platformName, 60) || 'AQYM',
-      siteTitle: cleanText(w.siteTitle, nextWebsite.siteTitle, 120) || 'AQYM — Visual Workflow Automation',
+      platformName: cleanText(w.platformName, nextWebsite.platformName, 60) || 'A2U',
+      siteTitle: cleanText(w.siteTitle, nextWebsite.siteTitle, 120) || 'A2U — Visual Workflow Automation',
       logoUrl: cleanImg(w.logoUrl, nextWebsite.logoUrl),
       faviconUrl: cleanImg(w.faviconUrl, nextWebsite.faviconUrl),
       heroImageUrl: cleanImg(w.heroImageUrl, nextWebsite.heroImageUrl),
@@ -1509,6 +1556,48 @@ export function updatePlatformSettings(
     };
   }
 
+  let nextSupportEmail = current.supportEmailNotification ?? defaultSupportEmailConfig();
+  if (patch.supportEmailNotification && typeof patch.supportEmailNotification === 'object') {
+    const se = patch.supportEmailNotification;
+    const rawPort = Number(se.smtpPort);
+    nextSupportEmail = {
+      enabled: typeof se.enabled === 'boolean' ? se.enabled : nextSupportEmail.enabled,
+      recipientEmails:
+        typeof se.recipientEmails === 'string'
+          ? se.recipientEmails.trim().slice(0, 500)
+          : nextSupportEmail.recipientEmails,
+      notifyOnNewTicket:
+        typeof se.notifyOnNewTicket === 'boolean'
+          ? se.notifyOnNewTicket
+          : nextSupportEmail.notifyOnNewTicket,
+      notifyOnCustomerReply:
+        typeof se.notifyOnCustomerReply === 'boolean'
+          ? se.notifyOnCustomerReply
+          : nextSupportEmail.notifyOnCustomerReply,
+      smtpHost:
+        typeof se.smtpHost === 'string'
+          ? se.smtpHost.trim().slice(0, 180)
+          : nextSupportEmail.smtpHost,
+      smtpPort:
+        Number.isFinite(rawPort) && rawPort >= 1 && rawPort <= 65535
+          ? Math.round(rawPort)
+          : nextSupportEmail.smtpPort || 587,
+      smtpSecure: typeof se.smtpSecure === 'boolean' ? se.smtpSecure : nextSupportEmail.smtpSecure,
+      smtpUser:
+        typeof se.smtpUser === 'string'
+          ? se.smtpUser.trim().slice(0, 180)
+          : nextSupportEmail.smtpUser,
+      fromEmail:
+        typeof se.fromEmail === 'string'
+          ? se.fromEmail.trim().slice(0, 180)
+          : nextSupportEmail.fromEmail,
+      fromName:
+        typeof se.fromName === 'string' && se.fromName.trim()
+          ? se.fromName.trim().slice(0, 80)
+          : nextSupportEmail.fromName || 'A2U Support Inbox',
+    };
+  }
+
   const booleanKeys = [
     'registrationEnabled',
     'manualRunsEnabled',
@@ -1535,6 +1624,7 @@ export function updatePlatformSettings(
     disabledConnectorTypes: nextDisabledConnectors,
     websiteSettings: nextWebsite,
     smsVerification: nextSms,
+    supportEmailNotification: nextSupportEmail,
     enabledCategories: {
       ...current.enabledCategories,
       ...(patch.enabledCategories && typeof patch.enabledCategories === 'object'
@@ -1549,6 +1639,7 @@ export function updatePlatformSettings(
   return {
     ...next,
     smsVerification: getSmsVerificationAdminState(),
+    supportEmailNotification: getSupportEmailAdminState(),
   };
 }
 
@@ -1704,6 +1795,7 @@ export function getAdminOverview() {
       ...store.platformSettings,
       websiteSettings: store.platformSettings.websiteSettings ?? defaultWebsiteSettings(),
       smsVerification: getSmsVerificationAdminState(),
+      supportEmailNotification: getSupportEmailAdminState(),
     },
     plans: getUsagePlans(),
     languages: getWorkspaceLanguages(),
@@ -2142,7 +2234,7 @@ async function executeServerNode(
     case 'qpay_checkout':
     case 'hipay_checkout':
     case 'payment_checkout':
-      throw new Error('Usage-plan checkout is available on the AQYM website. Use a merchant Payment node for your workflow.');
+      throw new Error('Usage-plan checkout is available on the A2U website. Use a merchant Payment node for your workflow.');
 
     case 'payment_received':
     case 'test_payment_received':
@@ -2504,7 +2596,7 @@ async function executeServerNode(
       const out: ServerDataItem[] = [];
       for (let i = 0; i < itemsToProcess.length; i++) {
         const item = itemsToProcess[i];
-        const title = String(resolveExpr(String(params.title || 'AQYM Notification'), item, i, byName));
+        const title = String(resolveExpr(String(params.title || 'A2U Notification'), item, i, byName));
         const text = String(resolveExpr(String(params.message || ''), item, i, byName));
         await serverSafeFetch({
           url: webhookUrl,

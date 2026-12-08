@@ -70,7 +70,7 @@ export const LanguageSelector: React.FC<LanguageSelectorProps> = ({
                 <Languages className="w-3.5 h-3.5 text-[#EA4B2B]" />
                 {t('lang.title')}
               </span>
-              <span className="text-[10px] font-mono">{languages.length} languages</span>
+              <span className="text-[10px] font-mono">{languages.length} {t('lang.count')}</span>
             </div>
 
             <div className="max-h-56 overflow-y-auto space-y-0.5">

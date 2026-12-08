@@ -4,6 +4,10 @@ export function setApiSessionToken(token: string | null): void {
   apiSessionToken = token;
 }
 
+export function hasApiSessionToken(): boolean {
+  return Boolean(apiSessionToken);
+}
+
 function isHtmlPayload(text: string, contentType: string): boolean {
   const ct = contentType.toLowerCase();
   if (ct.includes('text/html')) return true;

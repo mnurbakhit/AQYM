@@ -322,7 +322,7 @@ export default function App() {
 
   const handleAuthenticated = async (user: AuthUser, token: string) => {
     const response = await fetch('/api/workspace/state', { headers: { Authorization: `Bearer ${token}` } });
-    if (!response.ok) throw new Error('Could not load your AQYM workspace.');
+    if (!response.ok) throw new Error('Could not load your A2U workspace.');
     const data = await response.json() as {
       workflows: Workflow[];
       credentials: Credential[];
@@ -355,7 +355,7 @@ export default function App() {
     setShowPublicHome(billingAuth || new URLSearchParams(window.location.search).has('checkout'));
     setBillingAuth(false);
     if (user.preferredLocale) setLocale(user.preferredLocale);
-    setRunNotice({ type: 'success', text: `Signed in as ${user.name} · AQYM workspace synced` });
+    setRunNotice({ type: 'success', text: `Signed in as ${user.name} · A2U workspace synced` });
   };
 
   const saveWorkspaceLanguage = async (locale: AppLocale) => {
@@ -767,7 +767,7 @@ export default function App() {
         }
       } catch {
         if (signal?.aborted) return;
-        setRunNotice({ type: 'error', text: 'Could not authorize the run. Try again when AQYM is reachable.' });
+        setRunNotice({ type: 'error', text: 'Could not authorize the run. Try again when A2U is reachable.' });
         return;
       }
     }
@@ -1172,7 +1172,7 @@ export default function App() {
     },
     { id: 'insights', label: t('nav.insights'), icon: <BarChart3 className="w-4 h-4" /> },
     { id: 'credentials', label: t('nav.credentials'), icon: <KeyRound className="w-4 h-4" /> },
-    { id: 'support', label: currentUser?.role === 'super_admin' ? 'Support Inbox' : 'Support', icon: <Headphones className="w-4 h-4" />, badge: newSupportTickets || undefined },
+    { id: 'support', label: currentUser?.role === 'super_admin' ? t('nav.support_inbox') : t('nav.support'), icon: <Headphones className="w-4 h-4" />, badge: newSupportTickets || undefined },
     { id: 'profile', label: t('nav.profile'), icon: <UserCheck className="w-4 h-4" /> },
     ...(currentUser?.role === 'super_admin'
       ? [
@@ -1278,7 +1278,15 @@ export default function App() {
             </button>
           </div>
 
-          {authToken && <AiUsageSidebarCard key={authToken} authToken={authToken} collapsed={sidebarCollapsed} onOpenInsights={() => setSection('insights')} />}
+          {authToken && (
+            <AiUsageSidebarCard
+              key={authToken}
+              authToken={authToken}
+              collapsed={sidebarCollapsed}
+              onOpenInsights={() => setSection('insights')}
+              onOpenCredentials={() => setSection('credentials')}
+            />
+          )}
 
           {/* Nav Links */}
           <nav className="p-2.5 space-y-1">
@@ -1810,6 +1818,7 @@ export default function App() {
             workflowsCount={workflows.length}
             maxWorkflows={userLimits.maxWorkflows}
             onUpgradePlan={() => setSection('insights')}
+            onOpenCredentials={() => setSection('credentials')}
             onOpenGeneratedWorkflow={(wf) => {
               if (userLimits.maxWorkflows > 0 && workflows.length >= userLimits.maxWorkflows) {
                 setRunNotice({

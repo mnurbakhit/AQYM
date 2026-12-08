@@ -34,7 +34,7 @@ export function saveServerEnvironment(updates: ReadonlyMap<string, string>) {
     fs.renameSync(tempFile, envFile);
   } catch {
     try { fs.unlinkSync(tempFile); } catch { /* missing or already renamed */ }
-    throw new BillingError(503, 'Could not update the server .env file. Check that the AQYM server can write to it.');
+    throw new BillingError(503, 'Could not update the server .env file. Check that the A2U server can write to it.');
   }
 
   for (const [key, value] of updates) process.env[key] = value;

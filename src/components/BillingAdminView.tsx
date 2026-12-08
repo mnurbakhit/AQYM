@@ -73,7 +73,7 @@ function GatewaySettings({ gateway, config, status, siteOrigin, onChange }: {
       <div className="space-y-1 text-xs">
         <h3 className="font-semibold">Payment notifications</h3>
         {currency === 'MNT' ? (
-          <p className={mutedClass}>{isPublicPaymentOrigin(siteOrigin) ? 'AQYM supplies a unique callback URL with each invoice.' : 'Live usage-plan checkout requires public HTTPS.'}</p>
+          <p className={mutedClass}>{isPublicPaymentOrigin(siteOrigin) ? 'A2U supplies a unique callback URL with each invoice.' : 'Live usage-plan checkout requires public HTTPS.'}</p>
         ) : (
           <>
             <p className={mutedClass}>{status?.webhookReady ? 'Webhook credentials detected.' : 'Webhook credentials pending.'}</p>
@@ -103,7 +103,7 @@ export function BillingAdminView({ token }: { token: string }) {
     const controller = new AbortController();
     fetch('/api/admin/billing', {
       signal: controller.signal,
-      headers: { Authorization: `Bearer ${token}`, 'X-AQYM-Site-Origin': browserOrigin },
+      headers: { Authorization: `Bearer ${token}`, 'X-A2U-Site-Origin': browserOrigin },
     }).then(async (response) => {
       const next = await response.json();
       if (!response.ok) throw new Error(next.error || 'Could not load gateway settings.');
@@ -136,7 +136,7 @@ export function BillingAdminView({ token }: { token: string }) {
     try {
       const response = await fetch('/api/admin/billing', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'X-AQYM-Site-Origin': browserOrigin },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'X-A2U-Site-Origin': browserOrigin },
         body: JSON.stringify(body),
       });
       const next = await response.json();
@@ -158,7 +158,7 @@ export function BillingAdminView({ token }: { token: string }) {
         <h2 className="flex items-center gap-2 text-base font-semibold"><CreditCard className="h-4 w-4 text-[#EA4B2B]" />Payment gateways</h2>
         {data && (
           <div className="min-w-0 text-xs">
-            <span className="text-slate-500 dark:text-slate-400">AQYM site origin</span>
+            <span className="text-slate-500 dark:text-slate-400">A2U site origin</span>
             <p className="break-all font-medium">{data.settings.siteOrigin}</p>
           </div>
         )}

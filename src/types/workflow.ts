@@ -386,6 +386,23 @@ export interface SmsVerificationConfig {
   hasTwilioCredentials?: boolean;
 }
 
+export interface SupportEmailNotificationConfig {
+  enabled: boolean;
+  recipientEmails: string;
+  notifyOnNewTicket: boolean;
+  notifyOnCustomerReply: boolean;
+  smtpHost: string;
+  smtpPort: number;
+  smtpSecure: boolean;
+  smtpUser: string;
+  fromEmail: string;
+  fromName: string;
+  hasSmtpPassword?: boolean;
+  lastTestedAt?: string;
+  lastDeliveryStatus?: 'ok' | 'error';
+  lastDeliveryError?: string;
+}
+
 export interface PlatformModuleSettings {
   registrationEnabled: boolean;
   manualRunsEnabled?: boolean;
@@ -413,6 +430,7 @@ export interface PlatformModuleSettings {
   };
   websiteSettings?: WebsitePlatformSettings;
   smsVerification?: SmsVerificationConfig;
+  supportEmailNotification?: SupportEmailNotificationConfig;
   supportedLanguages?: WorkspaceLanguage[];
   defaultLanguage: AppLocale;
   customPlans?: UsagePlanDefinition[];

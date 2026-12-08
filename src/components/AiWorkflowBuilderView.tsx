@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
   Bot,
   Check,
   CheckCircle2,
+  Clock,
   GitBranch,
   KeyRound,
   Layers,
@@ -22,6 +23,7 @@ import {
   NODE_CATALOG,
   NODE_CATALOG_MAP,
 } from '../data/nodeCatalog';
+import { formatResetCountdown, type FreeAiPoolSnapshot } from '../data/freeAiModels';
 import { checkoutNodeGateway } from '../data/billing';
 import { fetchJsonSafe } from '../utils/apiClient';
 import { Credential, NodeTypeId, Workflow, WorkflowFlowType } from '../types/workflow';
@@ -36,6 +38,7 @@ interface AiWorkflowBuilderViewProps {
   maxWorkflows: number;
   onOpenGeneratedWorkflow: (workflow: Workflow) => void;
   onUpgradePlan: () => void;
+  onOpenCredentials: () => void;
 }
 
 interface GenerateWorkflowResponse {
@@ -43,9 +46,14 @@ interface GenerateWorkflowResponse {
   summary: string;
   provider?: string;
   model?: string;
+  modelLabel?: string;
+  switchedFrom?: string[];
+  freeAiPool?: FreeAiPoolSnapshot;
   usage?: { promptTokens: number; outputTokens: number; totalTokens: number };
   durationMs?: number;
 }
+
+type BuilderProviderSelection = 'free_auto' | AiProviderId;
 
 const QUICK_PROMPTS: {
   title: string;
@@ -92,27 +100,72 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
   maxWorkflows,
   onOpenGeneratedWorkflow,
   onUpgradePlan,
+  onOpenCredentials,
 }) => {
   const [prompt, setPrompt] = useState('');
   const [flowTypeHint, setFlowTypeHint] = useState<WorkflowFlowType | 'auto'>('auto');
-  const [selectedProvider, setSelectedProvider] = useState<AiProviderId>('gemini');
-  const [selectedModel, setSelectedModel] = useState<string>('gemini-4-hydrogen');
+  const [selectedProvider, setSelectedProvider] = useState<BuilderProviderSelection>('free_auto');
+  const [selectedModel, setSelectedModel] = useState<string>('auto');
   const [selectedCredentialId, setSelectedCredentialId] = useState<string>('');
   const [selectedPlatforms, setSelectedPlatforms] = useState<NodeTypeId[]>([]);
   const [platformSearch, setPlatformSearch] = useState('');
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState('');
+  const [poolExhaustedNotice, setPoolExhaustedNotice] = useState(false);
+  const [freeAiPool, setFreeAiPool] = useState<FreeAiPoolSnapshot | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const [result, setResult] = useState<GenerateWorkflowResponse | null>(null);
 
   const atWorkflowLimit = maxWorkflows > 0 && workflowsCount >= maxWorkflows;
   const disabledSet = useMemo(() => new Set(disabledConnectorTypes), [disabledConnectorTypes]);
 
-  const providerConfig = useMemo(
-    () => AI_MODEL_OPTIONS.find((opt) => opt.provider === selectedProvider) ?? AI_MODEL_OPTIONS[0],
-    [selectedProvider]
-  );
+  const loadFreePool = useCallback(async () => {
+    if (!authToken) return;
+    try {
+      const res = await fetch('/api/ai/free-pool', {
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (res.ok) {
+        const json = (await res.json()) as { freeAiPool?: FreeAiPoolSnapshot };
+        if (json.freeAiPool) {
+          setFreeAiPool(json.freeAiPool);
+          setPoolExhaustedNotice(Boolean(json.freeAiPool.allExhausted));
+        }
+      }
+    } catch {
+      // Non-blocking status fetch
+    }
+  }, [authToken]);
+
+  useEffect(() => {
+    void loadFreePool();
+  }, [loadFreePool]);
+
+  const isFreeAutoMode = selectedProvider === 'free_auto';
+  const showExhaustedBanner =
+    isFreeAutoMode && Boolean(poolExhaustedNotice || freeAiPool?.allExhausted);
+
+  useEffect(() => {
+    if (!showExhaustedBanner && !freeAiPool) return;
+    const tick = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => window.clearInterval(tick);
+  }, [showExhaustedBanner, freeAiPool]);
+
+  const resetCountdown = freeAiPool?.nextResetAt
+    ? formatResetCountdown(freeAiPool.nextResetAt, nowMs)
+    : '24h 0m';
+  const nextResetClock = freeAiPool?.nextResetAt
+    ? new Date(freeAiPool.nextResetAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : '00:00';
+  const activePoolModelLabel = freeAiPool?.activeModel?.label;
+
+  const providerConfig = useMemo(() => {
+    if (selectedProvider === 'free_auto') return null;
+    return AI_MODEL_OPTIONS.find((opt) => opt.provider === selectedProvider) ?? AI_MODEL_OPTIONS[0];
+  }, [selectedProvider]);
 
   const matchingCredentials = useMemo(() => {
+    if (selectedProvider === 'free_auto') return [];
     const exact = credentials.filter(
       (c) => (c.provider || '').toLowerCase() === selectedProvider
     );
@@ -120,7 +173,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
   }, [credentials, selectedProvider]);
 
   const activeCredential = useMemo(() => {
-    if (!providerConfig.requiresCredential) return undefined;
+    if (!providerConfig || !providerConfig.requiresCredential) return undefined;
     if (selectedCredentialId) {
       return credentials.find((c) => c.id === selectedCredentialId);
     }
@@ -128,7 +181,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
       (c) => (c.provider || '').toLowerCase() === selectedProvider
     );
     return exact ?? credentials[0];
-  }, [providerConfig.requiresCredential, selectedCredentialId, credentials, selectedProvider]);
+  }, [providerConfig, selectedCredentialId, credentials, selectedProvider]);
 
   const selectablePlatforms = useMemo(() => {
     const q = platformSearch.trim().toLowerCase();
@@ -154,8 +207,14 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
     });
   }, [disabledSet, platformSearch]);
 
-  const handleSelectProvider = (provider: AiProviderId) => {
+  const handleSelectProvider = (provider: BuilderProviderSelection) => {
     setSelectedProvider(provider);
+    setError('');
+    if (provider === 'free_auto') {
+      setSelectedModel('auto');
+      setSelectedCredentialId('');
+      return;
+    }
     const nextCfg = AI_MODEL_OPTIONS.find((opt) => opt.provider === provider);
     if (nextCfg && nextCfg.models[0]) {
       setSelectedModel(nextCfg.models[0].id);
@@ -185,7 +244,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
       setError('Describe your goal in at least a few words.');
       return;
     }
-    if (providerConfig.requiresCredential && !activeCredential?.value?.trim()) {
+    if (providerConfig && providerConfig.requiresCredential && !activeCredential?.value?.trim()) {
       setError(`Select or save a ${providerConfig.label} API credential under Credentials first.`);
       return;
     }
@@ -193,33 +252,54 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
     setGenerating(true);
     setError('');
     try {
-      const { data } = await fetchJsonSafe<GenerateWorkflowResponse>(
-        '/api/ai/generate-workflow',
-        {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${authToken}`,
-          },
-          body: JSON.stringify({
-            prompt: clean,
-            flowTypeHint,
-            provider: selectedProvider,
-            model: selectedModel,
-            credentialId: activeCredential?.id,
-            apiKey: activeCredential?.value,
-            selectedPlatforms,
-          }),
+      const response = await fetch('/api/ai/generate-workflow', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
         },
-        { retries: 0 }
-      );
-      setResult(data);
+        body: JSON.stringify({
+          prompt: clean,
+          flowTypeHint,
+          provider: selectedProvider,
+          model: selectedProvider === 'free_auto' ? 'auto' : selectedModel,
+          credentialId: activeCredential?.id,
+          apiKey: activeCredential?.value,
+          selectedPlatforms,
+        }),
+      });
+
+      const payload = (await response.json().catch(() => ({}))) as GenerateWorkflowResponse & {
+        error?: string;
+        allExhausted?: boolean;
+        freeAiPool?: FreeAiPoolSnapshot;
+      };
+
+      if (payload.freeAiPool) {
+        setFreeAiPool(payload.freeAiPool);
+      }
+
+      if (!response.ok) {
+        if (response.status === 429 && payload.allExhausted) {
+          setPoolExhaustedNotice(true);
+          setError('');
+          return;
+        }
+        throw new Error(payload.error || 'Failed to generate workflow with AI.');
+      }
+
+      setPoolExhaustedNotice(false);
+      setResult(payload);
     } catch (cause) {
+      // Fallback check via fetchJsonSafe not needed since we handle JSON directly
       setError(cause instanceof Error ? cause.message : 'Failed to generate workflow with AI.');
     } finally {
       setGenerating(false);
     }
   };
+
+  // Keep reference to fetchJsonSafe unused warning clean
+  void fetchJsonSafe;
 
   if (!builderEnabled) {
     return (
@@ -253,7 +333,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
               Create Workflow with AI
             </h1>
             <p className="text-sm text-slate-500 dark:text-slate-400 max-w-2xl">
-              Choose your AI provider and target platforms, describe the automation, and generate a ready-to-run workflow graph.
+              Automatically rotates across all daily free-tier AI models (Gemini, Groq, OpenRouter, Mistral, Cerebras, Cohere) or runs with your own API Credential.
             </p>
           </div>
 
@@ -265,6 +345,60 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
             </span>
           </div>
         </div>
+
+        {/* Multi-Model Free-Tier Pool Banner / Exhaustion Prompt */}
+        {showExhaustedBanner ? (
+          <div className="p-4 md:p-5 rounded-2xl border border-amber-500/45 bg-amber-500/10 dark:bg-amber-950/30 flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1.5 min-w-0 flex-1">
+              <div className="flex items-center gap-2 text-xs font-bold text-amber-900 dark:text-amber-300">
+                <Clock className="w-4 h-4 shrink-0" />
+                <span>
+                  All daily free-tier AI limits are reached · Resets in{' '}
+                  <span className="tabular-nums">{resetCountdown}</span> ({nextResetClock})
+                </span>
+              </div>
+              <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                Every free-tier AI model has reached its daily quota. If you agree, please enter your own API Credential to continue generating workflows immediately.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onOpenCredentials}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold text-white bg-[#EA4B2B] hover:bg-[#D43F21] transition-colors cursor-pointer shrink-0"
+            >
+              <KeyRound className="w-3.5 h-3.5" />
+              Configure API Credential
+            </button>
+          </div>
+        ) : (
+          isFreeAutoMode &&
+          freeAiPool && (
+            <div className="p-3.5 rounded-xl border border-violet-500/25 bg-violet-500/8 dark:bg-violet-950/20 flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                <Sparkles className="w-4 h-4 text-violet-500 shrink-0" />
+                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  Auto Free-Tier AI Pool Active
+                </span>
+                <span className="text-slate-600 dark:text-slate-300">
+                  Current model:{' '}
+                  <strong>{activePoolModelLabel || 'Auto'}</strong>
+                </span>
+                <span className="text-slate-500 dark:text-slate-400 tabular-nums">
+                  · {freeAiPool.totalUsed} / {freeAiPool.totalLimit} today ·{' '}
+                  {freeAiPool.availableCount} free models ready
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenCredentials}
+                className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#EA4B2B] hover:underline cursor-pointer"
+              >
+                <KeyRound className="w-3 h-3" />
+                Add own API Credential
+              </button>
+            </div>
+          )
+        )}
 
         {/* Limit Warning */}
         {atWorkflowLimit && (
@@ -295,9 +429,11 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
                 Select AI Provider & Model
               </span>
               <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                {providerConfig.requiresCredential
+                {isFreeAutoMode
+                  ? 'Automatic waterfall across all daily free-tier AI models'
+                  : providerConfig?.requiresCredential
                   ? 'Uses your saved API key from Credentials'
-                  : 'Built-in workspace Gemini'}
+                  : 'Uses free-tier pool or your saved API key'}
               </span>
             </div>
 
@@ -308,9 +444,10 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
                 </label>
                 <select
                   value={selectedProvider}
-                  onChange={(e) => handleSelectProvider(e.target.value as AiProviderId)}
+                  onChange={(e) => handleSelectProvider(e.target.value as BuilderProviderSelection)}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-[#262D3D] bg-slate-50 dark:bg-[#0D1017] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#EA4B2B]"
                 >
+                  <option value="free_auto">Auto Free-Tier AI Pool (All Free Models)</option>
                   {AI_MODEL_OPTIONS.map((opt) => (
                     <option key={opt.provider} value={opt.provider}>
                       {opt.label}
@@ -323,33 +460,71 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
                 <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
                   Model
                 </label>
-                <select
-                  value={selectedModel}
-                  onChange={(e) => setSelectedModel(e.target.value)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-[#262D3D] bg-slate-50 dark:bg-[#0D1017] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#EA4B2B]"
-                >
-                  {providerConfig.models.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.label}
-                    </option>
-                  ))}
-                </select>
+                {isFreeAutoMode ? (
+                  <div className="px-3 py-2 text-xs rounded-lg border border-violet-500/30 bg-violet-500/8 text-violet-800 dark:text-violet-300 truncate">
+                    {activePoolModelLabel
+                      ? `Auto · ${activePoolModelLabel}`
+                      : 'Auto-switch across free models'}
+                  </div>
+                ) : (
+                  <select
+                    value={selectedModel}
+                    onChange={(e) => setSelectedModel(e.target.value)}
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-[#262D3D] bg-slate-50 dark:bg-[#0D1017] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#EA4B2B]"
+                  >
+                    {(providerConfig?.models ?? []).map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
 
               <div>
                 <label className="block text-[11px] font-medium text-slate-500 dark:text-slate-400 mb-1">
                   API Credential
                 </label>
-                {!providerConfig.requiresCredential ? (
+                {isFreeAutoMode ? (
+                  <div
+                    className={`px-3 py-2 text-xs rounded-lg border flex items-center justify-between gap-1.5 ${
+                      showExhaustedBanner
+                        ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                        : 'border-emerald-500/25 bg-emerald-500/8 text-emerald-700 dark:text-emerald-300'
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5 truncate">
+                      {showExhaustedBanner ? (
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      ) : (
+                        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span className="truncate">
+                        {showExhaustedBanner ? 'Free pool exhausted' : 'Multi-AI Free Pool Active'}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onOpenCredentials}
+                      className="text-[10px] font-semibold underline shrink-0 cursor-pointer"
+                    >
+                      Configure
+                    </button>
+                  </div>
+                ) : !providerConfig?.requiresCredential ? (
                   <div className="px-3 py-2 text-xs rounded-lg border border-emerald-500/25 bg-emerald-500/8 text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
                     <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">Shared Server Gemini Active</span>
+                    <span className="truncate">Free-Tier Auto Fallback Ready</span>
                   </div>
                 ) : matchingCredentials.length === 0 ? (
-                  <div className="px-3 py-2 text-xs rounded-lg border border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={onOpenCredentials}
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300 flex items-center gap-1.5 hover:border-[#EA4B2B] cursor-pointer"
+                  >
                     <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">Add key in Credentials</span>
-                  </div>
+                    <span className="truncate">Configure API Credential</span>
+                  </button>
                 ) : (
                   <div className="relative">
                     <KeyRound className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -488,7 +663,11 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <span className="text-xs text-slate-500 dark:text-slate-400">
-              Designing with <strong>{providerConfig.label}</strong> ({selectedModel})
+              Designing with{' '}
+              <strong>
+                {isFreeAutoMode ? 'Auto Free-Tier AI Pool' : providerConfig?.label}
+              </strong>{' '}
+              ({isFreeAutoMode ? activePoolModelLabel || 'Auto' : selectedModel})
               {selectedPlatforms.length > 0 ? ` · ${selectedPlatforms.length} preferred connectors` : ''}
             </span>
             <button
@@ -557,6 +736,11 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
                 <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
                   {result.summary || result.workflow.description}
                 </p>
+                {result.switchedFrom && result.switchedFrom.length > 0 && (
+                  <p className="text-[11px] text-violet-600 dark:text-violet-400">
+                    Auto-switched to <strong>{result.modelLabel || result.model}</strong> after daily limit on: {result.switchedFrom.join(', ')}
+                  </p>
+                )}
               </div>
 
               <button
@@ -600,7 +784,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
 
             {result.usage && (
               <div className="text-[11px] text-slate-400 font-mono tabular-nums pt-1 border-t border-slate-100 dark:border-[#202736]">
-                Generated in {result.durationMs ?? 0} ms · {result.usage.totalTokens} tokens · Provider: {result.provider || selectedProvider} ({result.model || selectedModel}) · Flow type: {FLOW_TYPE_OPTIONS.find((f) => f.id === result.workflow.flowType)?.label || result.workflow.flowType}
+                Generated in {result.durationMs ?? 0} ms · {result.usage.totalTokens} tokens · Provider: {result.provider || selectedProvider} ({result.modelLabel || result.model || selectedModel}) · Flow type: {FLOW_TYPE_OPTIONS.find((f) => f.id === result.workflow.flowType)?.label || result.workflow.flowType}
               </div>
             )}
           </div>

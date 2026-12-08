@@ -774,7 +774,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
           position: { x: 1200, y: 150 },
           parameters: {
             webhookUrl: '',
-            username: 'AQYM Digest',
+            username: 'A2U Digest',
             content: '{{ $json.digest }}',
           },
         },

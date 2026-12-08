@@ -24,7 +24,7 @@ const CUSTOM_DOCS: Partial<Record<NodeTypeId, NodeDocumentation>> = {
   },
   webhook: {
     title: 'Webhook Trigger Guide',
-    overview: 'Exposes a live HTTP endpoint on AQYM that triggers your workflow whenever external services send requests.',
+    overview: 'Exposes a live HTTP endpoint on A2U that triggers your workflow whenever external services send requests.',
     steps: [
       'Set a unique Hook Path Slug and choose POST or GET.',
       'Copy the Live Webhook URL and configure it inside your external app or payment provider.',
@@ -159,7 +159,7 @@ const CUSTOM_DOCS: Partial<Record<NodeTypeId, NodeDocumentation>> = {
   },
   payment_status: {
     title: 'Payment Status Guide',
-    overview: 'Reads the latest saved status and metadata for an AQYM checkout or workflow payment receipt.',
+    overview: 'Reads the latest saved status and metadata for an A2U checkout or workflow payment receipt.',
     steps: [
       'Enter or bind Checkout Order ID ({{ $json.checkout.id }}).',
       'Inspect output fields including status, gateway, mode, and amount.',

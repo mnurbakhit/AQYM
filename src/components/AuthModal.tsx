@@ -59,7 +59,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [hasSuperAdmin, setHasSuperAdmin] = useState<boolean | null>(null);
   const [registrationEnabled, setRegistrationEnabled] = useState(true);
   const [smsConfig, setSmsConfig] = useState<SmsVerificationConfig | null>(null);
-  const [platformName, setPlatformName] = useState('AQYM');
+  const [platformName, setPlatformName] = useState('A2U');
 
   useEffect(() => {
     if (isOpen) {

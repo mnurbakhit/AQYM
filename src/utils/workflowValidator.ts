@@ -71,7 +71,7 @@ export function validateWorkflowIssues(
 
     if (paymentWebhook && node.type === 'webhook' && String(params.paymentWebhookSecret ?? '').length < 24) {
       issues.push({ id: `payment_webhook_${node.id}`, severity: 'error', source: 'validation', nodeId: node.id, nodeName: node.name,
-        message: 'Generate an X-AQYM-Webhook-Secret in the Webhook node before publishing a payment workflow.' });
+        message: 'Generate an X-A2U-Webhook-Secret in the Webhook node before publishing a payment workflow.' });
     }
 
     if (node.type === 'payment_checkout' || checkoutNodeGateway(node.type)) {

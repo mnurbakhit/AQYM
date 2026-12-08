@@ -40,6 +40,8 @@ import {
   getOrCreateWorkspace,
   getPlatformSettings,
   getSmsVerificationAdminState,
+  getSuperAdminEmails,
+  getSupportEmailAdminState,
   getWorkspaceLanguages,
   markPhoneVerifiedForUser,
   saveUsagePlan,
@@ -79,6 +81,16 @@ import {
   verifyAuthChallengeToken,
   verifySmsVerificationOtp,
 } from './serverSecurity.ts';
+import {
+  FreeAiPoolExhaustedError,
+  getFreeAiPoolSnapshot,
+  runFreeTierAiWithFallback,
+} from './serverFreeAiPool.ts';
+import {
+  dispatchSupportInboxEmail,
+  sendTestSupportEmail,
+} from './serverSupportMailer.ts';
+import { getEncryptionStatus } from './serverCrypto.ts';
 import { UsagePlanId } from './src/data/usagePlans.ts';
 
 dotenv.config();
@@ -213,7 +225,7 @@ async function generateContentWithRetry(
 function translateLabels(ai: GoogleGenAI, targetName: string, entries: { key: string; text: string }[]) {
   return generateContentWithRetry(ai, {
     model: 'gemini-3.1-flash-lite',
-    contents: `Translate every item in this JSON array into ${targetName}. Preserve product names ("AQYM", "Telegram", "Slack", "HubSpot", "GitHub", "Gemini") and template variables like {{ $json.name }} unchanged.\n${JSON.stringify(
+    contents: `Translate every item in this JSON array into ${targetName}. Preserve product names ("A2U", "Telegram", "Slack", "HubSpot", "GitHub", "Gemini") and template variables like {{ $json.name }} unchanged.\n${JSON.stringify(
       entries
     )}`,
     config: {
@@ -287,7 +299,24 @@ function isBlockedHostname(hostname: string): boolean {
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
+
+  // Security headers compatible with preview & strict VPS production mode
+  app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('X-DNS-Prefetch-Control', 'off');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    if (process.env.A2U_STRICT_SECURITY_HEADERS === 'true') {
+      res.setHeader('X-Frame-Options', 'DENY');
+      if (req.secure || req.get('x-forwarded-proto') === 'https') {
+        res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
+      }
+    }
+    next();
+  });
 
   const billingRoute = (handler: (req: express.Request, res: express.Response) => unknown): express.RequestHandler =>
     (req, res, next) => { Promise.resolve().then(() => handler(req, res)).catch(next); };
@@ -302,7 +331,27 @@ async function startServer() {
   app.use(express.urlencoded({ extended: true, limit: '16mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true });
+    const mem = process.memoryUsage();
+    res.json({
+      ok: true,
+      service: 'a2u',
+      uptimeSeconds: Math.round(process.uptime()),
+      nodeVersion: process.version,
+      rssMb: Math.round(mem.rss / 1024 / 1024),
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  app.get('/api/ready', (_req, res) => {
+    const encryption = getEncryptionStatus();
+    res.json({
+      ready: true,
+      service: 'a2u',
+      encryption,
+      postgresConfigured: Boolean(process.env.DATABASE_URL?.trim()),
+      redisConfigured: Boolean(process.env.REDIS_URL?.trim()),
+      timestamp: new Date().toISOString(),
+    });
   });
 
   type AuthenticatedRequest = express.Request & { authUser?: PublicUser };
@@ -399,12 +448,12 @@ async function startServer() {
   }));
 
   app.get('/api/admin/billing', requireAuth, requireSuperAdmin, (req, res) =>
-    res.json(billingConfiguration(req.get('X-AQYM-Site-Origin'))));
+    res.json(billingConfiguration(req.get('X-A2U-Site-Origin') ?? req.get('X-AQYM-Site-Origin'))));
   app.put('/api/admin/billing/credentials/:gateway/:mode', requireAuth, requireSuperAdmin, billingRoute((req, res) => {
     if (!req.is('application/json')) { res.status(415).json({ error: 'Send credential updates as JSON.' }); return; }
     const { gateway, mode } = req.params;
     const actor = (req as AuthenticatedRequest).authUser!;
-    const origin = req.get('X-AQYM-Site-Origin');
+    const origin = req.get('X-A2U-Site-Origin') ?? req.get('X-AQYM-Site-Origin');
     const makeActive = req.body?.makeActive === true;
     const values = makeActive ? req.body.values : req.body;
     const saved = updatePaymentCredentials(gateway, mode, values, makeActive);
@@ -478,6 +527,64 @@ async function startServer() {
     });
 
     res.json({ smsVerification: updated.smsVerification, settings: updated });
+  }));
+
+  app.get('/api/admin/support-email', requireAuth, requireSuperAdmin, (_req, res) => {
+    res.json({ supportEmailNotification: getSupportEmailAdminState() });
+  });
+
+  app.put('/api/admin/support-email', requireAuth, requireSuperAdmin, billingRoute((req, res) => {
+    if (!req.is('application/json')) {
+      res.status(415).json({ error: 'Send support email configuration as JSON.' });
+      return;
+    }
+    const actor = (req as AuthenticatedRequest).authUser!;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const envUpdates = new Map<string, string>();
+    if (typeof body.smtpPassword === 'string' && body.smtpPassword.trim()) {
+      const pw = body.smtpPassword.trim();
+      if (/[\r\n]/.test(pw) || pw.length > 256) {
+        res.status(400).json({ error: 'Invalid SMTP password format.' });
+        return;
+      }
+      envUpdates.set('SUPPORT_SMTP_PASS', pw);
+    }
+    if (envUpdates.size > 0) {
+      saveServerEnvironment(envUpdates);
+    }
+    const prev = getSupportEmailAdminState();
+    const updated = updatePlatformSettings(actor.email, {
+      supportEmailNotification: {
+        enabled: typeof body.enabled === 'boolean' ? body.enabled : prev.enabled,
+        recipientEmails: typeof body.recipientEmails === 'string' ? body.recipientEmails : prev.recipientEmails,
+        notifyOnNewTicket:
+          typeof body.notifyOnNewTicket === 'boolean' ? body.notifyOnNewTicket : prev.notifyOnNewTicket,
+        notifyOnCustomerReply:
+          typeof body.notifyOnCustomerReply === 'boolean' ? body.notifyOnCustomerReply : prev.notifyOnCustomerReply,
+        smtpHost: typeof body.smtpHost === 'string' ? body.smtpHost : prev.smtpHost,
+        smtpPort: body.smtpPort !== undefined ? Number(body.smtpPort) : prev.smtpPort,
+        smtpSecure: typeof body.smtpSecure === 'boolean' ? body.smtpSecure : prev.smtpSecure,
+        smtpUser: typeof body.smtpUser === 'string' ? body.smtpUser : prev.smtpUser,
+        fromEmail: typeof body.fromEmail === 'string' ? body.fromEmail : prev.fromEmail,
+        fromName: typeof body.fromName === 'string' ? body.fromName : prev.fromName,
+      },
+    });
+    res.json({
+      supportEmailNotification: updated.supportEmailNotification,
+      settings: updated,
+    });
+  }));
+
+  app.post('/api/admin/support-email/test', requireAuth, requireSuperAdmin, billingRoute(async (req, res) => {
+    const actor = (req as AuthenticatedRequest).authUser!;
+    const cfg = getSupportEmailAdminState();
+    const platformName = getPlatformSettings().websiteSettings?.platformName || 'A2U';
+    const result = await sendTestSupportEmail(cfg, actor.email, platformName);
+    if (!result.ok) {
+      res.status(400).json({ error: result.error || 'Could not send test email.' });
+      return;
+    }
+    res.json({ ok: true, sentTo: result.sentTo });
   }));
 
   app.get('/api/platform/public', (_req, res) => {
@@ -1066,17 +1173,46 @@ async function startServer() {
   });
 
   app.post('/api/support/tickets', requireAuth, (req, res) => {
-    const result = createSupportTicket((req as AuthenticatedRequest).authUser!, req.body?.subject, req.body?.message);
+    const actor = (req as AuthenticatedRequest).authUser!;
+    const result = createSupportTicket(actor, req.body?.subject, req.body?.message);
     if ('error' in result) { res.status(result.status!).json({ error: result.error }); return; }
     res.status(201).json(result.ticket);
     notifySupport(result.ticket.ownerId);
+    const supportEmailCfg = getSupportEmailAdminState();
+    if (supportEmailCfg.enabled && actor.role !== 'super_admin') {
+      void dispatchSupportInboxEmail({
+        config: supportEmailCfg,
+        fallbackAdminEmails: getSuperAdminEmails(),
+        eventType: 'new_ticket',
+        ticket: result.ticket,
+        latestMessage: String(req.body?.message || ''),
+        senderName: actor.name,
+        senderEmail: actor.email,
+        platformName: getPlatformSettings().websiteSettings?.platformName || 'A2U',
+      });
+    }
   });
 
   app.patch('/api/support/tickets/:id', requireAuth, (req, res) => {
-    const result = updateSupportTicket((req as AuthenticatedRequest).authUser!, req.params.id, req.body ?? {});
+    const actor = (req as AuthenticatedRequest).authUser!;
+    const result = updateSupportTicket(actor, req.params.id, req.body ?? {});
     if ('error' in result) { res.status(result.status!).json({ error: result.error }); return; }
     res.json(result.ticket);
     notifySupport(result.ticket.ownerId);
+    const replyText = typeof req.body?.message === 'string' ? req.body.message.trim() : '';
+    const supportEmailCfg = getSupportEmailAdminState();
+    if (replyText && supportEmailCfg.enabled && actor.role !== 'super_admin') {
+      void dispatchSupportInboxEmail({
+        config: supportEmailCfg,
+        fallbackAdminEmails: getSuperAdminEmails(),
+        eventType: 'customer_reply',
+        ticket: result.ticket,
+        latestMessage: replyText,
+        senderName: actor.name,
+        senderEmail: actor.email,
+        platformName: getPlatformSettings().websiteSettings?.platformName || 'A2U',
+      });
+    }
   });
 
   app.get('/api/insights/summary', requireAuth, (req, res) => {
@@ -1116,8 +1252,18 @@ async function startServer() {
 
   app.get('/api/workspace/usage', requireAuth, (req, res) => {
     const user = (req as AuthenticatedRequest).authUser!;
-    const { usage, limits } = checkAiQuota(user.id);
-    res.json({ usage, limits });
+    const { allowed, usage, limits } = checkAiQuota(user.id);
+    const ws = getOrCreateWorkspace(user.id);
+    const freeAiPool = getFreeAiPoolSnapshot(user.id, allowed, ws.credentials);
+    res.json({ usage, limits, freeAiPool });
+  });
+
+  app.get('/api/ai/free-pool', requireAuth, (req, res) => {
+    const user = (req as AuthenticatedRequest).authUser!;
+    const { allowed, usage, limits } = checkAiQuota(user.id);
+    const ws = getOrCreateWorkspace(user.id);
+    const freeAiPool = getFreeAiPoolSnapshot(user.id, allowed, ws.credentials);
+    res.json({ usage, limits, freeAiPool });
   });
 
   app.post('/api/workspace/usage/execution', requireAuth, (req, res) => {
@@ -1190,25 +1336,13 @@ async function startServer() {
     res.json({ logs });
   });
 
-  // Server-side Gemini AI generation route for workflow AI nodes
+  // Server-side Free-Tier Multi-Model AI generation route with automatic waterfall failover
   app.post('/api/ai/gemini', requireAuth, async (req, res) => {
     const startedAt = Date.now();
     try {
-      const optionalUser = getOptionalAuthUser(req);
-      if (optionalUser) {
-        const aiQuota = checkAiQuota(optionalUser.id);
-        if (!aiQuota.allowed) {
-          res.status(429).json({ error: aiQuota.reason });
-          return;
-        }
-      }
-      const ai = getGeminiClient();
-      if (!ai) {
-        res.status(503).json({
-          error: 'Shared Gemini is unavailable. Ask a Super Admin to add the server key under Credentials → Shared Gemini.',
-        });
-        return;
-      }
+      const user = (req as AuthenticatedRequest).authUser!;
+      const aiQuota = checkAiQuota(user.id);
+      const ws = getOrCreateWorkspace(user.id);
 
       const {
         model = 'gemini-4-hydrogen',
@@ -1222,51 +1356,50 @@ async function startServer() {
         return;
       }
 
-      const allowedModels = new Set(['gemini-4-hydrogen', 'gemini-3.1-flash-lite']);
-      const selectedModel = allowedModels.has(String(model))
-        ? String(model)
-        : 'gemini-4-hydrogen';
-
-      const config: Record<string, unknown> = {};
-      if (typeof systemInstruction === 'string' && systemInstruction.trim()) {
-        config.systemInstruction = systemInstruction.trim();
-      }
-      if (responseMimeType === 'application/json') {
-        config.responseMimeType = 'application/json';
-      }
-
-      const response = await generateContentWithRetry(ai, {
-        model: selectedModel,
-        contents: prompt.trim(),
-        ...(Object.keys(config).length > 0 ? { config } : {}),
+      const waterfall = await runFreeTierAiWithFallback({
+        userId: user.id,
+        prompt: prompt.trim(),
+        systemInstruction: typeof systemInstruction === 'string' ? systemInstruction.trim() : undefined,
+        responseMimeType: responseMimeType === 'application/json' ? 'application/json' : 'text/plain',
+        preferredModelId: typeof model === 'string' && model.trim() ? model.trim() : undefined,
+        planQuotaAllowed: aiQuota.allowed,
+        userCredentials: ws.credentials,
       });
 
-      const text = (response.text ?? '').trim();
       let parsedJson: unknown = undefined;
       if (responseMimeType === 'application/json') {
-        parsedJson = safeParseAiJson<unknown>(text, undefined);
+        parsedJson = safeParseAiJson<unknown>(waterfall.text, undefined);
       }
 
-      const usageMeta = response.usageMetadata;
-      const usage = {
-        promptTokens: usageMeta?.promptTokenCount ?? 0,
-        outputTokens: usageMeta?.candidatesTokenCount ?? 0,
-        totalTokens: usageMeta?.totalTokenCount ?? ((usageMeta?.promptTokenCount ?? 0) + (usageMeta?.candidatesTokenCount ?? 0)),
-      };
-      if (optionalUser) {
-        recordServerAiUsage(optionalUser.id, usage.totalTokens);
-      }
+      recordServerAiUsage(user.id, waterfall.usage.totalTokens);
 
       res.json({
-        model: selectedModel,
-        text,
+        provider: waterfall.provider,
+        model: waterfall.model,
+        modelLabel: waterfall.modelLabel,
+        switchedFrom: waterfall.switchedFrom,
+        text: waterfall.text,
         parsedJson,
-        usage,
+        usage: waterfall.usage,
+        freeAiPool: waterfall.poolStatus,
         durationMs: Date.now() - startedAt,
       });
     } catch (err) {
       const durationMs = Date.now() - startedAt;
-      const { status, message } = extractGeminiError(err, 'Gemini API call failed');
+      if (err instanceof FreeAiPoolExhaustedError) {
+        res.status(429).json({
+          error: err.message,
+          code: err.code,
+          allExhausted: true,
+          promptAddCredential: true,
+          nextResetAt: err.poolStatus.nextResetAt,
+          resetInSeconds: err.poolStatus.resetInSeconds,
+          freeAiPool: err.poolStatus,
+          durationMs,
+        });
+        return;
+      }
+      const { status, message } = extractGeminiError(err, 'AI generation failed');
       res.status(status).json({ error: message, durationMs });
     }
   });
@@ -1282,20 +1415,8 @@ async function startServer() {
         return;
       }
       const optionalUser = getOptionalAuthUser(req);
-      if (optionalUser) {
-        const aiQuota = checkAiQuota(optionalUser.id);
-        if (!aiQuota.allowed) {
-          res.status(429).json({ error: aiQuota.reason });
-          return;
-        }
-      }
-      const ai = getGeminiClient();
-      if (!ai) {
-        res.status(503).json({
-          error: 'Shared Gemini is unavailable. Ask a Super Admin to add the server key under Credentials → Shared Gemini.',
-        });
-        return;
-      }
+      const aiQuota = optionalUser ? checkAiQuota(optionalUser.id) : { allowed: true };
+      const userCredentials = optionalUser ? getOrCreateWorkspace(optionalUser.id).credentials : [];
 
       const {
         model = 'gemini-4-hydrogen',
@@ -1316,7 +1437,7 @@ async function startServer() {
       const allowedModels = new Set(['gemini-4-hydrogen', 'gemini-3.1-flash-lite']);
       const selectedModel = allowedModels.has(String(model))
         ? String(model)
-        : 'gemini-4-hydrogen';
+        : undefined;
 
       const cleanQuestion = typeof userQuestion === 'string' ? userQuestion.trim() : '';
       const cleanHistory = Array.isArray(previousHistory)
@@ -1346,7 +1467,7 @@ async function startServer() {
       };
 
       const systemInstruction = [
-        'You are the Flowcraft Workflow Error Fixer.',
+        'You are the A2U Workflow Error Fixer.',
         'Analyze workflow node configurations, JavaScript code nodes, {{ $json.* }} template expressions, HTTP URLs/methods, trigger presence, and runtime errors.',
         'If userQuestion is provided, answer the user directly in "answer" (e.g. explaining WHY the error happened, referencing exact node names/parameters/data shapes, or explaining your fix), AND provide an updated automatic fix in nodeFixes/addTriggerType/connectEdge whenever a code or config change can resolve or improve it.',
         'Return a concrete JSON object:',
@@ -1357,72 +1478,75 @@ async function startServer() {
         '- nodeFixes: array of patches for existing nodes where parametersJson is a valid JSON string containing ONLY the parameter keys to update.',
         '  * For code nodes, set parametersJson with {"jsCode": "..."}. Remember code runs with (items, $input, $json) and must return an array of { json: {...} } objects.',
         '  * For http_request nodes with missing/invalid URL, provide a valid https:// URL or fix headers/method.',
-        '  * For AI nodes (ai_text, ai_classifier, ai_extractor), ensure provider is gemini and model is gemini-4-hydrogen or gemini-3.1-flash-lite if credentials are missing, and ensure prompt is non-empty.',
+        '  * For AI nodes (ai_text, ai_classifier, ai_extractor), ensure prompt is non-empty and model is valid.',
         '  * If a required credential is missing for an external third-party API (Stripe, SendGrid, Slack, etc.), set canAutoFix false unless a safe placeholder/fix applies, and explain which credential needs to be connected.',
         '- addTriggerType: if the workflow has no trigger node and needs one, set to "manual_trigger", "webhook", or "schedule"; otherwise empty string.',
         '- connectEdge: optional { sourceId, sourceHandle, targetId, targetHandle } if two nodes are disconnected and should be wired.',
       ].join('\n');
 
-      const response = await generateContentWithRetry(ai, {
-        model: selectedModel,
-        contents: cleanQuestion
-          ? `Answer the user question ("${cleanQuestion}") and provide any applicable workflow fix:\n${JSON.stringify(promptPayload, null, 2)}`
-          : `Diagnose and fix these workflow issues:\n${JSON.stringify(promptPayload, null, 2)}`,
-        config: {
-          systemInstruction,
-          responseMimeType: 'application/json',
-          responseSchema: {
+      const fixResponseSchema = {
+        type: Type.OBJECT,
+        properties: {
+          answer: {
+            type: Type.STRING,
+            description: 'Direct explanation answering why the issue occurred or addressing the user question.',
+          },
+          diagnosis: {
+            type: Type.STRING,
+            description: 'Plain-language root cause explanation.',
+          },
+          fixSummary: {
+            type: Type.STRING,
+            description: 'Concise summary of the applied patch.',
+          },
+          canAutoFix: {
+            type: Type.BOOLEAN,
+            description: 'Whether an automated patch is available.',
+          },
+          nodeFixes: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                nodeId: { type: Type.STRING },
+                newName: { type: Type.STRING },
+                disabled: { type: Type.BOOLEAN },
+                parametersJson: {
+                  type: Type.STRING,
+                  description: 'JSON string of parameter keys to merge into node.parameters.',
+                },
+              },
+              required: ['nodeId', 'parametersJson'],
+            },
+          },
+          addTriggerType: {
+            type: Type.STRING,
+            description: 'Optional trigger node type: manual_trigger, webhook, or schedule.',
+          },
+          connectEdge: {
             type: Type.OBJECT,
             properties: {
-              answer: {
-                type: Type.STRING,
-                description: 'Direct explanation answering why the issue occurred or addressing the user question.',
-              },
-              diagnosis: {
-                type: Type.STRING,
-                description: 'Plain-language root cause explanation.',
-              },
-              fixSummary: {
-                type: Type.STRING,
-                description: 'Concise summary of the applied patch.',
-              },
-              canAutoFix: {
-                type: Type.BOOLEAN,
-                description: 'Whether an automated patch is available.',
-              },
-              nodeFixes: {
-                type: Type.ARRAY,
-                items: {
-                  type: Type.OBJECT,
-                  properties: {
-                    nodeId: { type: Type.STRING },
-                    newName: { type: Type.STRING },
-                    disabled: { type: Type.BOOLEAN },
-                    parametersJson: {
-                      type: Type.STRING,
-                      description: 'JSON string of parameter keys to merge into node.parameters.',
-                    },
-                  },
-                  required: ['nodeId', 'parametersJson'],
-                },
-              },
-              addTriggerType: {
-                type: Type.STRING,
-                description: 'Optional trigger node type: manual_trigger, webhook, or schedule.',
-              },
-              connectEdge: {
-                type: Type.OBJECT,
-                properties: {
-                  sourceId: { type: Type.STRING },
-                  sourceHandle: { type: Type.STRING },
-                  targetId: { type: Type.STRING },
-                  targetHandle: { type: Type.STRING },
-                },
-              },
+              sourceId: { type: Type.STRING },
+              sourceHandle: { type: Type.STRING },
+              targetId: { type: Type.STRING },
+              targetHandle: { type: Type.STRING },
             },
-            required: ['answer', 'diagnosis', 'fixSummary', 'canAutoFix', 'nodeFixes'],
           },
         },
+        required: ['answer', 'diagnosis', 'fixSummary', 'canAutoFix', 'nodeFixes'],
+      };
+
+      const waterfall = await runFreeTierAiWithFallback({
+        userId: optionalUser?.id ?? 'anonymous',
+        prompt: cleanQuestion
+          ? `Answer the user question ("${cleanQuestion}") and provide any applicable workflow fix:\n${JSON.stringify(promptPayload, null, 2)}`
+          : `Diagnose and fix these workflow issues:\n${JSON.stringify(promptPayload, null, 2)}`,
+        systemInstruction,
+        responseMimeType: 'application/json',
+        geminiResponseSchema: fixResponseSchema,
+        preferredModelId: selectedModel,
+        planQuotaAllowed: aiQuota.allowed,
+        userCredentials,
       });
 
       const parsed = safeParseAiJson<{
@@ -1443,7 +1567,7 @@ async function startServer() {
           targetId?: string;
           targetHandle?: string;
         };
-      }>(response.text ?? '{}', {});
+      }>(waterfall.text ?? '{}', {});
 
       const normalizedFixes = (parsed.nodeFixes || []).map((nf) => {
         let parametersPatch: Record<string, unknown> = {};
@@ -1465,18 +1589,17 @@ async function startServer() {
         };
       });
 
-      const usageMeta = response.usageMetadata;
-      const usage = {
-        promptTokens: usageMeta?.promptTokenCount ?? 0,
-        outputTokens: usageMeta?.candidatesTokenCount ?? 0,
-        totalTokens: usageMeta?.totalTokenCount ?? ((usageMeta?.promptTokenCount ?? 0) + (usageMeta?.candidatesTokenCount ?? 0)),
-      };
+      const usage = waterfall.usage;
       if (optionalUser) {
         recordServerAiUsage(optionalUser.id, usage.totalTokens);
       }
 
       res.json({
-        model: selectedModel,
+        model: waterfall.modelId,
+        modelLabel: waterfall.modelLabel,
+        provider: waterfall.provider,
+        switchedFrom: waterfall.switchedFrom,
+        freeAiPool: waterfall.poolStatus,
         fix: {
           answer: parsed.answer || parsed.diagnosis || 'Analysis completed.',
           diagnosis: parsed.diagnosis || 'Analysis completed.',
@@ -1491,6 +1614,18 @@ async function startServer() {
       });
     } catch (err) {
       const durationMs = Date.now() - startedAt;
+      if (err instanceof FreeAiPoolExhaustedError) {
+        res.status(429).json({
+          error: err.message,
+          allExhausted: true,
+          promptAddCredential: true,
+          nextResetAt: err.poolStatus.nextResetAt,
+          resetInSeconds: err.poolStatus.resetInSeconds,
+          freeAiPool: err.poolStatus,
+          durationMs,
+        });
+        return;
+      }
       const { status, message } = extractGeminiError(err, 'AI error analysis failed');
       res.status(status).json({ error: message, durationMs });
     }
@@ -1548,7 +1683,7 @@ async function startServer() {
       const cleanSelectedPlatforms = selectedPlatforms.filter((t) => allowedCatalogTypes.has(t as NodeTypeId));
 
       const systemInstruction = [
-        'You are the AQYM AI Workflow Architect.',
+        'You are the A2U AI Workflow Architect.',
         'Convert the user request into a ready-to-run node-based workflow using ONLY node types from the provided catalog.',
         'Return pure JSON strictly matching the object shape: {"name":string,"description":string,"flowType":string,"summary":string,"nodes":[{"id":string,"type":string,"name":string,"parametersJson":string}],"edges":[{"sourceId":string,"sourceHandle":string,"targetId":string,"targetHandle":string}]}.',
         'Always include exactly one trigger node first (e.g., webhook, schedule, manual_trigger, payment_received) unless building a reusable sub_workflow.',
@@ -1569,65 +1704,102 @@ async function startServer() {
 
       let rawResponseText = '{}';
       let usage = { promptTokens: 0, outputTokens: 0, totalTokens: 0 };
+      let resolvedProvider = provider;
+      let resolvedModel = model;
+      let resolvedModelLabel = model;
+      let switchedFrom: string[] = [];
+      let freeAiPoolSnapshot = undefined;
 
-      if (provider === 'gemini') {
+      const ws = getOrCreateWorkspace(user.id);
+      const savedCred = ws.credentials.find((c) => c.id === credentialId);
+      const explicitApiKey = savedCred?.value?.trim() || fallbackApiKey;
+
+      const workflowResponseSchema = {
+        type: Type.OBJECT,
+        properties: {
+          name: { type: Type.STRING },
+          description: { type: Type.STRING },
+          flowType: { type: Type.STRING },
+          summary: { type: Type.STRING },
+          nodes: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                id: { type: Type.STRING },
+                type: { type: Type.STRING },
+                name: { type: Type.STRING },
+                parametersJson: { type: Type.STRING },
+              },
+              required: ['id', 'type', 'name', 'parametersJson'],
+            },
+          },
+          edges: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                sourceId: { type: Type.STRING },
+                sourceHandle: { type: Type.STRING },
+                targetId: { type: Type.STRING },
+                targetHandle: { type: Type.STRING },
+              },
+              required: ['sourceId', 'sourceHandle', 'targetId', 'targetHandle'],
+            },
+          },
+        },
+        required: ['name', 'description', 'flowType', 'summary', 'nodes', 'edges'],
+      };
+
+      if (provider === 'free_auto' || (provider === 'gemini' && !explicitApiKey)) {
         const aiQuota = checkAiQuota(user.id);
-        if (!aiQuota.allowed) {
-          res.status(429).json({ error: aiQuota.reason });
-          return;
-        }
-        const ai = getGeminiClient();
-        if (!ai) {
-          res.status(503).json({
-            error: 'Shared Gemini is unavailable. Ask a Super Admin to add the server key under Credentials → Shared Gemini.',
+        try {
+          const waterfall = await runFreeTierAiWithFallback({
+            userId: user.id,
+            prompt: userContents,
+            systemInstruction,
+            responseMimeType: 'application/json',
+            geminiResponseSchema: workflowResponseSchema,
+            preferredModelId: provider === 'gemini' ? model : undefined,
+            planQuotaAllowed: aiQuota.allowed,
+            userCredentials: ws.credentials,
           });
-          return;
+          rawResponseText = waterfall.text || '{}';
+          usage = waterfall.usage;
+          resolvedProvider = waterfall.provider;
+          resolvedModel = waterfall.model;
+          resolvedModelLabel = waterfall.modelLabel;
+          switchedFrom = waterfall.switchedFrom;
+          freeAiPoolSnapshot = waterfall.poolStatus;
+          recordServerAiUsage(user.id, usage.totalTokens);
+        } catch (err) {
+          if (err instanceof FreeAiPoolExhaustedError) {
+            res.status(429).json({
+              error: err.message,
+              code: err.code,
+              allExhausted: true,
+              promptAddCredential: true,
+              nextResetAt: err.poolStatus.nextResetAt,
+              resetInSeconds: err.poolStatus.resetInSeconds,
+              freeAiPool: err.poolStatus,
+              durationMs: Date.now() - startedAt,
+            });
+            return;
+          }
+          throw err;
         }
-        const allowedGeminiModels = new Set(['gemini-4-hydrogen', 'gemini-3.1-flash-lite']);
-        const selectedGeminiModel = allowedGeminiModels.has(model) ? model : 'gemini-4-hydrogen';
-
-        const response = await generateContentWithRetry(ai, {
-          model: selectedGeminiModel,
+      } else if (provider === 'gemini' && explicitApiKey) {
+        const userAi = new GoogleGenAI({
+          apiKey: explicitApiKey,
+          httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+        });
+        const response = await generateContentWithRetry(userAi, {
+          model: model || 'gemini-4-hydrogen',
           contents: userContents,
           config: {
             systemInstruction,
             responseMimeType: 'application/json',
-            responseSchema: {
-              type: Type.OBJECT,
-              properties: {
-                name: { type: Type.STRING },
-                description: { type: Type.STRING },
-                flowType: { type: Type.STRING },
-                summary: { type: Type.STRING },
-                nodes: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      id: { type: Type.STRING },
-                      type: { type: Type.STRING },
-                      name: { type: Type.STRING },
-                      parametersJson: { type: Type.STRING },
-                    },
-                    required: ['id', 'type', 'name', 'parametersJson'],
-                  },
-                },
-                edges: {
-                  type: Type.ARRAY,
-                  items: {
-                    type: Type.OBJECT,
-                    properties: {
-                      sourceId: { type: Type.STRING },
-                      sourceHandle: { type: Type.STRING },
-                      targetId: { type: Type.STRING },
-                      targetHandle: { type: Type.STRING },
-                    },
-                    required: ['sourceId', 'sourceHandle', 'targetId', 'targetHandle'],
-                  },
-                },
-              },
-              required: ['name', 'description', 'flowType', 'summary', 'nodes', 'edges'],
-            },
+            responseSchema: workflowResponseSchema,
           },
         });
         rawResponseText = response.text ?? '{}';
@@ -1639,11 +1811,8 @@ async function startServer() {
             usageMeta?.totalTokenCount ??
             ((usageMeta?.promptTokenCount ?? 0) + (usageMeta?.candidatesTokenCount ?? 0)),
         };
-        recordServerAiUsage(user.id, usage.totalTokens);
       } else {
-        const ws = getOrCreateWorkspace(user.id);
-        const savedCred = ws.credentials.find((c) => c.id === credentialId);
-        const apiKey = savedCred?.value?.trim() || fallbackApiKey;
+        const apiKey = explicitApiKey;
         if (!apiKey) {
           res.status(400).json({
             error: `Select a saved ${provider.toUpperCase()} API credential under Credentials first.`,
@@ -1682,6 +1851,38 @@ async function startServer() {
           const pt = data.usage?.input_tokens ?? 0;
           const ot = data.usage?.output_tokens ?? 0;
           usage = { promptTokens: pt, outputTokens: ot, totalTokens: pt + ot };
+        } else if (provider === 'cohere') {
+          const upstream = await fetch('https://api.cohere.com/v2/chat', {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${apiKey}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              model,
+              response_format: { type: 'json_object' },
+              messages: [
+                { role: 'system', content: systemInstruction },
+                { role: 'user', content: userContents },
+              ],
+            }),
+            signal: AbortSignal.timeout(25000),
+          });
+          const data = (await upstream.json().catch(() => ({}))) as {
+            message?: { content?: Array<{ text?: string }> };
+            usage?: { billed_units?: { input_tokens?: number; output_tokens?: number } };
+            error?: { message?: string };
+          };
+          if (!upstream.ok) {
+            res.status(upstream.status).json({
+              error: data.error?.message || `Cohere request failed (HTTP ${upstream.status}).`,
+            });
+            return;
+          }
+          rawResponseText = (data.message?.content || []).map((b) => b.text || '').join('\n').trim();
+          const pt = data.usage?.billed_units?.input_tokens ?? 0;
+          const ot = data.usage?.billed_units?.output_tokens ?? 0;
+          usage = { promptTokens: pt, outputTokens: ot, totalTokens: pt + ot };
         } else {
           const endpointMap: Record<string, string> = {
             openai: 'https://api.openai.com/v1/chat/completions',
@@ -1691,6 +1892,7 @@ async function startServer() {
             groq: 'https://api.groq.com/openai/v1/chat/completions',
             mistral: 'https://api.mistral.ai/v1/chat/completions',
             perplexity: 'https://api.perplexity.ai/chat/completions',
+            cerebras: 'https://api.cerebras.ai/v1/chat/completions',
           };
           const targetEndpoint = endpointMap[provider];
           if (!targetEndpoint) {
@@ -1705,7 +1907,7 @@ async function startServer() {
             },
             body: JSON.stringify({
               model,
-              ...(provider === 'openai' || provider === 'deepseek' || provider === 'groq'
+              ...(provider === 'openai' || provider === 'deepseek' || provider === 'groq' || provider === 'mistral' || provider === 'cerebras'
                 ? { response_format: { type: 'json_object' } }
                 : {}),
               messages: [
@@ -1885,8 +2087,11 @@ async function startServer() {
         workflow,
         summary: String(parsed.summary || workflow.description),
         usage,
-        provider,
-        model,
+        provider: resolvedProvider,
+        model: resolvedModel,
+        modelLabel: resolvedModelLabel,
+        switchedFrom,
+        freeAiPool: freeAiPoolSnapshot,
         durationMs: Date.now() - startedAt,
       });
     } catch (err) {
@@ -2012,7 +2217,7 @@ async function startServer() {
     const { hookId } = req.params;
     const cleanHeaders: Record<string, string> = {};
     for (const [k, v] of Object.entries(req.headers)) {
-      if (typeof v === 'string' && k !== 'x-aqym-webhook-secret') cleanHeaders[k] = v;
+      if (typeof v === 'string' && k !== 'x-a2u-webhook-secret' && k !== 'x-aqym-webhook-secret') cleanHeaders[k] = v;
     }
     const cleanQuery: Record<string, string> = {};
     for (const [k, v] of Object.entries(req.query)) {
@@ -2035,7 +2240,12 @@ async function startServer() {
     existing.unshift(event);
     webhookStore.set(hookId, existing.slice(0, 25));
 
-    triggerPublishedWebhooksOnServer(hookId, req.body ?? {}, getGeminiClient, req.get('X-AQYM-Webhook-Secret') ?? '').catch(() => {
+    triggerPublishedWebhooksOnServer(
+      hookId,
+      req.body ?? {},
+      getGeminiClient,
+      req.get('X-A2U-Webhook-Secret') ?? req.get('X-AQYM-Webhook-Secret') ?? ''
+    ).catch(() => {
       // Background webhook execution errors are recorded in user logs/executions
     });
 
@@ -2104,12 +2314,24 @@ async function startServer() {
     });
   }
 
-  const host = isLocalPlanTesting() ? '127.0.0.1' : '0.0.0.0';
-  app.listen(PORT, host, () => {
-    console.log(`AQYM listening on http://${host}:${PORT}${isLocalPlanTesting() ? ' (local plan testing)' : ''}`);
-    startRealtimeBackgroundScheduler(getGeminiClient);
+  const host = isLocalPlanTesting() ? '127.0.0.1' : process.env.A2U_BIND_HOST?.trim() || '0.0.0.0';
+  const server = app.listen(PORT, host, () => {
+    console.log(`A2U listening on http://${host}:${PORT}${isLocalPlanTesting() ? ' (local plan testing)' : ''}`);
+    if (process.env.A2U_DISABLE_INLINE_SCHEDULER !== 'true') {
+      startRealtimeBackgroundScheduler(getGeminiClient);
+    }
     startAutoExchangeRateRefresh();
   });
+
+  const gracefulShutdown = (signal: string) => {
+    console.log(`[A2U] Received ${signal}, shutting down gracefully...`);
+    server.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 10000).unref();
+  };
+  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 }
 
 startServer();

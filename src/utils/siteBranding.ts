@@ -38,7 +38,7 @@ function upsertMetaTag(attrName: 'name' | 'property', attrValue: string, content
 export function applySiteBrandingToDocument(website?: WebsitePlatformSettings): void {
   if (!website) return;
 
-  const title = (website.siteTitle || website.platformName || 'AQYM — Visual Workflow Automation').trim();
+  const title = (website.siteTitle || website.platformName || 'A2U — Визуал Автоматжуулалтын Платформ').trim();
   document.title = title;
 
   if (website.showSeoMeta !== false) {
@@ -59,12 +59,12 @@ export function applySiteBrandingToDocument(website?: WebsitePlatformSettings): 
   }
 
   // Favicon update
-  const existingFavicon = document.head.querySelector<HTMLLinkElement>('link[data-aqym-favicon="true"]');
+  const existingFavicon = document.head.querySelector<HTMLLinkElement>('link[data-a2u-favicon="true"]');
   const safeFavicon = website.showFavicon !== false ? isSafeBrowserAssetUrl(website.faviconUrl) : '';
   if (safeFavicon) {
     const link = existingFavicon || document.createElement('link');
     link.setAttribute('rel', 'icon');
-    link.setAttribute('data-aqym-favicon', 'true');
+    link.setAttribute('data-a2u-favicon', 'true');
     link.setAttribute('href', safeFavicon);
     if (!existingFavicon) document.head.appendChild(link);
   } else if (existingFavicon) {
@@ -72,7 +72,7 @@ export function applySiteBrandingToDocument(website?: WebsitePlatformSettings): 
   }
 
   // Structured JSON-LD Schema.org metadata (textContent only, never innerHTML)
-  const ldId = 'aqym-jsonld-schema';
+  const ldId = 'a2u-jsonld-schema';
   let ldScript = document.getElementById(ldId) as HTMLScriptElement | null;
   if (website.showSeoMeta !== false) {
     if (!ldScript) {
@@ -84,7 +84,7 @@ export function applySiteBrandingToDocument(website?: WebsitePlatformSettings): 
     const schema: Record<string, unknown> = {
       '@context': 'https://schema.org',
       '@type': 'SoftwareApplication',
-      name: website.platformName || 'AQYM',
+      name: website.platformName || 'A2U',
       applicationCategory: 'BusinessApplication',
       operatingSystem: 'Web',
       description: website.seoDescription || title,
@@ -92,7 +92,7 @@ export function applySiteBrandingToDocument(website?: WebsitePlatformSettings): 
     if (website.showContactInfo !== false && (website.contactEmail || website.contactPhone)) {
       schema.provider = {
         '@type': 'Organization',
-        name: website.platformName || 'AQYM',
+        name: website.platformName || 'A2U',
         ...(website.contactEmail ? { email: website.contactEmail } : {}),
         ...(website.contactPhone ? { telephone: website.contactPhone } : {}),
       };

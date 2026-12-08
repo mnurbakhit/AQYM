@@ -9,11 +9,13 @@ import {
   Languages,
   LayoutDashboard,
   Loader2,
+  Mail,
   PauseCircle,
   Play,
   RefreshCw,
   Save,
   ScrollText,
+  Send,
   Server,
   ShieldCheck,
   Sliders,
@@ -40,6 +42,7 @@ import {
   PlatformModuleSettings,
   SmsVerificationConfig,
   SmsVerificationProvider,
+  SupportEmailNotificationConfig,
   UsagePlanDefinition,
   UsagePlanId,
   WebsitePlatformSettings,
@@ -121,13 +124,29 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
     provider: 'verify_mn',
     requireOnRegister: true,
     requireOnLogin: false,
-    senderName: 'AQYM',
+    senderName: 'A2U',
     verifyMnBaseUrl: 'https://api.verify.mn/v1/otp/send',
     twilioVerifyServiceSid: '',
     verifyMnApiKey: '',
     twilioAccountSid: '',
     twilioAuthToken: '',
     twilioFromPhone: '',
+  });
+  const [supportEmailDraft, setSupportEmailDraft] = useState<
+    SupportEmailNotificationConfig & { smtpPass?: string }
+  >({
+    enabled: false,
+    recipientEmails: '',
+    notifyOnNewTicket: true,
+    notifyOnCustomerReply: true,
+    smtpHost: '',
+    smtpPort: 587,
+    smtpSecure: false,
+    smtpUser: '',
+    smtpPass: '',
+    fromEmail: '',
+    fromName: 'A2U Support Inbox',
+    hasSmtpPassword: false,
   });
 
   const loadOverview = useCallback(async () => {
@@ -150,11 +169,31 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
           provider: sv.provider || 'verify_mn',
           requireOnRegister: sv.requireOnRegister !== false,
           requireOnLogin: Boolean(sv.requireOnLogin),
-          senderName: sv.senderName || 'AQYM',
+          senderName: sv.senderName || 'A2U',
           verifyMnBaseUrl: sv.verifyMnBaseUrl || 'https://api.verify.mn/v1/otp/send',
           twilioVerifyServiceSid: sv.twilioVerifyServiceSid || '',
           hasVerifyMnKey: sv.hasVerifyMnKey,
           hasTwilioCredentials: sv.hasTwilioCredentials,
+        }));
+      }
+      if (json.platformSettings?.supportEmailNotification) {
+        const se = json.platformSettings.supportEmailNotification;
+        setSupportEmailDraft((prev) => ({
+          ...prev,
+          enabled: Boolean(se.enabled),
+          recipientEmails: se.recipientEmails || '',
+          notifyOnNewTicket: se.notifyOnNewTicket !== false,
+          notifyOnCustomerReply: se.notifyOnCustomerReply !== false,
+          smtpHost: se.smtpHost || '',
+          smtpPort: Number(se.smtpPort) || 587,
+          smtpSecure: Boolean(se.smtpSecure),
+          smtpUser: se.smtpUser || '',
+          fromEmail: se.fromEmail || '',
+          fromName: se.fromName || 'A2U Support Inbox',
+          hasSmtpPassword: Boolean(se.hasSmtpPassword),
+          lastTestedAt: se.lastTestedAt,
+          lastDeliveryStatus: se.lastDeliveryStatus,
+          lastDeliveryError: se.lastDeliveryError,
         }));
       }
       if (json.platformSettings && onSettingsUpdated) {
@@ -238,6 +277,85 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
       setNotice('SMS verification provider settings updated.');
     } catch {
       setError('Failed to save SMS verification settings.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSaveSupportEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusyAction('support-email');
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch('/api/admin/support-email', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify(supportEmailDraft),
+      });
+      const json = (await res.json()) as {
+        settings?: PlatformModuleSettings;
+        supportEmailNotification?: SupportEmailNotificationConfig;
+        error?: string;
+      };
+      if (!res.ok) {
+        setError(json.error || 'Failed to save Support Inbox email settings.');
+        return;
+      }
+      setSupportEmailDraft((prev) => ({
+        ...prev,
+        ...(json.supportEmailNotification || {}),
+        smtpPass: '',
+      }));
+      if (json.settings) {
+        setData((prev) => (prev ? { ...prev, platformSettings: json.settings! } : prev));
+        if (onSettingsUpdated) onSettingsUpdated({ ...json.settings, supportedLanguages: data?.languages });
+      }
+      setNotice('Support Inbox email forwarding settings saved.');
+    } catch {
+      setError('Failed to save Support Inbox email settings.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleTestSupportEmail = async () => {
+    setBusyAction('support-email-test');
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await fetch('/api/admin/support-email/test', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
+        body: JSON.stringify({
+          recipientEmails: supportEmailDraft.recipientEmails,
+        }),
+      });
+      const json = (await res.json()) as {
+        message?: string;
+        error?: string;
+        supportEmailNotification?: SupportEmailNotificationConfig;
+      };
+      if (json.supportEmailNotification) {
+        setSupportEmailDraft((prev) => ({
+          ...prev,
+          ...json.supportEmailNotification,
+          smtpPass: '',
+        }));
+      }
+      if (!res.ok) {
+        setError(json.error || 'Failed to send test email.');
+        return;
+      }
+      setNotice(json.message || 'Test Support Inbox email sent.');
+    } catch {
+      setError('Failed to send test email.');
     } finally {
       setBusyAction(null);
     }
@@ -351,7 +469,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
       if (!res.ok) {
         setError(json.error || 'Failed to remove user.');
       } else {
-        setNotice('User removed from AQYM.');
+        setNotice('User removed from A2U.');
         await loadOverview();
       }
     } finally {
@@ -453,7 +571,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold text-[#EA4B2B] mb-1">
               <ShieldCheck className="w-4 h-4" />
-              <span>AQYM Governance · {currentUser.email}</span>
+              <span>A2U Governance · {currentUser.email}</span>
             </div>
             <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
               {t('admin.title')}
@@ -706,7 +824,9 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                           <div className="font-semibold text-slate-900 dark:text-slate-100">
                             {entry.user.name} {isSelf && '(You)'}
                           </div>
-                          <div className="text-[11px] text-slate-500">{entry.user.email}</div>
+                          <div data-no-translate className="text-[11px] text-slate-500">
+                            {entry.user.email}
+                          </div>
                         </td>
                         <td className="py-3 px-4">
                           <select
@@ -836,7 +956,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                   {
                     key: 'strictWebhookSecretEnabled' as const,
                     title: 'Strict Webhook Signature Enforcement',
-                    desc: 'Require a valid X-AQYM-Webhook-Secret header on every incoming webhook execution.',
+                    desc: 'Require a valid X-A2U-Webhook-Secret header on every incoming webhook execution.',
                   },
                   {
                     key: 'codeNodeEnabled' as const,
@@ -851,7 +971,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                   {
                     key: 'httpProxyEnabled' as const,
                     title: 'Workspace HTTP Proxy',
-                    desc: 'Allow browser-based connector and HTTP Request calls through the AQYM API.',
+                    desc: 'Allow browser-based connector and HTTP Request calls through the A2U API.',
                   },
                   {
                     key: 'insightsCsvEnabled' as const,
@@ -988,7 +1108,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                       maxLength={32}
                       value={smsDraft.senderName || ''}
                       onChange={(e) => setSmsDraft((p) => ({ ...p, senderName: e.target.value }))}
-                      placeholder="AQYM"
+                      placeholder="A2U"
                       className="w-full px-3 py-2 text-xs rounded-lg bg-slate-50 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D]"
                     />
                   </div>
@@ -1080,6 +1200,225 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                     </div>
                   </div>
                 )}
+              </form>
+
+              {/* Support Inbox Email Forwarding to Super Admin */}
+              <form
+                onSubmit={handleSaveSupportEmail}
+                className="p-5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] space-y-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-sm font-semibold">
+                    <Mail className="w-4 h-4 text-[#EA4B2B]" />
+                    <span>Support Inbox Email Forwarding (Super Admin)</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleTestSupportEmail}
+                      disabled={busyAction === 'support-email-test' || busyAction === 'support-email'}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-[#262D3D] text-slate-700 dark:text-slate-200 hover:border-[#EA4B2B] hover:text-[#EA4B2B] disabled:opacity-50 cursor-pointer"
+                    >
+                      {busyAction === 'support-email-test' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Send className="w-3.5 h-3.5" />
+                      )}
+                      Send Test Email
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={busyAction === 'support-email'}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-[#EA4B2B] hover:bg-[#D43F21] disabled:opacity-50 cursor-pointer"
+                    >
+                      {busyAction === 'support-email' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Save className="w-3.5 h-3.5" />
+                      )}
+                      Save Email
+                    </button>
+                  </div>
+                </div>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Automatically forward new Support Inbox tickets and customer replies directly to Super Admin email address(es) via SMTP.
+                </p>
+
+                <label className="flex items-center justify-between gap-3 py-1 cursor-pointer">
+                  <span className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                    Enable Support Inbox Email Forwarding
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(supportEmailDraft.enabled)}
+                    onChange={(e) =>
+                      setSupportEmailDraft((p) => ({ ...p, enabled: e.target.checked }))
+                    }
+                    className="w-4 h-4 accent-[#EA4B2B]"
+                  />
+                </label>
+
+                <div className="space-y-2.5">
+                  <div>
+                    <label className="block text-[11px] font-medium text-slate-500 mb-1">
+                      Super Admin Recipient Email(s) (comma-separated)
+                    </label>
+                    <input
+                      type="text"
+                      value={supportEmailDraft.recipientEmails}
+                      onChange={(e) =>
+                        setSupportEmailDraft((p) => ({ ...p, recipientEmails: e.target.value }))
+                      }
+                      placeholder="admin@a2u.mn, support@a2u.mn (defaults to Super Admin account email)"
+                      className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-slate-50 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D]"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap gap-4 text-xs">
+                    <label className="inline-flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={supportEmailDraft.notifyOnNewTicket !== false}
+                        onChange={(e) =>
+                          setSupportEmailDraft((p) => ({
+                            ...p,
+                            notifyOnNewTicket: e.target.checked,
+                          }))
+                        }
+                        className="accent-[#EA4B2B]"
+                      />
+                      <span>Notify on new ticket</span>
+                    </label>
+                    <label className="inline-flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={supportEmailDraft.notifyOnCustomerReply !== false}
+                        onChange={(e) =>
+                          setSupportEmailDraft((p) => ({
+                            ...p,
+                            notifyOnCustomerReply: e.target.checked,
+                          }))
+                        }
+                        className="accent-[#EA4B2B]"
+                      />
+                      <span>Notify on customer reply</span>
+                    </label>
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-lg border border-slate-200 dark:border-[#242B3A] bg-slate-50/70 dark:bg-[#0D1017] space-y-3">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold">SMTP Server Configuration</span>
+                    <span
+                      className={
+                        supportEmailDraft.hasSmtpPassword
+                          ? 'text-emerald-600 dark:text-emerald-400 font-medium'
+                          : 'text-amber-600 dark:text-amber-400'
+                      }
+                    >
+                      {supportEmailDraft.hasSmtpPassword ? 'SMTP Password saved' : 'Password required'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] text-slate-500 mb-1">SMTP Host</label>
+                      <input
+                        type="text"
+                        value={supportEmailDraft.smtpHost}
+                        onChange={(e) =>
+                          setSupportEmailDraft((p) => ({ ...p, smtpHost: e.target.value }))
+                        }
+                        placeholder="smtp.gmail.com or mail.gorgas.mn"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-white dark:bg-[#141821] border border-slate-200 dark:border-[#262D3D]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-500 mb-1">SMTP Port</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={65535}
+                        value={supportEmailDraft.smtpPort}
+                        onChange={(e) =>
+                          setSupportEmailDraft((p) => ({
+                            ...p,
+                            smtpPort: Number(e.target.value) || 587,
+                          }))
+                        }
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-white dark:bg-[#141821] border border-slate-200 dark:border-[#262D3D]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-500 mb-1">SMTP Username</label>
+                      <input
+                        type="text"
+                        value={supportEmailDraft.smtpUser}
+                        onChange={(e) =>
+                          setSupportEmailDraft((p) => ({ ...p, smtpUser: e.target.value }))
+                        }
+                        placeholder="noreply@a2u.mn"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-white dark:bg-[#141821] border border-slate-200 dark:border-[#262D3D]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-500 mb-1">SMTP Password</label>
+                      <input
+                        type="password"
+                        autoComplete="new-password"
+                        value={supportEmailDraft.smtpPass || ''}
+                        onChange={(e) =>
+                          setSupportEmailDraft((p) => ({ ...p, smtpPass: e.target.value }))
+                        }
+                        placeholder={
+                          supportEmailDraft.hasSmtpPassword
+                            ? '•••••••• (saved on server)'
+                            : 'App password or SMTP password'
+                        }
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-white dark:bg-[#141821] border border-slate-200 dark:border-[#262D3D]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-500 mb-1">From Email</label>
+                      <input
+                        type="email"
+                        value={supportEmailDraft.fromEmail}
+                        onChange={(e) =>
+                          setSupportEmailDraft((p) => ({ ...p, fromEmail: e.target.value }))
+                        }
+                        placeholder="support@a2u.mn"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-white dark:bg-[#141821] border border-slate-200 dark:border-[#262D3D]"
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] text-slate-500 mb-1">From Sender Name</label>
+                      <input
+                        type="text"
+                        value={supportEmailDraft.fromName}
+                        onChange={(e) =>
+                          setSupportEmailDraft((p) => ({ ...p, fromName: e.target.value }))
+                        }
+                        placeholder="A2U Support Inbox"
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg bg-white dark:bg-[#141821] border border-slate-200 dark:border-[#262D3D]"
+                      />
+                    </div>
+                    <label className="flex items-center gap-2 text-xs pt-5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(supportEmailDraft.smtpSecure)}
+                        onChange={(e) =>
+                          setSupportEmailDraft((p) => ({ ...p, smtpSecure: e.target.checked }))
+                        }
+                        className="accent-[#EA4B2B]"
+                      />
+                      <span>Use SSL/TLS (465)</span>
+                    </label>
+                  </div>
+                  {supportEmailDraft.lastDeliveryError && (
+                    <p className="text-[11px] text-red-600 dark:text-red-400">
+                      Last delivery error: {supportEmailDraft.lastDeliveryError}
+                    </p>
+                  )}
+                </div>
               </form>
             </div>
 
@@ -1227,7 +1566,9 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                         className="hover:bg-slate-50 dark:hover:bg-[#191F2C]"
                       >
                         <td className="py-2.5 px-4 font-semibold">{row.workflow.name}</td>
-                        <td className="py-2.5 px-4 text-slate-500">{row.ownerEmail}</td>
+                        <td data-no-translate className="py-2.5 px-4 text-slate-500">
+                          {row.ownerEmail}
+                        </td>
                         <td className="py-2.5 px-4 text-slate-500">
                           {row.workflow.flowType || 'standard'}
                         </td>
@@ -1366,7 +1707,10 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                   auditEvents.map((log) => (
                     <div key={log.id} className="px-5 py-3 space-y-0.5">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-[11px] font-semibold text-[#EA4B2B]">
+                        <span
+                          data-no-translate
+                          className="font-mono text-[11px] font-semibold text-[#EA4B2B]"
+                        >
                           {log.action}
                         </span>
                         <span className="font-mono text-[11px] text-slate-400 tabular-nums">

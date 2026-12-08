@@ -13,6 +13,7 @@ import {
   paymentCredentialFields,
   planPrice,
 } from './src/data/billing.ts';
+import { isValidCurrencyCode, isZeroDecimalCurrency } from './src/data/currencies.ts';
 import { paymentCredentialStatus, paymentCredentialUpdates, validateCustomHttpsUrl } from './serverBillingCredentials.ts';
 import { BillingError, providerJson } from './serverPaymentHttp.ts';
 import { createMntCheckout, mntCredentialsReady, verifyMntPayment } from './serverMntPayments.ts';
@@ -27,6 +28,7 @@ import type {
   GatewayStatus,
   PaymentMode,
   PaymentWorkflow,
+  SettlementCurrency,
   WorkspaceGateway,
   WorkspacePaymentConnection,
 } from './src/data/billing.ts';
@@ -80,7 +82,7 @@ function paypalKeys(mode: PaymentMode, read = serverValue) {
 function customKeys(mode: PaymentMode, read = serverValue) {
   const prefix = `CUSTOM_${mode.toUpperCase()}`;
   const rawCurrency = (read(`${prefix}_CURRENCY`) || 'USD').toUpperCase();
-  const currency: BillingCurrency = rawCurrency === 'MNT' ? 'MNT' : 'USD';
+  const currency: SettlementCurrency = isValidCurrencyCode(rawCurrency) ? rawCurrency : 'USD';
   return {
     endpointUrl: validateCustomHttpsUrl(read(`${prefix}_ENDPOINT_URL`) ?? ''),
     verifyUrl: validateCustomHttpsUrl(read(`${prefix}_VERIFY_URL`) ?? ''),
@@ -102,7 +104,7 @@ function parseSiteOrigin(value: unknown): URL | undefined {
 
 function effectiveSettings(detectedOrigin?: string): BillingSettings {
   const settings = getBillingSettings();
-  const configured = parseSiteOrigin(process.env.AQYM_SITE_ORIGIN);
+  const configured = parseSiteOrigin(process.env.A2U_SITE_ORIGIN || process.env.AQYM_SITE_ORIGIN);
   const detected = parseSiteOrigin(detectedOrigin);
   const saved = parseSiteOrigin(settings.siteOrigin);
   const origin = configured ?? (detected && (!isLoopbackPaymentHost(detected.hostname) || !saved || isLoopbackPaymentHost(saved.hostname)) ? detected : saved);
@@ -200,7 +202,7 @@ export function saveGatewayCredentialMode(actor: PublicUser, gateway: Gateway, m
   const workflow = settings.workflows[gateway];
   if (mode === workflow.mode) return;
   if (mode === 'live' && !isPublicPaymentOrigin(settings.siteOrigin)) {
-    return 'Live mode requires a public HTTPS AQYM site origin. The active mode stayed the same.';
+    return 'Live mode requires a public HTTPS A2U site origin. The active mode stayed the same.';
   }
   const next = { ...settings, workflows: { ...settings.workflows, [gateway]: { ...workflow, mode } } };
   if (!gatewayStatus(next, gateway).credentialsReady) {
@@ -233,7 +235,7 @@ export function saveBillingConfiguration(actor: PublicUser, input: unknown) {
   }
   const settings = effectiveSettings(value?.siteOrigin);
   const origin = parseSiteOrigin(settings.siteOrigin);
-  if (!origin) throw new BillingError(400, 'AQYM could not determine a valid payment origin.');
+  if (!origin) throw new BillingError(400, 'A2U could not determine a valid payment origin.');
   const workflows = structuredClone(settings.workflows);
   for (const gateway of GATEWAYS) {
     const update = value?.workflows?.[gateway] ?? value?.[gateway];
@@ -267,7 +269,7 @@ export function saveBillingConfiguration(actor: PublicUser, input: unknown) {
     const { enabled, mode } = workflows[gateway];
     return enabled && mode === 'live' && !isPublicPaymentOrigin(origin.origin);
   })) {
-    throw new BillingError(400, 'Live checkout requires a public HTTPS AQYM origin for this gateway.');
+    throw new BillingError(400, 'Live checkout requires a public HTTPS A2U origin for this gateway.');
   }
   if (!updateBillingSettings(actor, { siteOrigin: origin.origin, workflows })) {
     throw new BillingError(503, 'Could not save payment workflow settings.');
@@ -339,7 +341,7 @@ async function createCheckout(order: BillingOrder) {
   if (order.gateway === 'qpay' || order.gateway === 'hipay') return createMntCheckout(order, orderValues(order));
   const success = checkoutReturnUrl(order);
   const cancel = checkoutReturnUrl(order, true);
-  const description = order.plan ? `${order.plan.name} · ${BILLING_ACCESS_DAYS[order.period ?? 'monthly']} days of AQYM access` : order.description!;
+  const description = order.plan ? `${order.plan.name} · ${BILLING_ACCESS_DAYS[order.period ?? 'monthly']} days of A2U access` : order.description!;
 
   if (order.gateway === 'custom') {
     const keys = customKeys(order.mode, orderValues(order));
@@ -460,7 +462,9 @@ function workspaceConnectionSummary(connection: StoredPaymentConnection): Worksp
   const customMeta =
     gateway === 'custom'
       ? {
-          currency: ((values[`${prefix}_CURRENCY`] || 'USD').toUpperCase() === 'MNT' ? 'MNT' : 'USD') as BillingCurrency,
+          currency: (isValidCurrencyCode((values[`${prefix}_CURRENCY`] || 'USD').toUpperCase())
+            ? (values[`${prefix}_CURRENCY`] || 'USD').toUpperCase()
+            : 'USD') as SettlementCurrency,
           endpointUrl: values[`${prefix}_ENDPOINT_URL`],
           verifyUrl: values[`${prefix}_VERIFY_URL`],
           authHeader: values[`${prefix}_AUTH_HEADER`] || 'Authorization',
@@ -505,11 +509,11 @@ export function startStandaloneCheckout(user: Pick<PublicUser, 'id'>, input: { g
   const connection = findWorkspacePaymentConnection(input.connectionId, user.id);
   if (!connection || connection.gateway !== gateway) throw new BillingError(404, 'Workspace payment connection not found for this gateway.');
   const amount = typeof input.amount === 'number' || typeof input.amount === 'string' ? String(input.amount) : '';
-  const connCurrency: BillingCurrency =
+  const connCurrency: SettlementCurrency =
     gateway === 'custom'
       ? customKeys(connection.mode, connectionValues(connection)).currency
       : GATEWAY_CURRENCIES[gateway];
-  const decimals = connCurrency === 'MNT' ? /^\d+$/ : /^\d+(?:\.\d{1,2})?$/;
+  const decimals = isZeroDecimalCurrency(connCurrency) ? /^\d+$/ : /^\d+(?:\.\d{1,2})?$/;
   const amountCents = Math.round(Number(amount) * 100);
   if (!decimals.test(amount) || !Number.isSafeInteger(amountCents) || amountCents < 1 || amountCents > 100_000_000) {
     throw new BillingError(400, `Enter a valid positive amount in ${connCurrency} (up to 1,000,000).`);
@@ -530,7 +534,7 @@ async function prepareCheckout(
   amountCents: number,
   details: CheckoutDetails,
   connection?: StoredPaymentConnection,
-  explicitCurrency?: BillingCurrency
+  explicitCurrency?: SettlementCurrency
 ) {
   const settings = effectiveSettings();
   const config = gateway !== 'custom' ? settings.workflows[gateway] : undefined;
@@ -540,7 +544,7 @@ async function prepareCheckout(
   if (!connection && !status?.ready) throw new BillingError(503, 'This payment gateway is unavailable.');
   const mode = connection?.mode ?? status!.mode;
   const connectionId = connection?.id;
-  const currency: BillingCurrency = explicitCurrency ?? (gateway === 'custom' ? 'USD' : GATEWAY_CURRENCIES[gateway]);
+  const currency: SettlementCurrency = explicitCurrency ?? (gateway === 'custom' ? 'USD' : GATEWAY_CURRENCIES[gateway]);
   const key = `account:${user.id}`;
   if (inflight.has(key)) throw new BillingError(409, 'Checkout is being prepared. Try again shortly.');
   inflight.add(key);

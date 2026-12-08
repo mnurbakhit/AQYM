@@ -1,0 +1,12 @@
+node_modules
+dist
+.git
+.env
+.env.*
+!.env.example
+.flowcraft-data
+logs
+*.log
+.DS_Store
+coverage
+backups

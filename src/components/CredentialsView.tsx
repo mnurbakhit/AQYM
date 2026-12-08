@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { KeyRound, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Credential } from '../types/workflow';
 import type { WorkspaceGateway } from '../data/billing';
-import { SharedGeminiConnection } from './SharedGeminiConnection';
 import { WorkspacePaymentConnections } from './WorkspacePaymentConnections';
 
 interface CredentialsViewProps {
@@ -25,6 +24,7 @@ interface ProviderPreset {
 }
 
 const PROVIDER_PRESETS: ProviderPreset[] = [
+  { id: 'gemini', label: 'Google Gemini', defaultName: 'Google Gemini API Key', type: 'api_key_header', headerName: 'x-goog-api-key', hint: 'Paste your own Google AI Studio Gemini API key.' },
   { id: 'openai', label: 'OpenAI', defaultName: 'OpenAI API Key', type: 'bearer_token', hint: 'Paste your OpenAI sk-... secret key.' },
   { id: 'anthropic', label: 'Anthropic', defaultName: 'Anthropic Claude Key', type: 'api_key_header', headerName: 'x-api-key', hint: 'Paste your Anthropic sk-ant-... API key.' },
   { id: 'deepseek', label: 'DeepSeek', defaultName: 'DeepSeek API Key', type: 'bearer_token', hint: 'Paste your DeepSeek sk-... key for DeepSeek-V3 & R1.' },
@@ -33,6 +33,8 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: 'perplexity', label: 'Perplexity', defaultName: 'Perplexity Sonar Key', type: 'bearer_token', hint: 'Paste your Perplexity pplx-... key for Sonar web-grounded models.' },
   { id: 'groq', label: 'Groq', defaultName: 'Groq API Key', type: 'bearer_token', hint: 'Paste your Groq gsk_... API key.' },
   { id: 'mistral', label: 'Mistral', defaultName: 'Mistral API Key', type: 'bearer_token', hint: 'Paste your Mistral API key.' },
+  { id: 'cerebras', label: 'Cerebras', defaultName: 'Cerebras API Key', type: 'bearer_token', hint: 'Paste your Cerebras Inference API key.' },
+  { id: 'cohere', label: 'Cohere', defaultName: 'Cohere API Key', type: 'bearer_token', hint: 'Paste your Cohere API key.' },
   { id: 'github', label: 'GitHub', defaultName: 'GitHub Personal Token', type: 'bearer_token', hint: 'Fine-grained or classic PAT with repo/issues scope.' },
   { id: 'gitlab', label: 'GitLab', defaultName: 'GitLab Access Token', type: 'api_key_header', headerName: 'PRIVATE-TOKEN', hint: 'Use a GitLab personal, project or group access token.' },
   { id: 'jira', label: 'Jira Cloud', defaultName: 'Jira Cloud Basic Auth', type: 'basic_auth', hint: 'Enter your Atlassian email as Username and Jira API Token as Secret Value.' },
@@ -129,8 +131,6 @@ export const CredentialsView: React.FC<CredentialsViewProps> = ({
             Save provider credentials for connector and HTTP Request nodes. The added platform presets supply authentication headers for HTTP requests.
           </p>
         </div>
-
-        {authToken && canManagePayments && <SharedGeminiConnection token={authToken} />}
 
         {authToken && <WorkspacePaymentConnections token={authToken}
           initialGateway={selectedPaymentGateway} onBack={onBackToPaymentNode} />}
@@ -281,7 +281,10 @@ export const CredentialsView: React.FC<CredentialsViewProps> = ({
                   <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
                     {cred.name}
                   </p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 font-mono">
+                  <p
+                    data-no-translate
+                    className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 font-mono"
+                  >
                     {cred.provider ? `${cred.provider} · ` : ''}
                     {cred.type} · ••••••••{cred.value.length > 4 ? cred.value.slice(-4) : ''}
                   </p>

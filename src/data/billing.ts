@@ -23,6 +23,7 @@ export function isPublicPaymentOrigin(value: string): boolean {
 }
 
 export type BillingCurrency = 'USD' | 'MNT';
+export type SettlementCurrency = string;
 export const GATEWAY_NAMES: Record<Gateway, string> = {
   stripe: 'Stripe',
   paypal: 'PayPal',
@@ -127,7 +128,7 @@ export function paymentCredentialFields(gateway: WorkspaceGateway, mode: Payment
       },
       {
         key: `${prefix}_CURRENCY`,
-        label: 'Settlement currency (USD or MNT)',
+        label: 'Settlement currency (All countries · ISO 4217)',
         secret: false,
         placeholder: 'USD',
       },
@@ -187,7 +188,7 @@ export interface WorkspacePaymentConnection {
   configured: Record<string, boolean>;
   webhookUrl?: string;
   customMeta?: {
-    currency: BillingCurrency;
+    currency: SettlementCurrency;
     endpointUrl?: string;
     verifyUrl?: string;
     authHeader?: string;
@@ -222,7 +223,7 @@ export interface BillingOrder {
   reference?: string;
   pendingPaymentWorkflowIds?: string[];
   amountCents: number;
-  currency?: BillingCurrency;
+  currency?: SettlementCurrency;
   callbackToken?: string;
   connectionId?: string;
   qrImage?: string;
@@ -248,7 +249,7 @@ export interface BillingReceipt {
   reference?: string;
   receiptMessage?: string;
   amountCents: number;
-  currency: BillingCurrency;
+  currency: SettlementCurrency;
   createdAt: string;
   paidAt?: string;
   accessStartsAt?: string;
@@ -268,7 +269,7 @@ export interface CheckoutSession {
   period?: BillingPeriod;
   reference?: string;
   amountCents: number;
-  currency: BillingCurrency;
+  currency: SettlementCurrency;
   mode: PaymentMode;
 }
 

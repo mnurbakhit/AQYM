@@ -157,7 +157,7 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
     window.location.hash === '#/about' || window.location.pathname === '/about' ? 'about' : 'home'
   );
 
-  const brandName = websiteSettings?.platformName?.trim() || 'AQYM';
+  const brandName = websiteSettings?.platformName?.trim() || 'A2U';
   const showLogo = websiteSettings?.showLogo !== false;
   const safeLogoUrl = showLogo ? isSafeBrowserAssetUrl(websiteSettings?.logoUrl) : '';
   const showHeroImage = websiteSettings?.showHeroImage !== false;
@@ -263,17 +263,19 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
           <button
             type="button"
             onClick={() => navigateHomeSection('top')}
+            aria-label={brandName}
             className="inline-flex items-center gap-2.5 text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 cursor-pointer"
           >
-            {safeLogoUrl && (
+            {safeLogoUrl ? (
               <img
                 src={safeLogoUrl}
                 alt={brandName}
                 referrerPolicy="no-referrer"
-                className="w-7 h-7 rounded-md object-contain"
+                className="h-8 w-auto max-w-[160px] object-contain"
               />
+            ) : (
+              <span>{brandName}</span>
             )}
-            <span>{brandName}</span>
           </button>
 
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-300">

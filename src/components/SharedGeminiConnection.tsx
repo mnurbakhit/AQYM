@@ -56,7 +56,7 @@ export function SharedGeminiConnection({ token }: { token: string }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-2 text-sm font-semibold"><Sparkles className="h-4 w-4 text-[#EA4B2B]" />Shared Gemini</h2>
-          <p className={`${mutedClass} mt-1`}>Users share one server connection. AQYM applies each user’s plan quota.</p>
+          <p className={`${mutedClass} mt-1`}>Users share one server connection. A2U applies each user’s plan quota.</p>
         </div>
         <div className="flex items-center gap-2">
           <span className={mutedClass}>{configured === undefined ? (error ? 'Status unavailable' : 'Checking…') : configured ? 'Configured' : 'Key needed'}</span>
@@ -81,7 +81,7 @@ export function SharedGeminiConnection({ token }: { token: string }) {
                 onChange={(event) => setApiKey(event.target.value)}
                 className="block w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-normal dark:border-[#262D3D] dark:bg-[#0D1017]" />
             </label>
-            {!secure && <p role="alert" className={mutedClass}>Open AQYM over HTTPS or on localhost to update the key.</p>}
+            {!secure && <p role="alert" className={mutedClass}>Open A2U over HTTPS or on localhost to update the key.</p>}
             {error && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{error}</p>}
             <div className="flex justify-end gap-3 border-t border-slate-200 pt-3 dark:border-[#262D3D]">
               <button type="button" disabled={busy} onClick={close} className="px-2 text-xs text-slate-500">Cancel</button>

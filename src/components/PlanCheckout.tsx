@@ -28,6 +28,7 @@ import {
   WORKSPACE_GATEWAY_NAMES,
   planPrice,
 } from '../data/billing';
+import { formatCurrencyAmount } from '../data/currencies';
 import { convertMntToUsd, convertUsdToMnt, type PlanExchangeRate } from '../data/planExchangeRate';
 import { AdminDialog } from './AdminDialog';
 import { SUPPORT_TIER_LABELS } from '../data/support';
@@ -37,7 +38,7 @@ const actionClass = 'inline-flex items-center justify-center gap-2 rounded-lg bg
 const panelClass = 'rounded-xl border border-slate-200 bg-white p-5 dark:border-[#242B3A] dark:bg-[#12161F]';
 const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 const tugriks = new Intl.NumberFormat('mn-MN', { style: 'currency', currency: 'MNT', maximumFractionDigits: 0 });
-const formatAmount = (amountCents: number, currency: BillingCurrency) => (currency === 'MNT' ? tugriks : dollars).format(amountCents / 100);
+const formatAmount = (amountCents: number, currency: string) => formatCurrencyAmount(amountCents, currency);
 
 interface PlanCheckoutProps {
   authToken: string | null;
@@ -213,7 +214,7 @@ export function PlanCheckout({ authToken, user, onSignInForBilling, onRegister, 
         method: 'POST', body: JSON.stringify({ planId }),
       });
       onTestPlanChanged(preview);
-      setNotice(preview.testing ? `${preview.plan.name} test plan is active. Open AQYM to try its limits.` : `${preview.plan.name} restored.`);
+      setNotice(preview.testing ? `${preview.plan.name} test plan is active. Open A2U to try its limits.` : `${preview.plan.name} restored.`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not change the test plan.');
     } finally { setBusy(false); }
@@ -271,7 +272,7 @@ export function PlanCheckout({ authToken, user, onSignInForBilling, onRegister, 
       {returnOrder && (
         <div className={panelClass}>
           <h3 className="font-semibold">{cancelled ? 'Checkout cancelled' : 'Confirm your payment'}</h3>
-          <p className="mb-3 mt-1 text-sm text-slate-500">{authToken ? 'Check the payment on this AQYM account.' : 'Sign in with the AQYM account that started checkout.'}</p>
+          <p className="mb-3 mt-1 text-sm text-slate-500">{authToken ? 'Check the payment on this A2U account.' : 'Sign in with the A2U account that started checkout.'}</p>
           <button type="button" disabled={busy} className={actionClass} onClick={() => authToken ? void verify(returnOrder) : onSignInForBilling()}>{authToken ? 'Verify payment' : 'Sign in to verify'}</button>
         </div>
       )}

@@ -154,7 +154,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
       await fetch(`/api/webhook/${encodeURIComponent(hookId)}`, {
         method: String(node.parameters.method || 'POST'),
         headers: { 'Content-Type': 'application/json',
-          ...(node.parameters.paymentWebhookSecret ? { 'X-AQYM-Webhook-Secret': String(node.parameters.paymentWebhookSecret) } : {}) },
+          ...(node.parameters.paymentWebhookSecret ? { 'X-A2U-Webhook-Secret': String(node.parameters.paymentWebhookSecret) } : {}) },
         body:
           String(node.parameters.method || 'POST') === 'GET'
             ? undefined
@@ -725,7 +725,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
               {node.type === 'discord' && (
                 <div className="space-y-3">
                   <FieldInput label="Discord Webhook URL" value={String(params.webhookUrl || '')} onChange={(v) => setParam('webhookUrl', v)} mono placeholder="https://discord.com/api/webhooks/..." />
-                  <FieldInput label="Bot Username" value={String(params.username || 'AQYM Bot')} onChange={(v) => setParam('username', v)} />
+                  <FieldInput label="Bot Username" value={String(params.username || 'A2U Bot')} onChange={(v) => setParam('username', v)} />
                   <FieldTextarea label="Message Content" value={String(params.content || '')} onChange={(v) => setParam('content', v)} />
                 </div>
               )}
@@ -817,7 +817,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
               )}
 
               {isCheckoutNode && <p className="text-xs text-slate-500 dark:text-slate-400">
-                Usage-plan checkout runs on the AQYM website. Replace this node with a merchant Payment node and select your own credentials.
+                Usage-plan checkout runs on the A2U website. Replace this node with a merchant Payment node and select your own credentials.
               </p>}
 
               {(node.type === 'payment_status' || node.type === 'verify_payment') && (
@@ -1124,7 +1124,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                   <FieldInput label="Teams Incoming Webhook URL" value={String(params.webhookUrl || '')} onChange={(v) => setParam('webhookUrl', v)} mono placeholder="https://outlook.office.com/webhook/..." />
                   <div className="grid grid-cols-3 gap-2.5">
                     <div className="col-span-2">
-                      <FieldInput label="Card Title" value={String(params.title || 'AQYM Workflow Notification')} onChange={(v) => setParam('title', v)} />
+                      <FieldInput label="Card Title" value={String(params.title || 'A2U Workflow Notification')} onChange={(v) => setParam('title', v)} />
                     </div>
                     <FieldInput label="Accent Hex" value={String(params.themeColor || 'EA4B2B')} onChange={(v) => setParam('themeColor', v)} mono />
                   </div>
@@ -1315,7 +1315,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                 <div className="space-y-4">
                   {requiresPaymentWebhookSecret(workflow.nodes) && (
                     <div className="space-y-2 rounded-lg border border-slate-200 p-3 text-xs dark:border-[#262D3D]">
-                      <p>Send <code>X-AQYM-Webhook-Secret</code> with requests that start this payment workflow.</p>
+                      <p>Send <code>X-A2U-Webhook-Secret</code> with requests that start this payment workflow.</p>
                       <div className="flex flex-wrap gap-2">
                         <button type="button" className="font-semibold text-[#EA4B2B]" onClick={() => setParam('paymentWebhookSecret', crypto.randomUUID())}>
                           {params.paymentWebhookSecret ? 'Rotate webhook secret' : 'Generate webhook secret'}

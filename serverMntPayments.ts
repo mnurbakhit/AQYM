@@ -105,7 +105,7 @@ function amountMatches(value: unknown, order: BillingOrder) {
 export async function createMntCheckout(order: BillingOrder, read = serverValue) {
   const callback = `${order.origin}/api/billing/webhooks/${order.gateway}/${order.mode}/${order.id}/${order.callbackToken}`;
   const canReceiveCallback = isPublicPaymentOrigin(order.origin);
-  const description = order.description ?? `AQYM plan payment ${order.id.replaceAll('-', '')}`;
+  const description = order.description ?? `A2U plan payment ${order.id.replaceAll('-', '')}`;
   if (order.gateway === 'qpay') {
     const { invoiceCode } = qpaySettings(order.mode, read);
     if (!invoiceCode) throw new BillingError(503, 'QPay invoice code is unavailable.');

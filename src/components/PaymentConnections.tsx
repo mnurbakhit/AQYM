@@ -34,7 +34,7 @@ export function PaymentCredentialsDialog({ token, gateway, initialMode, onClose,
     const controller = new AbortController();
     fetchJsonSafe<{ liveOriginReady: boolean; gateways: { gateway: Gateway; credentials: CredentialStatus }[] }>('/api/admin/billing', {
       signal: controller.signal,
-      headers: { Authorization: `Bearer ${token}`, 'X-AQYM-Site-Origin': origin },
+      headers: { Authorization: `Bearer ${token}`, 'X-A2U-Site-Origin': origin },
     }, { retries: 0 }).then(({ data }) => {
       if (!controller.signal.aborted) {
         const selected = data.gateways.find((item) => item.gateway === gateway);
@@ -52,7 +52,7 @@ export function PaymentCredentialsDialog({ token, gateway, initialMode, onClose,
     try {
       const { data } = await fetchJsonSafe<{ modeWarning?: string }>(`/api/admin/billing/credentials/${gateway}/${mode}`, {
         method: 'PUT',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'X-AQYM-Site-Origin': origin },
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json', 'X-A2U-Site-Origin': origin },
         body: JSON.stringify(makeActive ? { values: credentials, makeActive: true } : credentials),
       }, { retries: 0 });
       if (data.modeWarning && !hasUpdates) { setError(data.modeWarning); return; }
@@ -83,7 +83,7 @@ export function PaymentCredentialsDialog({ token, gateway, initialMode, onClose,
               <input type="checkbox" checked={makeActive} disabled={!canActivate} onChange={(event) => setActivate(event.target.checked)} />
               <span>
                 Make {mode === 'test' ? 'Test' : 'Live'} the active mode
-                {mode === 'live' && liveOriginReady === false && <span className={`block ${mutedClass}`}>Live needs a public HTTPS AQYM site origin. You can save credentials now and activate Live later.</span>}
+                {mode === 'live' && liveOriginReady === false && <span className={`block ${mutedClass}`}>Live needs a public HTTPS A2U site origin. You can save credentials now and activate Live later.</span>}
               </span>
             </label>
           )}
@@ -100,7 +100,7 @@ export function PaymentCredentialsDialog({ token, gateway, initialMode, onClose,
             </label>
           ))}
         </fieldset>
-        {!secure && <p role="alert" className={mutedClass}>Open AQYM over HTTPS or on localhost to update credentials.</p>}
+        {!secure && <p role="alert" className={mutedClass}>Open A2U over HTTPS or on localhost to update credentials.</p>}
         {error && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{error}</p>}
         <div className="flex justify-end gap-3 border-t border-slate-200 pt-3 dark:border-[#262D3D]">
           <button type="button" disabled={busy} onClick={onClose} className="px-2 text-xs text-slate-500">Cancel</button>

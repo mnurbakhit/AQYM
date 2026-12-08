@@ -59,27 +59,27 @@ export function sanitizeImageOrUrl(raw: unknown, maxLength = 750_000): string | 
 
 export function defaultWebsiteSettings(): WebsitePlatformSettings {
   return {
-    platformName: 'AQYM',
-    siteTitle: 'AQYM — Visual Workflow Automation',
+    platformName: 'A2U',
+    siteTitle: 'A2U — Visual Workflow Automation',
     logoUrl: '',
     faviconUrl: '',
     heroImageUrl: '/src/assets/images/aqym_platform_hero_1796588414262.jpg',
     pipelineImageUrl: '/src/assets/images/aqym_cloud_pipeline_1796588415060.jpg',
     seoDescription:
-      'AQYM visual workflow automation platform with live webhooks, background scheduling, multi-LLM AI nodes, automated error repair, and 5-language support.',
+      'A2U visual workflow automation platform with live webhooks, background scheduling, multi-LLM AI nodes, automated error repair, and 5-language support.',
     seoKeywords: 'workflow automation, AI agents, webhooks, scheduled pipelines, QPay integration',
     ogImageUrl: '',
     contactEmail: '',
     contactPhone: '',
     contactAddress: '',
-    footerText: 'AQYM Visual Automation Platform',
+    footerText: 'A2U Visual Automation Platform',
     companyMission:
       'Our mission is to empower every team to automate complex APIs, AI models, and everyday business operations from one dependable canvas.',
     aboutHeadline: 'Built to make resilient cloud automation effortless for growing teams.',
     aboutSubtitle:
-      'AQYM brings visual node orchestration, frontier AI providers, local payment rails, and continuous background execution into one cohesive platform.',
+      'A2U brings visual node orchestration, frontier AI providers, local payment rails, and continuous background execution into one cohesive platform.',
     aboutStory:
-      'Teams shouldn’t have to stitch together brittle scripts, scattered cron jobs, and disconnected API glue just to run reliable daily operations.\n\nWe created AQYM so engineers, operators, and product builders can inspect every JSON step visually, connect both global LLMs and regional merchant gateways like QPay, and let published workflows execute continuously on the server.',
+      'Teams shouldn’t have to stitch together brittle scripts, scattered cron jobs, and disconnected API glue just to run reliable daily operations.\n\nWe created A2U so engineers, operators, and product builders can inspect every JSON step visually, connect both global LLMs and regional merchant gateways like QPay, and let published workflows execute continuously on the server.',
     aboutFoundedYear: '2025',
     aboutHeadquarters: 'Ulaanbaatar & Global Cloud',
     aboutTeamNote:
@@ -122,7 +122,7 @@ export function defaultSmsVerificationConfig(): SmsVerificationConfig {
     provider: 'verify_mn',
     requireOnRegister: true,
     requireOnLogin: false,
-    senderName: 'AQYM',
+    senderName: 'A2U',
     verifyMnBaseUrl: 'https://api.verify.mn/v1/otp/send',
     twilioVerifyServiceSid: '',
   };
@@ -173,7 +173,7 @@ export function generateTotpSecret(): string {
 }
 
 export function buildOtpAuthUri(accountEmail: string, issuer: string, base32Secret: string): string {
-  const safeIssuer = (issuer || 'AQYM').trim().replace(/:/g, '');
+  const safeIssuer = (issuer || 'A2U').trim().replace(/:/g, '');
   const label = encodeURIComponent(`${safeIssuer}:${accountEmail}`);
   return `otpauth://totp/${label}?secret=${encodeURIComponent(base32Secret)}&issuer=${encodeURIComponent(safeIssuer)}&algorithm=SHA1&digits=6&period=30`;
 }
@@ -310,7 +310,7 @@ export async function dispatchSmsVerificationOtp(
   }
 
   const code = String(crypto.randomInt(100_000, 1_000_000));
-  const brand = (config.senderName || 'AQYM').trim();
+  const brand = (config.senderName || 'A2U').trim();
 
   if (config.provider === 'verify_mn') {
     const apiKey = process.env.VERIFY_MN_API_KEY?.trim();

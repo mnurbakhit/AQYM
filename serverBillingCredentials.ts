@@ -1,4 +1,5 @@
 import { GATEWAYS, paymentCredentialFields } from './src/data/billing.ts';
+import { isValidCurrencyCode } from './src/data/currencies.ts';
 import type { Gateway, PaymentMode, WorkspaceGateway } from './src/data/billing.ts';
 import { BillingError } from './serverPaymentHttp.ts';
 import { parseHipayLiveOrigin } from './serverMntPayments.ts';
@@ -79,8 +80,8 @@ export function paymentCredentialUpdates(gateway: WorkspaceGateway, modeId: Paym
         value = safe;
       } else if (key.endsWith('_CURRENCY')) {
         const upper = value.toUpperCase();
-        if (upper !== 'USD' && upper !== 'MNT') {
-          throw new BillingError(400, 'Currency must be USD or MNT.');
+        if (!isValidCurrencyCode(upper)) {
+          throw new BillingError(400, 'Select a valid 3-letter ISO 4217 settlement currency code.');
         }
         value = upper;
       } else if (key.endsWith('_AUTH_HEADER')) {

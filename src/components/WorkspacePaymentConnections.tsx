@@ -8,6 +8,7 @@ import {
   type WorkspaceGateway,
   type WorkspacePaymentConnection,
 } from '../data/billing';
+import { WORLD_CURRENCIES } from '../data/currencies';
 import { fetchJsonSafe } from '../utils/apiClient';
 import { AdminDialog } from './AdminDialog';
 
@@ -187,7 +188,7 @@ export function WorkspacePaymentConnections({ token, initialGateway, onBack }: {
               </div>
               {draft.gateway === 'custom' && (
                 <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-normal text-slate-600 dark:border-[#262D3D] dark:bg-[#0D1017] dark:text-slate-400">
-                  AQYM sends a signed JSON POST to your Checkout URL with <code className="font-mono">{'{ orderId, reference, amount, currency, description, mode }'}</code> and expects <code className="font-mono">{'{ providerId, checkoutUrl }'}</code> or <code className="font-mono">qrImage</code>.
+                  A2U sends a signed JSON POST to your Checkout URL with <code className="font-mono">{'{ orderId, reference, amount, currency, description, mode }'}</code> and expects <code className="font-mono">{'{ providerId, checkoutUrl }'}</code> or <code className="font-mono">qrImage</code>.
                 </p>
               )}
               {paymentCredentialFields(draft.gateway, draft.mode).map(({ key, label, secret, optional, placeholder }) => {
@@ -196,12 +197,25 @@ export function WorkspacePaymentConnections({ token, initialGateway, onBack }: {
                     <label className="block space-y-1" key={key}>
                       <span>{label}</span>
                       <select
+                        data-no-translate
                         className={field}
                         value={draft.values[key] ?? 'USD'}
                         onChange={(event) => setDraft({ ...draft, values: { ...draft.values, [key]: event.target.value } })}
                       >
-                        <option value="USD">USD ($)</option>
-                        <option value="MNT">MNT (₮)</option>
+                        <optgroup label="Featured">
+                          {WORLD_CURRENCIES.slice(0, 15).map((cur) => (
+                            <option key={`feat-${cur.code}`} value={cur.code}>
+                              {cur.code} ({cur.symbol}) — {cur.name} · {cur.country}
+                            </option>
+                          ))}
+                        </optgroup>
+                        <optgroup label="All Countries (ISO 4217)">
+                          {WORLD_CURRENCIES.slice(15).map((cur) => (
+                            <option key={cur.code} value={cur.code}>
+                              {cur.code} ({cur.symbol}) — {cur.name} · {cur.country}
+                            </option>
+                          ))}
+                        </optgroup>
                       </select>
                     </label>
                   );
@@ -224,7 +238,7 @@ export function WorkspacePaymentConnections({ token, initialGateway, onBack }: {
                 );
               })}
             </fieldset>
-            {!secure && <p role="alert" className="text-xs text-red-500">Open AQYM over HTTPS or localhost to save credentials.</p>}
+            {!secure && <p role="alert" className="text-xs text-red-500">Open A2U over HTTPS or localhost to save credentials.</p>}
             {formError && <p role="alert" className="text-xs text-red-500">{formError}</p>}
             <button type="submit" className={button} disabled={!secure || busy}>{busy ? 'Saving…' : 'Save connection'}</button>
           </form>

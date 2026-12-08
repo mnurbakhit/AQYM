@@ -178,7 +178,10 @@ export const WorkflowLogsDrawer: React.FC<WorkflowLogsDrawerProps> = ({
               key={entry.id}
               className="px-4 py-1.5 flex items-center gap-3 hover:bg-slate-50 dark:hover:bg-[#171C27]"
             >
-              <span className="text-slate-400 dark:text-slate-500 tabular-nums shrink-0 w-16">
+              <span
+                data-no-translate
+                className="text-slate-400 dark:text-slate-500 tabular-nums shrink-0 w-16"
+              >
                 {formatTime(entry.timestamp)}
               </span>
 
@@ -205,7 +208,10 @@ export const WorkflowLogsDrawer: React.FC<WorkflowLogsDrawerProps> = ({
               </span>
 
               {entry.nodeName && (
-                <span className="text-slate-700 dark:text-slate-200 font-semibold shrink-0 max-w-[160px] truncate">
+                <span
+                  data-no-translate
+                  className="text-slate-700 dark:text-slate-200 font-semibold shrink-0 max-w-[160px] truncate"
+                >
                   {entry.nodeName}
                 </span>
               )}

@@ -26,27 +26,27 @@ interface WebsiteSettingsPanelProps {
 }
 
 const DEFAULT_WEBSITE_DRAFT: WebsitePlatformSettings = {
-  platformName: 'AQYM',
-  siteTitle: 'AQYM — Visual Workflow Automation',
+  platformName: 'A2U',
+  siteTitle: 'A2U — Visual Workflow Automation',
   logoUrl: '',
   faviconUrl: '',
   heroImageUrl: '/src/assets/images/aqym_platform_hero_1796588414262.jpg',
   pipelineImageUrl: '/src/assets/images/aqym_cloud_pipeline_1796588415060.jpg',
   seoDescription:
-    'AQYM visual workflow automation platform with live webhooks, background scheduling, multi-LLM AI nodes, automated error repair, and 5-language support.',
+    'A2U visual workflow automation platform with live webhooks, background scheduling, multi-LLM AI nodes, automated error repair, and 5-language support.',
   seoKeywords: 'workflow automation, AI agents, webhooks, scheduled pipelines, QPay integration',
   ogImageUrl: '',
   contactEmail: '',
   contactPhone: '',
   contactAddress: '',
-  footerText: 'AQYM Visual Automation Platform',
+  footerText: 'A2U Visual Automation Platform',
   companyMission:
     'Our mission is to empower every team to automate complex APIs, AI models, and everyday business operations from one dependable canvas.',
   aboutHeadline: 'Built to make resilient cloud automation effortless for growing teams.',
   aboutSubtitle:
-    'AQYM brings visual node orchestration, frontier AI providers, local payment rails, and continuous background execution into one cohesive platform.',
+    'A2U brings visual node orchestration, frontier AI providers, local payment rails, and continuous background execution into one cohesive platform.',
   aboutStory:
-    'Teams shouldn’t have to stitch together brittle scripts, scattered cron jobs, and disconnected API glue just to run reliable daily operations.\n\nWe created AQYM so engineers, operators, and product builders can inspect every JSON step visually, connect both global LLMs and regional merchant gateways like QPay, and let published workflows execute continuously on the server.',
+    'Teams shouldn’t have to stitch together brittle scripts, scattered cron jobs, and disconnected API glue just to run reliable daily operations.\n\nWe created A2U so engineers, operators, and product builders can inspect every JSON step visually, connect both global LLMs and regional merchant gateways like QPay, and let published workflows execute continuously on the server.',
   aboutFoundedYear: '2025',
   aboutHeadquarters: 'Ulaanbaatar & Global Cloud',
   aboutTeamNote:
@@ -205,7 +205,7 @@ export const WebsiteSettingsPanel: React.FC<WebsiteSettingsPanelProps> = ({
                   maxLength={60}
                   value={draft.platformName}
                   onChange={(e) => setDraft((p) => ({ ...p, platformName: e.target.value }))}
-                  placeholder="AQYM"
+                  placeholder="A2U"
                   className="w-full px-3 py-2 text-xs rounded-lg bg-slate-50 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D]"
                 />
               </div>
@@ -219,7 +219,7 @@ export const WebsiteSettingsPanel: React.FC<WebsiteSettingsPanelProps> = ({
                   maxLength={120}
                   value={draft.siteTitle}
                   onChange={(e) => setDraft((p) => ({ ...p, siteTitle: e.target.value }))}
-                  placeholder="AQYM — Visual Workflow Automation"
+                  placeholder="A2U — Visual Workflow Automation"
                   className="w-full px-3 py-2 text-xs rounded-lg bg-slate-50 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D]"
                 />
               </div>
@@ -375,7 +375,7 @@ export const WebsiteSettingsPanel: React.FC<WebsiteSettingsPanelProps> = ({
                     type="email"
                     value={draft.contactEmail}
                     onChange={(e) => setDraft((p) => ({ ...p, contactEmail: e.target.value }))}
-                    placeholder="support@aqym.io"
+                    placeholder="support@a2u.mn"
                     className="w-full px-3 py-1.5 text-xs rounded-lg bg-slate-50 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D]"
                   />
                 </div>
@@ -409,7 +409,7 @@ export const WebsiteSettingsPanel: React.FC<WebsiteSettingsPanelProps> = ({
                     type="text"
                     value={draft.footerText}
                     onChange={(e) => setDraft((p) => ({ ...p, footerText: e.target.value }))}
-                    placeholder="AQYM Visual Automation Platform"
+                    placeholder="A2U Visual Automation Platform"
                     className="w-full px-3 py-1.5 text-xs rounded-lg bg-slate-50 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D]"
                   />
                 </div>

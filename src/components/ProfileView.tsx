@@ -441,7 +441,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100 truncate">
                 {currentUser.name}
               </h1>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+              <p data-no-translate className="text-xs text-slate-500 dark:text-slate-400 truncate">
                 {currentUser.email}
                 {currentUser.jobTitle ? ` · ${currentUser.jobTitle}` : ''}
               </p>
@@ -743,7 +743,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   <p className="text-[11px] text-amber-800/90 dark:text-amber-200/90">
                     Store these codes somewhere safe. Each code can sign you in once if you lose your authenticator device.
                   </p>
-                  <div className="grid grid-cols-2 gap-1.5 font-mono text-xs tabular-nums">
+                  <div
+                    data-no-translate
+                    className="grid grid-cols-2 gap-1.5 font-mono text-xs tabular-nums"
+                  >
                     {recoveryCodes.map((rc) => (
                       <div
                         key={rc}
@@ -846,7 +849,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                         {copiedSecret ? 'Copied' : 'Copy'}
                       </button>
                     </div>
-                    <div className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#262D3D] bg-slate-50 dark:bg-[#0D1017] font-mono text-xs text-slate-800 dark:text-slate-200 break-all select-all">
+                    <div
+                      data-no-translate
+                      className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#262D3D] bg-slate-50 dark:bg-[#0D1017] font-mono text-xs text-slate-800 dark:text-slate-200 break-all select-all"
+                    >
                       {setupData.secret}
                     </div>
                   </div>

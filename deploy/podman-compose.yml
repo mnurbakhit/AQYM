@@ -1,0 +1,220 @@
+# ==============================================================================
+# A2U AI Workflow Automation Platform — Isolated Podman / Docker Compose Stack
+# Target VPS: AlmaLinux 8.10 · Podman 4.9.4 · Apache 2.4 Reverse Proxy
+# Network: Isolated private bridge `a2u-net` (PostgreSQL & Redis NOT exposed)
+# Host binding: ONLY 127.0.0.1:3100 -> Apache 2.4 terminates TLS 1.2/1.3
+# ==============================================================================
+
+name: a2u
+
+networks:
+  a2u-net:
+    driver: bridge
+    name: a2u-net
+
+volumes:
+  a2u-postgres-data:
+    name: a2u-postgres-data
+  a2u-redis-data:
+    name: a2u-redis-data
+  a2u-app-data:
+    name: a2u-app-data
+  a2u-app-logs:
+    name: a2u-app-logs
+
+services:
+  a2u-postgres:
+    image: docker.io/library/postgres:17-alpine
+    container_name: a2u-postgres
+    restart: unless-stopped
+    networks:
+      - a2u-net
+    environment:
+      POSTGRES_DB: ${A2U_DB_NAME:-a2u}
+      POSTGRES_USER: ${A2U_DB_USER:-a2u_app}
+      POSTGRES_PASSWORD: ${A2U_DB_PASSWORD:?Set A2U_DB_PASSWORD in .env}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    command:
+      - postgres
+      - -c
+      - max_connections=100
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - effective_cache_size=768MB
+      - -c
+      - work_mem=8MB
+      - -c
+      - log_min_duration_statement=500
+    volumes:
+      - a2u-postgres-data:/var/lib/postgresql/data
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "1.5"
+          memory: 1536M
+          pids: 256
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${A2U_DB_USER:-a2u_app} -d ${A2U_DB_NAME:-a2u}"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  a2u-redis:
+    image: docker.io/library/redis:7-alpine
+    container_name: a2u-redis
+    restart: unless-stopped
+    networks:
+      - a2u-net
+    command:
+      - redis-server
+      - --requirepass
+      - ${A2U_REDIS_PASSWORD:?Set A2U_REDIS_PASSWORD in .env}
+      - --appendonly
+      - "yes"
+      - --appendfsync
+      - everysec
+      - --save
+      - "900 1"
+      - --save
+      - "300 10"
+      - --maxmemory
+      - 512mb
+      - --maxmemory-policy
+      - noeviction
+      - --rename-command
+      - FLUSHALL
+      - ""
+      - --rename-command
+      - FLUSHDB
+      - ""
+    volumes:
+      - a2u-redis-data:/data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: "0.75"
+          memory: 640M
+          pids: 128
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -a ${A2U_REDIS_PASSWORD} ping | grep -q PONG"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  a2u-app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: a2u-platform:${A2U_IMAGE_TAG:-latest}
+    container_name: a2u-app
+    restart: unless-stopped
+    depends_on:
+      a2u-postgres:
+        condition: service_healthy
+      a2u-redis:
+        condition: service_healthy
+    networks:
+      - a2u-net
+    ports:
+      # Bound strictly to localhost; Apache 2.4 reverse proxy handles public TLS
+      - "127.0.0.1:${A2U_PORT:-3100}:3100"
+    env_file:
+      - ../.env
+    environment:
+      NODE_ENV: production
+      PORT: "3100"
+      A2U_STRICT_SECURITY_HEADERS: "true"
+      A2U_DISABLE_INLINE_SCHEDULER: "true"
+      DATABASE_URL: postgresql://${A2U_DB_USER:-a2u_app}:${A2U_DB_PASSWORD}@a2u-postgres:5432/${A2U_DB_NAME:-a2u}
+      REDIS_URL: redis://:${A2U_REDIS_PASSWORD}@a2u-redis:6379/0
+    volumes:
+      - a2u-app-data:/app/.flowcraft-data
+      - a2u-app-logs:/app/logs
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 1536M
+          pids: 256
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3100/api/health >/dev/null 2>&1 || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 4
+      start_period: 25s
+
+  a2u-worker:
+    image: a2u-platform:${A2U_IMAGE_TAG:-latest}
+    container_name: a2u-worker
+    restart: unless-stopped
+    command: ["npx", "tsx", "deploy/worker.ts"]
+    depends_on:
+      a2u-app:
+        condition: service_healthy
+      a2u-redis:
+        condition: service_healthy
+    networks:
+      - a2u-net
+    env_file:
+      - ../.env
+    environment:
+      NODE_ENV: production
+      A2U_INTERNAL_API_URL: http://a2u-app:3100
+      DATABASE_URL: postgresql://${A2U_DB_USER:-a2u_app}:${A2U_DB_PASSWORD}@a2u-postgres:5432/${A2U_DB_NAME:-a2u}
+      REDIS_URL: redis://:${A2U_REDIS_PASSWORD}@a2u-redis:6379/0
+    volumes:
+      - a2u-app-data:/app/.flowcraft-data
+      - a2u-app-logs:/app/logs
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 768M
+          pids: 192
+
+  a2u-scheduler:
+    image: a2u-platform:${A2U_IMAGE_TAG:-latest}
+    container_name: a2u-scheduler
+    restart: unless-stopped
+    command: ["npx", "tsx", "deploy/scheduler.ts"]
+    depends_on:
+      a2u-app:
+        condition: service_healthy
+    networks:
+      - a2u-net
+    env_file:
+      - ../.env
+    environment:
+      NODE_ENV: production
+      A2U_INTERNAL_API_URL: http://a2u-app:3100
+      A2U_SCHEDULER_TICK_MS: "5000"
+    volumes:
+      - a2u-app-data:/app/.flowcraft-data
+      - a2u-app-logs:/app/logs
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 384M
+          pids: 128

@@ -12,7 +12,6 @@ import {
 import { paymentTriggerMode, standaloneNodeGateway } from '../data/billing';
 import type { BillingReceipt, CheckoutSession } from '../data/billing';
 import { NODE_CATALOG_MAP } from '../data/nodeCatalog';
-import { recordFreeAiUsage } from '../utils/aiUsage';
 import { fetchJsonSafe } from '../utils/apiClient';
 
 function getPathValue(obj: unknown, pathExpr: string): unknown {
@@ -202,7 +201,7 @@ async function aiModel(args: {
       }),
     });
     const usedModel = data.model || model || 'gemini-4-hydrogen';
-    recordFreeAiUsage(usedModel, data.usage?.totalTokens ?? 0);
+    // Server account usage is authoritative; never increment browser storage.
     return {
       text: data.text || '',
       parsedJson: data.parsedJson,

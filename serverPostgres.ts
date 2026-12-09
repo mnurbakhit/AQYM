@@ -769,8 +769,10 @@ export async function repoCheckAndIncrementExecution(
   });
 }
 
-export async function repoRecordAiUsage(userId: string, totalTokens: number): Promise<RepoUsageCounters> {
-  const safeTokens = Math.max(0, Math.round(Number(totalTokens) || 0));
+// One row per authenticated account. Reserve the request before upstream work;
+// record returned tokens separately, without incrementing the request a second time.
+async function repoUpdateAiUsage(userId:string,totalTokens:number,requestIncrement:0|1,limits?:{dailyAiRequestsLimit:number;monthlyAiTokensLimit:number}):Promise<RepoUsageCounters|null> {
+  const safeTokens = Math.min(2147483647,Math.max(0, Math.round(Number(totalTokens) || 0)));
   return withTransaction(async (client) => {
     const today = new Date().toISOString().slice(0, 10);
     const month = new Date().toISOString().slice(0, 7);
@@ -781,11 +783,13 @@ export async function repoRecordAiUsage(userId: string, totalTokens: number): Pr
     );
     const curRes = await client.query('SELECT * FROM a2u_usage_counters WHERE user_id = $1 FOR UPDATE', [userId]);
     const current = normalizeUsageCounters(curRes.rows[0]);
+    if(limits && ((limits.dailyAiRequestsLimit>0 && current.dailyAiRequests>=limits.dailyAiRequestsLimit) ||
+      (limits.monthlyAiTokensLimit>0 && current.monthlyAiTokens>=limits.monthlyAiTokensLimit))) return null;
     const next: RepoUsageCounters = {
       ...current,
-      dailyAiRequests: current.dailyAiRequests + 1,
-      dailyAiTokens: current.dailyAiTokens + safeTokens,
-      monthlyAiTokens: current.monthlyAiTokens + safeTokens,
+      dailyAiRequests: Math.min(2147483647,current.dailyAiRequests + requestIncrement),
+      dailyAiTokens: Math.min(2147483647,current.dailyAiTokens + safeTokens),
+      monthlyAiTokens: Math.min(2147483647,current.monthlyAiTokens + safeTokens),
     };
     await client.query(
       `UPDATE a2u_usage_counters SET
@@ -812,6 +816,17 @@ export async function repoRecordAiUsage(userId: string, totalTokens: number): Pr
     );
     return next;
   });
+}
+
+export async function repoReserveAiRequest(userId:string,limits:{dailyAiRequestsLimit:number;monthlyAiTokensLimit:number}):Promise<RepoUsageCounters|null>{
+  return repoUpdateAiUsage(userId,0,1,limits);
+}
+export async function repoRecordAiTokens(userId:string,totalTokens:number):Promise<RepoUsageCounters>{
+  return (await repoUpdateAiUsage(userId,totalTokens,0))!;
+}
+// Compatibility for old direct callers. Do not use after reserving a request.
+export async function repoRecordAiUsage(userId:string,totalTokens:number):Promise<RepoUsageCounters>{
+  return (await repoUpdateAiUsage(userId,totalTokens,1))!;
 }
 
 // ---------------- Workspaces, Workflows, Nodes, Edges, Credentials ----------------

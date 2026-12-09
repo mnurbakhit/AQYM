@@ -82,7 +82,8 @@ import {
   listUserSessions,
   markPhoneVerifiedForUser,
   type PublicUser,
-  recordServerAiUsage,
+  runAccountAiRequest,
+  AccountAiQuotaError,
   registerUser,
   removeUsagePlan,
   removeWorkspaceLanguage,
@@ -181,6 +182,7 @@ function safeParseAiJson<T>(rawText: string, fallback: T): T {
 }
 
 function extractGeminiError(err: unknown, fallback = 'Gemini API request failed'): { status: number; message: string } {
+  if(err instanceof AccountAiQuotaError)return {status:429,message:err.message};
   const rawMessage = err instanceof Error ? err.message : String(err || fallback);
   const trimmed = rawMessage.trim();
 
@@ -236,6 +238,16 @@ function extractGeminiError(err: unknown, fallback = 'Gemini API request failed'
     return { status: 429, message };
   }
   return { status, message };
+}
+
+// Pool usage is model-specific telemetry, not a second account debit.
+// The authenticated account row is reserved exactly once across all fallbacks.
+async function runMeteredFreeTierAi(req:Parameters<typeof runFreeTierAiWithFallback>[0]){
+  const initial=getFreeAiPoolSnapshot(req.userId,req.planQuotaAllowed,req.userCredentials);
+  if(initial.allExhausted)throw new FreeAiPoolExhaustedError('Your account quota or available AI models are exhausted.',initial);
+  const result=await runAccountAiRequest(req.userId,()=>runFreeTierAiWithFallback({...req,planQuotaAllowed:true}),r=>r.usage.totalTokens);
+  const quota=await checkAiQuota(req.userId);
+  return {...result,poolStatus:getFreeAiPoolSnapshot(req.userId,quota.allowed,req.userCredentials)};
 }
 
 async function generateContentWithRetry(
@@ -1437,12 +1449,7 @@ async function startServer() {
         for (let offset = 0; offset < entries.length; offset += 25) {
           const batch = entries.slice(offset, offset + 25);
           const allowed = new Set(batch.map(({ key }) => key));
-          const response = await translateLabels(ai, englishName, batch);
-          const usage = response.usageMetadata;
-          await recordServerAiUsage(
-            actor.id,
-            usage?.totalTokenCount ?? (usage?.promptTokenCount ?? 0) + (usage?.candidatesTokenCount ?? 0)
-          );
+          const response = await runAccountAiRequest(actor.id,()=>translateLabels(ai,englishName,batch),r=>r.usageMetadata?.totalTokenCount ?? ((r.usageMetadata?.promptTokenCount??0)+(r.usageMetadata?.candidatesTokenCount??0)));
           const parsed = safeParseAiJson<{ translations?: { key: string; text: string }[] }>(response.text ?? '', {});
           if (!Array.isArray(parsed.translations)) throw new Error('AI did not return a translation dictionary.');
           for (const item of parsed.translations) {
@@ -1563,14 +1570,7 @@ async function startServer() {
           res.status(403).json({ error: 'Automatic translation is disabled by the Super Admin.' });
           return;
         }
-        const optionalUser = await getOptionalAuthUser(req);
-        if (optionalUser) {
-          const aiQuota = await checkAiQuota(optionalUser.id);
-          if (!aiQuota.allowed) {
-            res.status(429).json({ error: aiQuota.reason });
-            return;
-          }
-        }
+        const actor = (req as AuthenticatedRequest).authUser!;
 
         const { targetLanguage = 'en', texts = {} } = req.body ?? {};
         const langMap: Record<string, string> = {
@@ -1636,7 +1636,7 @@ async function startServer() {
           return;
         }
 
-        const response = await translateLabels(ai, targetName, missing);
+        const response = await runAccountAiRequest(actor.id,()=>translateLabels(ai,targetName,missing),r=>r.usageMetadata?.totalTokenCount ?? ((r.usageMetadata?.promptTokenCount??0)+(r.usageMetadata?.candidatesTokenCount??0)));
         const parsed = safeParseAiJson<{ translations?: { key: string; text: string }[] }>(
           response.text ?? '{}',
           {}
@@ -1664,10 +1664,7 @@ async function startServer() {
             usageMeta?.totalTokenCount ??
             (usageMeta?.promptTokenCount ?? 0) + (usageMeta?.candidatesTokenCount ?? 0),
         };
-        if (optionalUser) {
-          await recordServerAiUsage(optionalUser.id, usageObj.totalTokens);
-        }
-        res.json({
+         res.json({
           targetLanguage: targetKey,
           translations: resultMap,
           cachedCount: entries.length - missing.length,
@@ -2079,7 +2076,7 @@ async function startServer() {
           return;
         }
 
-        const waterfall = await runFreeTierAiWithFallback({
+        const waterfall = await runMeteredFreeTierAi({
           userId: user.id,
           prompt: prompt.trim(),
           systemInstruction: typeof systemInstruction === 'string' ? systemInstruction.trim() : undefined,
@@ -2094,7 +2091,7 @@ async function startServer() {
           parsedJson = safeParseAiJson<unknown>(waterfall.text, undefined);
         }
 
-        await recordServerAiUsage(user.id, waterfall.usage.totalTokens);
+        // Already accounted for by runMeteredFreeTierAi.
 
         res.json({
           provider: waterfall.provider,
@@ -2141,9 +2138,9 @@ async function startServer() {
           });
           return;
         }
-        const optionalUser = await getOptionalAuthUser(req);
-        const aiQuota = optionalUser ? await checkAiQuota(optionalUser.id) : { allowed: true };
-        const userCredentials = optionalUser ? (await getOrCreateWorkspace(optionalUser.id, true)).credentials : [];
+        const actor = (req as AuthenticatedRequest).authUser!;
+        const aiQuota = await checkAiQuota(actor.id);
+        const userCredentials = (await getOrCreateWorkspace(actor.id, true)).credentials;
 
         const {
           model = 'gemini-4-hydrogen',
@@ -2261,8 +2258,8 @@ async function startServer() {
           required: ['answer', 'diagnosis', 'fixSummary', 'canAutoFix', 'nodeFixes'],
         };
 
-        const waterfall = await runFreeTierAiWithFallback({
-          userId: optionalUser?.id ?? 'anonymous',
+        const waterfall = await runMeteredFreeTierAi({
+          userId: actor.id,
           prompt: cleanQuestion
             ? `Answer the user question ("${cleanQuestion}") and provide any applicable workflow fix:\n${JSON.stringify(promptPayload, null, 2)}`
             : `Diagnose and fix these workflow issues:\n${JSON.stringify(promptPayload, null, 2)}`,
@@ -2315,10 +2312,7 @@ async function startServer() {
         });
 
         const usage = waterfall.usage;
-        if (optionalUser) {
-          await recordServerAiUsage(optionalUser.id, usage.totalTokens);
-        }
-
+ 
         res.json({
           model: waterfall.modelId,
           modelLabel: waterfall.modelLabel,
@@ -2482,7 +2476,7 @@ async function startServer() {
         if (provider === 'free_auto' || (provider === 'gemini' && !explicitApiKey)) {
           const aiQuota = await checkAiQuota(user.id);
           try {
-            const waterfall = await runFreeTierAiWithFallback({
+            const waterfall = await runMeteredFreeTierAi({
               userId: user.id,
               prompt: userContents,
               systemInstruction,
@@ -2499,7 +2493,7 @@ async function startServer() {
             resolvedModelLabel = waterfall.modelLabel;
             switchedFrom = waterfall.switchedFrom;
             freeAiPoolSnapshot = waterfall.poolStatus;
-            await recordServerAiUsage(user.id, usage.totalTokens);
+            // Already accounted for by runMeteredFreeTierAi.
           } catch (err) {
             if (err instanceof FreeAiPoolExhaustedError) {
               res.status(429).json({

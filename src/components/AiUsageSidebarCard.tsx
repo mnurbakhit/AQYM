@@ -29,13 +29,17 @@ export const AiUsageSidebarCard: React.FC<AiUsageSidebarCardProps> = ({
 
   useEffect(() => {
     const controller = new AbortController();
+    setSnapshot(undefined);
     const refresh = async () => {
       try {
         const response = await fetch('/api/workspace/usage', {
           headers: { Authorization: `Bearer ${authToken}` },
           signal: controller.signal,
         });
-        if (response.ok) setSnapshot(await response.json());
+        if (response.ok) {
+          const next=await response.json();
+          if(!controller.signal.aborted)setSnapshot(next);
+        }
       } catch {
         // Keep the last reading during transient network errors.
       }
@@ -60,8 +64,9 @@ export const AiUsageSidebarCard: React.FC<AiUsageSidebarCardProps> = ({
     return () => window.clearInterval(tick);
   }, [allExhausted, expanded]);
 
-  const totalUsed = pool ? pool.totalUsed : planUsed;
-  const totalLimit = pool ? pool.totalLimit : planLimit;
+  // Show only the current account's persisted plan counter, not summed model telemetry.
+  const totalUsed = planUsed;
+  const totalLimit = planLimit;
   const label =
     totalLimit === undefined
       ? 'Loading'
@@ -132,7 +137,7 @@ export const AiUsageSidebarCard: React.FC<AiUsageSidebarCardProps> = ({
             <div className="mt-1 flex items-center gap-2 text-[10px] text-slate-500 dark:text-slate-400">
               <span className="truncate">
                 {allExhausted
-                  ? 'All free models exhausted'
+                  ? planExhausted || pool?.planQuotaExhausted ? 'Your account quota reached' : 'AI models unavailable or exhausted'
                   : activeModelLabel
                   ? `Active: ${activeModelLabel}`
                   : 'Auto multi-AI pool'}
@@ -179,7 +184,7 @@ export const AiUsageSidebarCard: React.FC<AiUsageSidebarCardProps> = ({
             </span>
           </div>
           <p className="text-[10px] leading-snug text-slate-700 dark:text-slate-300">
-            All daily free-tier AI limits are reached. If you agree, please enter your own API Credential to continue.
+            {planExhausted || pool?.planQuotaExhausted ? 'Your account quota is exhausted. Wait for the quota reset or review your Usage Plan.' : 'The configured AI models are unavailable or exhausted. A shared provider key may have its own limit.'}
           </p>
           <button
             type="button"
@@ -196,7 +201,7 @@ export const AiUsageSidebarCard: React.FC<AiUsageSidebarCardProps> = ({
       {expanded && pool && (
         <div className="mt-2 space-y-1.5 border-t border-slate-200 pt-2 dark:border-[#242B3A]">
           <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
-            <span>Auto-fallback pool ({pool.availableCount}/{pool.configuredCount})</span>
+            <span>Model activity (this account, current process) · {pool.availableCount}/{pool.configuredCount}</span>
             <span className="tabular-nums">Reset: {resetCountdown}</span>
           </div>
           <div className="max-h-36 space-y-1 overflow-y-auto pr-0.5">

@@ -76,6 +76,7 @@ jobs:
       - run: node --experimental-transform-types --test tests/legacy-migration.test.ts
       - run: node --experimental-transform-types --test tests/code-runtime.integration.test.ts
       - run: node --experimental-transform-types --test tests/background-runtime.integration.test.ts
+      - run: node --experimental-transform-types --test tests/ai-account-usage.integration.test.ts
       - run: |
           PORT=3100 node --experimental-transform-types server.ts > /tmp/a2u-test.log 2>&1 &
           pid=$!

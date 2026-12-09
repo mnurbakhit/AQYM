@@ -100,6 +100,8 @@ import {
   repoReassignLanguageUsers,
   repoReassignPlanUsers,
   repoRecordAiUsage,
+  repoReserveAiRequest,
+  repoRecordAiTokens,
   repoRecordExecutionWithSteps,
   repoRevokeAllUserSessions,
   repoRevokeSessionById,
@@ -705,7 +707,10 @@ function computeEffectivePlanAndLimits(
   userOrders: BillingOrder[]
 ): { plan: UsagePlanId | null; planDef?: UsagePlanDefinition; limits: PlanLimits } {
   if (user?.role === 'super_admin') {
-    return { plan: null, limits: resolvePlanLimits(null, undefined, undefined, true) };
+    // Admin workflow privileges remain unlimited, but shared AI has its own account budget.
+    const requested=Number(process.env.A2U_ADMIN_DAILY_FREE_AI_REQUEST_LIMIT ?? 250);
+    const dailyAiRequestsLimit=Number.isSafeInteger(requested)&&requested>0&&requested<=100000?requested:250;
+    return { plan: null, limits: {...resolvePlanLimits(null, undefined, undefined, true),dailyAiRequestsLimit} };
   }
   const paidOrder = findPaidAccessOrder(userOrders);
   const localTest = getLocalTestPlan(user?.id, plans);
@@ -1398,7 +1403,7 @@ export async function checkExecutionQuota(userId: string): Promise<{
   if (limits.dailyExecutionsLimit > 0 && usage.dailyExecutions >= limits.dailyExecutionsLimit) {
     return {
       allowed: false,
-      reason: `Daily execution quota reached (${usage.dailyExecutions}/${limits.dailyExecutionsLimit} on ${plan?.toUpperCase() ?? 'FREE'} plan). Upgrade plan in Insights to continue.`,
+      reason: `Daily execution quota reached (${usage.dailyExecutions}/${limits.dailyExecutionsLimit} on ${plan?.toUpperCase() ?? 'ADMIN'} plan). Upgrade plan in Insights to continue.`,
       usage,
       limits,
       plan,
@@ -1477,7 +1482,7 @@ export async function checkAiQuota(userId: string): Promise<{
   if (limits.dailyAiRequestsLimit > 0 && usage.dailyAiRequests >= limits.dailyAiRequestsLimit) {
     return {
       allowed: false,
-      reason: `Daily AI request limit reached (${usage.dailyAiRequests}/${limits.dailyAiRequestsLimit} on ${plan?.toUpperCase() ?? 'FREE'} plan).`,
+      reason: `Daily AI request limit reached (${usage.dailyAiRequests}/${limits.dailyAiRequestsLimit} on ${plan?.toUpperCase() ?? 'ADMIN'} plan).`,
       usage,
       limits,
       plan,
@@ -1512,6 +1517,41 @@ export async function recordServerAiUsage(userId: string, totalTokens: number): 
   usage.monthlyAiTokens += safeTokens;
   saveDevStore();
   return usage;
+}
+
+export class AccountAiQuotaError extends Error {
+  status=429;
+  constructor(message='Your account AI quota has been reached.'){super(message);this.name='AccountAiQuotaError';}
+}
+
+/** Charge one logical shared AI request to the authenticated actor or workflow owner.
+ * Failed provider attempts count once; fallback/retry inside the operation does
+ * not reserve again. Never retry the operation if accounting fails.
+ */
+export async function runAccountAiRequest<T>(userId:string,operation:()=>Promise<T>,tokens:(result:T)=>number):Promise<T>{
+  if(!userId)throw new Error('AI account required');
+  const user=await getStoredUserById(userId);
+  if(!user||isSuspended(user))throw new Error('Active AI account required');
+  const quota=await checkAiQuota(userId);
+  if(!quota.allowed)throw new AccountAiQuotaError(quota.reason);
+  if(isPostgresActive()){
+    if(!(await repoReserveAiRequest(userId,quota.limits)))throw new AccountAiQuotaError();
+    const result=await operation();
+    await repoRecordAiTokens(userId,tokens(result));
+    return result;
+  }
+  // Development file backend: synchronous mutation before awaiting the provider.
+  const store=ensureDevStoreLoaded();
+  const ws=store.workspaces[userId]??={workflows:[],credentials:[],executions:[],logs:[],lastScheduleRunAt:{},usage:emptyUsageCounters()};
+  const usage=ensureUserUsage(ws);
+  if((quota.limits.dailyAiRequestsLimit>0&&usage.dailyAiRequests>=quota.limits.dailyAiRequestsLimit)||
+     (quota.limits.monthlyAiTokensLimit>0&&usage.monthlyAiTokens>=quota.limits.monthlyAiTokensLimit))throw new AccountAiQuotaError();
+  usage.dailyAiRequests++;saveDevStore();
+  const result=await operation();
+  const fresh=ensureUserUsage(ws);
+  const count=Math.max(0,Math.round(Number(tokens(result))||0));
+  fresh.dailyAiTokens+=count;fresh.monthlyAiTokens+=count;saveDevStore();
+  return result;
 }
 
 // ---------------- Auth, Persistent Sessions, & Explicit Admin Bootstrap ----------------
@@ -3889,7 +3929,9 @@ async function executeServerNode(
           const item = itemsToProcess[i];
           const prompt = String(resolveExpr(String(params.prompt || ''), item, i, byName));
           const systemPrompt = String(resolveExpr(String(params.systemPrompt || ''), item, i, byName));
+          const responseText = await runAccountAiRequest(userId,async()=>{
           let responseText = '';
+          let totalTokens=0;
           let lastErr: unknown;
           for (let attempt = 0; attempt < 3; attempt++) {
             try {
@@ -3899,7 +3941,7 @@ async function executeServerNode(
                 ...(systemPrompt ? { config: { systemInstruction: systemPrompt } } : {}),
               });
               responseText = (response.text ?? '').trim();
-              await recordServerAiUsage(userId, response.usageMetadata?.totalTokenCount ?? 0);
+              totalTokens=response.usageMetadata?.totalTokenCount ?? ((response.usageMetadata?.promptTokenCount??0)+(response.usageMetadata?.candidatesTokenCount??0));
               lastErr = null;
               break;
             } catch (err) {
@@ -3919,7 +3961,9 @@ async function executeServerNode(
             }
             throw lastErr instanceof Error ? lastErr : new Error(raw);
           }
-          outItems.push({ json: { ...item.json, [outputField]: responseText } });
+          return {responseText,totalTokens};
+          },result=>result.totalTokens);
+          outItems.push({ json: { ...item.json, [outputField]: responseText.responseText } });
         }
         return { main: outItems };
       }

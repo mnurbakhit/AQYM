@@ -697,7 +697,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
               </span>
             </div>
             <div className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
-              {javascriptUsage && <span className="block">JavaScript: {javascriptUsage.dailyLimit!==undefined ? `${javascriptUsage.usedToday??0}/${javascriptUsage.dailyLimit} today (UTC)` : javascriptUsage.allowed?'Admin policy':'Not available'}{!javascriptUsage.allowed && ` · ${javascriptUsage.reason}`}</span>}
+              {javascriptUsage && <span className="block">Code / built-in calculation: {javascriptUsage.dailyLimit!==undefined ? `${javascriptUsage.usedToday??0}/${javascriptUsage.dailyLimit} today (UTC)` : javascriptUsage.allowed?'Admin policy':'Not available'}{!javascriptUsage.allowed && ` · ${javascriptUsage.reason}`}</span>}
               AI: {effectiveDailyAiReq}/{formatQuota(activeLimits.dailyAiRequestsLimit)} today ·{' '}
               <button
                 onClick={() => setActiveTab('plans')}
@@ -1343,7 +1343,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                         </div>
                         <div className="flex items-center justify-between">
                           <dt className="text-slate-500 dark:text-slate-400">Daily JavaScript attempts</dt>
-                          <dd className="font-mono tabular-nums font-semibold">{plan.monthlyPriceUsd>0?(plan.limits.dailyJavaScriptExecutionsLimit||Math.min(plan.limits.dailyExecutionsLimit,100000)).toLocaleString():'Not included'}</dd>
+                          <dd className="font-mono tabular-nums font-semibold">{plan.monthlyPriceUsd>0?(plan.limits.dailyJavaScriptExecutionsLimit||Math.min(plan.limits.dailyExecutionsLimit,100000)).toLocaleString():`${Math.min(plan.limits.dailyExecutionsLimit,100000).toLocaleString()} (built-in manual only)`}</dd>
                         </div>
                         <div className="flex items-center justify-between">
                           <dt className="text-slate-500 dark:text-slate-400">Daily AI requests</dt>

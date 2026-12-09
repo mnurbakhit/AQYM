@@ -45,7 +45,17 @@ test('v6 additive migration; paid plan, UTC budget, global admission, fencing an
   process.env.A2U_PAID_JS_ENABLED='false';
   assert.deepEqual(await executeWorkspaceCode(actor(recipeUser),settings,INVOICE_BALANCE_SOURCE,items,undefined,true),[{json:{invoice:'INV-20',daysOverdue:18,balance:200}}]);
   assert.equal(await getCodeUsage(recipeUser),1);
-  await assert.rejects(executeWorkspaceCode(actor(freeUser),settings,INVOICE_BALANCE_SOURCE,items,undefined,true),/paid Usage Plan/);
+  // Free manual fixed recipe uses the current plan quota, not a paid receipt.
+  assert.deepEqual(await executeWorkspaceCode(actor(freeUser),settings,INVOICE_BALANCE_SOURCE,items,undefined,true),[{json:{invoice:'INV-20',daysOverdue:18,balance:200}}]);
+  assert.equal(await getCodeUsage(freeUser),1);
+  await assert.rejects(executeWorkspaceCode(actor(freeUser),settings,INVOICE_BALANCE_SOURCE+' ',items,undefined,true),/paid Usage Plan/);
+  await pool.query("UPDATE a2u_users SET plan='free',custom_limits=$2 WHERE id=$1",[freeUser,JSON.stringify({dailyExecutionsLimit:2})]);
+  assert.deepEqual(await executeWorkspaceCode(actor(freeUser),settings,INVOICE_BALANCE_SOURCE,items,undefined,true),[{json:{invoice:'INV-20',daysOverdue:18,balance:200}}]);
+  await assert.rejects(executeWorkspaceCode(actor(freeUser),settings,INVOICE_BALANCE_SOURCE,items,undefined,true),/quota/);
+  await pool.query("UPDATE a2u_code_runtime SET daily_key=(NOW() AT TIME ZONE 'UTC')::date-1 WHERE user_id=$1",[freeUser]);
+  assert.deepEqual(await executeWorkspaceCode(actor(freeUser),settings,INVOICE_BALANCE_SOURCE,items,undefined,true),[{json:{invoice:'INV-20',daysOverdue:18,balance:200}}]);
+  await assert.rejects(executeWorkspaceCode(actor(freeUser),{...settings,codeNodeEnabled:false},INVOICE_BALANCE_SOURCE,items,undefined,true),/disabled/);
+  await assert.rejects(executeWorkspaceCode(actor(freeUser),settings,INVOICE_BALANCE_SOURCE,items),/paid Usage Plan/);
   await assert.rejects(executeWorkspaceCode(actor(recipeUser),settings,INVOICE_BALANCE_SOURCE+' ',items,undefined,true),/Dedicated JavaScript Runner/);
   await assert.rejects(executeWorkspaceCode(actor(recipeUser),settings,INVOICE_BALANCE_SOURCE,items),/Dedicated JavaScript Runner/);
   await assert.rejects(executeWorkspaceCode(actor(recipeUser),{...settings,codeNodeEnabled:false},INVOICE_BALANCE_SOURCE,items,undefined,true),/disabled/);

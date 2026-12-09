@@ -2,12 +2,21 @@ import crypto from 'node:crypto';
 import { getPool } from './src/db/index.ts';
 import { paidCodeEntitlement, type PaidOrderRow } from './serverPaidCodeEntitlement.ts';
 import { paidRunnerConfigured } from './serverPaidRunner.ts';
+import { freeRecipeAccess } from './serverFreeRecipeQuota.ts';
 
 export const memberExecutionConfigured = paidRunnerConfigured;
 const orderQuery = "SELECT id,user_id,mode,status,plan_id,amount_minor,paid_at,code_revoked_at,data FROM a2u_billing_orders WHERE user_id=$1 AND mode='live' AND status='paid' AND plan_id IS NOT NULL ORDER BY created_at,id";
 export async function getCodeEntitlement(userId:string) {
   const r=await getPool().query<PaidOrderRow>(orderQuery,[userId]);
   return paidCodeEntitlement(r.rows,userId);
+}
+export async function getManualRecipeAccess(userId:string) {
+  const paid=await getCodeEntitlement(userId);
+  if(paid)return paid;
+  const u=await getPool().query('SELECT plan,custom_limits,role,status FROM a2u_users WHERE id=$1',[userId]);
+  if(!u.rowCount||u.rows[0].status!=='active'||!['member','admin'].includes(u.rows[0].role))return null;
+  const settings=await getPool().query("SELECT data FROM a2u_platform_settings WHERE id='default'");
+  return freeRecipeAccess(u.rows[0],settings.rows[0]?.data??{});
 }
 export async function listPaidCodeOrders():Promise<{id:string;userId:string;planId:string;gateway:string;revokedAt:string|null}[]>{
  const r=await getPool().query("SELECT id,user_id,plan_id,gateway,code_revoked_at FROM a2u_billing_orders WHERE mode='live' AND status='paid' AND plan_id IS NOT NULL AND paid_at IS NOT NULL ORDER BY created_at DESC LIMIT 250");
@@ -61,7 +70,7 @@ export async function acquireCodeLease(userId: string, allowMember: boolean, exp
     await client.query('BEGIN');
     await client.query("SET LOCAL lock_timeout='2s'");
     await client.query("SELECT pg_advisory_xact_lock(240021,7)");
-    const u=await client.query('SELECT role,status FROM a2u_users WHERE id=$1 FOR UPDATE',[userId]);
+    const u=await client.query('SELECT role,status,plan,custom_limits FROM a2u_users WHERE id=$1 FOR UPDATE',[userId]);
     if(!u.rowCount||u.rows[0].status!=='active'){await client.query('ROLLBACK');return null;}
     const admin=u.rows[0].role==='super_admin';
     if(expectedAdmin!==undefined && admin!==expectedAdmin){await client.query('ROLLBACK');return null;}
@@ -69,7 +78,11 @@ export async function acquireCodeLease(userId: string, allowMember: boolean, exp
     if(!admin){
       if(!allowMember||(!fixedManualRecipe&&!memberExecutionConfigured())||!['member','admin'].includes(u.rows[0].role)){await client.query('ROLLBACK');return null;}
       const orders=await client.query<PaidOrderRow>(orderQuery+' FOR SHARE',[userId]);
-      const entitlement=paidCodeEntitlement(orders.rows,userId);
+      let entitlement:{planId:string;dailyLimit:number}|null=paidCodeEntitlement(orders.rows,userId);
+      if(!entitlement&&fixedManualRecipe){
+        const settings=await client.query("SELECT data FROM a2u_platform_settings WHERE id='default' FOR SHARE");
+        entitlement=freeRecipeAccess(u.rows[0],settings.rows[0]?.data??{});
+      }
       if(!entitlement){await client.query('ROLLBACK');return null;}
       dailyLimit=entitlement.dailyLimit;
     }

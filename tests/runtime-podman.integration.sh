@@ -145,8 +145,12 @@ assert call("/api/code/execute",{**payload,"code":code+" "},token)[0]==503
 assert call("/api/code/execute",payload)[0]==401
 status,free=call("/api/auth/register",{"name":"Free Fixture","email":"ci-free@example.invalid","password":"TestPassword-1234!","preferredLocale":"en"})
 assert status==201
-assert call("/api/code/execute",{**payload,"role":"super_admin","userId":"forged"},free["token"])[0]==403
-print("Paid manual invoice HTTP result 200; arbitrary code, anonymous and free denied: PASS")
+status,p=call("/api/code/execute",payload,free["token"])
+assert status==200 and p["items"]==[{"json":{"invoice":"INV-20","daysOverdue":18,"balance":200}}]
+status,p=call("/api/code/permission",token=free["token"])
+assert status==200 and p["allowed"] is False and p["planId"]=="free" and p["dailyLimit"]==100 and p["usedToday"]==1
+assert call("/api/code/execute",{**payload,"code":code+" ","role":"super_admin","userId":"forged"},free["token"])[0]==403
+print("Paid and Free manual invoice HTTP result 200; custom code and anonymous denied: PASS")
 PY
 fi
 bash deploy/runtime/lifecycle.sh stop

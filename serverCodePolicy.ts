@@ -1,31 +1,36 @@
 import { hasSqlConfig } from './src/db/index.ts';
-import { acquireCodeLease, releaseCodeLease, hasCodeGrant, memberExecutionConfigured } from './serverCodeRuntime.ts';
+import { acquireCodeLease, releaseCodeLease, getCodeEntitlement, getCodeUsage, memberExecutionConfigured } from './serverCodeRuntime.ts';
 import { runnerConfigured, executeTrustedCode } from './serverRunner.ts';
+import { executePaidCode } from './serverPaidRunner.ts';
 
 type Actor = { id: string; role: string; status: string };
 type Settings = { codeNodeEnabled?: boolean; maintenanceMode?: boolean; manualRunsEnabled?: boolean; disabledConnectorTypes?: string[]; enabledCategories?: { transform?: boolean } };
-export type CodePermission = { allowed: boolean; reason: string; status: number };
+export type CodePermission = { allowed: boolean; reason: string; status: number; planId?:string; dailyLimit?:number; usedToday?:number; expiresAt?:string };
 
 /** Server-controlled, explicit opt-in. No request body, plan or client role can grant execution. */
 export function codePermission(actor: Actor | null | undefined, settings: Settings, manual = false, granted = false): CodePermission {
   const deny = (reason: string, status = 403): CodePermission => ({ allowed: false, reason, status });
   if (!actor || actor.status !== 'active') return deny('An active account is required for JavaScript execution.');
-  if (settings.maintenanceMode || !settings.codeNodeEnabled || !runnerConfigured()) return deny('JavaScript Code nodes are currently disabled by the Super Admin.', 503);
+  if (settings.maintenanceMode || !settings.codeNodeEnabled || !(actor.role==='super_admin'?runnerConfigured():memberExecutionConfigured())) return deny('JavaScript Code nodes are currently disabled by the Super Admin.', 503);
   if (settings.disabledConnectorTypes?.includes('code') || settings.enabledCategories?.transform === false) return deny('JavaScript connector is disabled.');
   if (manual && settings.manualRunsEnabled === false) return deny('Manual workflow runs are disabled.');
   if (actor.role !== 'super_admin' && !(memberExecutionConfigured() && ['member','admin'].includes(actor.role) && granted)) {
-    return deny('JavaScript execution is not granted to this workspace. Contact the Super Admin.');
+    return deny('An active verified paid Usage Plan is required for JavaScript execution.');
   }
   return { allowed: true, reason: '', status: 200 };
 }
 
 export async function resolveCodePermission(actor: Actor | null | undefined, settings: Settings, manual = false): Promise<CodePermission> {
-  const granted = Boolean(actor && actor.role !== 'super_admin' && memberExecutionConfigured() && hasSqlConfig() && await hasCodeGrant(actor.id));
-  return codePermission(actor, settings, manual, granted);
+  const entitlement=actor && actor.role!=='super_admin' && hasSqlConfig() ? await getCodeEntitlement(actor.id) : null;
+  const permission=codePermission(actor,settings,manual,Boolean(entitlement));
+  if(!entitlement||!actor)return permission;
+  const usedToday=await getCodeUsage(actor.id);
+  return {...permission,planId:entitlement.planId,dailyLimit:entitlement.dailyLimit,usedToday,expiresAt:entitlement.expiresAt};
+
 }
 
 export class CodeRateLimitError extends Error {
-  constructor() { super('JavaScript execution rate or concurrency limit reached. Try again shortly.'); }
+  constructor() { super('JavaScript daily quota, rate or concurrency limit reached. Check Usage Plan and try again.'); }
 }
 
 /** Per-process limits; the runner separately enforces a global two-child limit. */
@@ -56,9 +61,9 @@ export async function executeWorkspaceCode(actor: Actor, settings: Settings, cod
   if (!permission.allowed) throw new Error(permission.reason);
   signal?.throwIfAborted();
   if (hasSqlConfig()) {
-    const token = await acquireCodeLease(actor.id, memberExecutionConfigured());
+    const token = await acquireCodeLease(actor.id, memberExecutionConfigured(), actor.role==='super_admin');
     if (!token) throw new CodeRateLimitError();
-    try { signal?.throwIfAborted(); return await executeTrustedCode(code, items, signal); }
+    try { signal?.throwIfAborted(); return await (actor.role==='super_admin'?executeTrustedCode(code,items,signal):executePaidCode(code,items,signal)); }
     finally { await releaseCodeLease(actor.id, token).catch(()=>{}); }
   }
   if (process.env.NODE_ENV === 'production' || actor.role !== 'super_admin') throw new Error('PostgreSQL runtime required.');

@@ -1,4 +1,7 @@
 import crypto from 'node:crypto';
+import { blockVerifiedPayment } from './serverCodeRuntime.ts';
+import { stripeBlockedPayment, paypalBlockedPayment } from './serverPaidPaymentEvents.ts';
+import { hasSqlConfig } from './src/db/index.ts';
 import type { Request, Response } from 'express';
 import {
   BILLING_ACCESS_DAYS,
@@ -685,6 +688,13 @@ export async function stripeWebhook(req: Request, res: Response) {
   let event;
   try { event = JSON.parse(req.body.toString('utf8')); }
   catch { throw new BillingError(400, 'Invalid Stripe event.'); }
+  if(mode==='live'&&!req.params.connectionId){
+    const payment=stripeBlockedPayment(event);
+    if(payment){
+      if(!hasSqlConfig())throw new BillingError(503,'Persistent billing storage required');
+      await blockVerifiedPayment('stripe',payment,event.type);
+    }
+  }
   if (event.livemode === (mode === 'live') && ['checkout.session.completed', 'checkout.session.async_payment_succeeded'].includes(event.type)) {
     const session = event.data?.object;
     const allOrders = await getBillingOrders();
@@ -714,6 +724,13 @@ export async function paypalWebhook(req: Request, res: Response) {
   });
   if (verification.verification_status !== 'SUCCESS') throw new BillingError(400, 'Invalid PayPal signature.');
   const type = req.body?.event_type;
+  if(mode==='live'&&!req.params.connectionId){
+    const payment=paypalBlockedPayment(req.body);
+    if(payment){
+      if(!hasSqlConfig())throw new BillingError(503,'Persistent billing storage required');
+      await blockVerifiedPayment('paypal',payment,type);
+    }
+  }
   const providerId = type === 'CHECKOUT.ORDER.APPROVED' ? req.body?.resource?.id
     : type === 'PAYMENT.CAPTURE.COMPLETED' ? req.body?.resource?.supplementary_data?.related_ids?.order_id : undefined;
   const allOrders = await getBillingOrders();

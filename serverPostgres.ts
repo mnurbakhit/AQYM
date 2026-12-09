@@ -3,6 +3,7 @@ import type { PoolClient } from 'pg';
 import { closePool, getPool, hasSqlConfig } from './src/db/index.ts';
 import { ensureMigrationsApplied, EXPECTED_SCHEMA_VERSION, getMigrationStatus } from './src/db/migrations.ts';
 import { decryptSecret, encryptSecret, getActiveKeyVersion, getEncryptionStatus, rotateEncryptedPayload } from './serverCrypto.ts';
+import { BILLING_ACCESS_DAYS } from './src/data/billing.ts';
 import type { BillingOrder, BillingSettings } from './src/data/billing.ts';
 import type { SupportTicket, TicketMessage } from './src/data/support.ts';
 import type { PlanLimits, UsagePlanId } from './src/data/usagePlans.ts';
@@ -1599,7 +1600,8 @@ export async function repoUpsertBillingOrder(order: BillingOrder): Promise<void>
          pending_payment_workflow_ids = EXCLUDED.pending_payment_workflow_ids,
          data = EXCLUDED.data,
          version = a2u_billing_orders.version + 1,
-         updated_at = NOW()`,
+         updated_at = NOW()
+       WHERE NOT (a2u_billing_orders.mode='live' AND a2u_billing_orders.plan_id IS NOT NULL AND a2u_billing_orders.paid_at IS NOT NULL)`,
       [
         order.id,
         order.userId,
@@ -1616,6 +1618,35 @@ export async function repoUpsertBillingOrder(order: BillingOrder): Promise<void>
       ]
     );
   });
+}
+
+/** Called only after provider verification. Serialize payment identity and account renewal. */
+export async function repoSettleVerifiedPlanOrder(orderId:string,paymentId:string):Promise<BillingOrder>{
+ if(!paymentId.trim()||paymentId.length>512)throw Error('Invalid verified payment identifier');
+ return withTransaction(async client=>{
+   const initial=await client.query('SELECT user_id,gateway,mode FROM a2u_billing_orders WHERE id=$1',[orderId]);
+   if(!initial.rowCount)throw Error('Checkout not found');
+   const initialRow=initial.rows[0];
+   await client.query("SELECT pg_advisory_xact_lock(240022,hashtext($1))",[initialRow.gateway+':'+initialRow.mode+':'+paymentId]);
+   const user=await client.query('SELECT role,status FROM a2u_users WHERE id=$1 FOR UPDATE',[initialRow.user_id]);
+   if(!user.rowCount||user.rows[0].role==='super_admin'||user.rows[0].status!=='active')throw Error('Purchasing account unavailable');
+   const result=await client.query('SELECT * FROM a2u_billing_orders WHERE id=$1 FOR UPDATE',[orderId]);
+   const row=result.rows[0],order=row?.data as BillingOrder|undefined;
+   if(!order||!order.plan||order.connectionId||order.mode!=='live'||row.mode!=='live'||row.user_id!==order.userId||
+     order.userId!==initialRow.user_id||order.gateway!==initialRow.gateway||row.plan_id!==order.plan.id||
+     !(order.plan.monthlyPriceUsd>0)||order.plan.id==='free'||row.amount_minor!==order.amountCents||!(order.amountCents>0))throw Error('Not a verified platform plan checkout');
+   if(row.paid_at){if(order.paymentId!==paymentId)throw Error('Checkout is already settled with another payment');return order;}
+   if(row.status!=='pending'||row.code_revoked_at)throw Error('Checkout is not eligible for settlement');
+   if((await client.query('SELECT 1 FROM a2u_code_payment_blocks WHERE gateway=$1 AND payment_id=$2',[order.gateway,paymentId])).rowCount)throw Error('This payment was refunded or disputed. Contact billing support.');
+   const duplicate=await client.query("SELECT id FROM a2u_billing_orders WHERE gateway=$1 AND mode='live' AND COALESCE(data->>'connectionId','')='' AND data->>'paymentId'=$2 AND id<>$3 LIMIT 1",[order.gateway,paymentId,orderId]);
+   if(duplicate.rowCount)throw Error('This payment already belongs to another checkout.');
+   const previous=await client.query("SELECT data FROM a2u_billing_orders WHERE user_id=$1 AND mode='live' AND status='paid' AND paid_at IS NOT NULL AND plan_id IS NOT NULL AND code_revoked_at IS NULL",[order.userId]);
+   const now=Date.now();
+   const start=previous.rows.reduce((latest,row)=>{const end=Date.parse(row.data.accessExpiresAt||'');return Number.isFinite(end)?Math.max(latest,end):latest;},now);
+   const completed:BillingOrder={...order,paymentId,paidAt:new Date(now).toISOString(),accessStartsAt:new Date(start).toISOString(),accessExpiresAt:new Date(start+BILLING_ACCESS_DAYS[order.period??'monthly']*86400000).toISOString()};
+   await client.query("UPDATE a2u_billing_orders SET status='paid',paid_at=$2,data=$3::jsonb,version=version+1,updated_at=NOW() WHERE id=$1",[orderId,completed.paidAt,JSON.stringify(completed)]);
+   return completed;
+ });
 }
 
 export async function repoCheckDuplicatePaymentId(

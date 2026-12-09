@@ -265,6 +265,8 @@ export interface PlanLimits {
   maxWorkflows: number;
   maxPublishedWorkflows: number;
   dailyExecutionsLimit: number;
+  /** Code-node attempts per UTC day, independent of workflow runs. */
+  dailyJavaScriptExecutionsLimit?: number;
   dailyAiRequestsLimit: number;
   monthlyAiTokensLimit: number;
   minScheduleIntervalSeconds: number;

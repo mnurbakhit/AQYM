@@ -2,8 +2,8 @@
 source "$(dirname "$0")/common.sh"
 [[ $# == 1 && "$1" == --last-image ]] || die "Usage: rollback.sh --last-image (no schema downgrade)"
 require_layout;require_no_manager;lock_runtime
-backup="$(cat "$ROOT/backups/v23-last-release")"
-[[ "$backup" =~ ^/opt/a2u/backups/release-v23\.[a-zA-Z0-9]+$ && -d "$backup" ]] || die "Invalid release record"
+backup="$(cat "$ROOT/backups/v24-last-release")"
+[[ "$backup" =~ ^/opt/a2u/backups/release-v24\.[a-zA-Z0-9]+$ && -d "$backup" ]] || die "Invalid release record"
 [[ -f "$backup/rollback.env" && -f "$backup/candidate.env" ]] || die "Missing release environments"
 # Never overwrite configuration changed after the upgrade.
 cmp -s "$ENV_FILE" "$backup/candidate.env" || die "Configuration changed since upgrade; manual rollback review required"

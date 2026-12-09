@@ -18,7 +18,7 @@ cmp -s "$tmp/new" "$ENV_FILE"
 printf 'DUP=a\nDUP=b\n' > "$tmp/duplicate"
 if env_value DUP "$tmp/duplicate"; then exit 1; fi
 # Invalid invocation must fail before any Podman call.
-if bash deploy/runtime/upgrade.sh --candidate invalid --apply --approve-additive-v6; then exit 1; fi
+if bash deploy/runtime/upgrade.sh --candidate invalid --apply --approve-additive-v7; then exit 1; fi
 if bash deploy/runtime/rollback.sh --restore-live; then exit 1; fi
 # A Podman invocation must not inherit the lifecycle lock descriptor.
 mkdir "$tmp/bin"

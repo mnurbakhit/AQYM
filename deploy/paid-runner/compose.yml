@@ -1,0 +1,33 @@
+# Run ONLY on a dedicated reviewed cgroup-v2 VM; not the A2U DB/app host.
+services:
+  paid-runner:
+    image: localhost/a2u-paid-runner:reviewed
+    restart: unless-stopped
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: 2
+    cgroup: private
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    env_file: ./runner.env
+    environment:
+      A2U_RUNNER_MODE: paid-isolated
+      A2U_RUNNER_DEDICATED_HOST_APPROVED: "true"
+      RUNNER_HOST: 0.0.0.0
+      PORT: "3200"
+      RUNNER_CLIENT_CA_FILE: /tls/client-ca.pem
+      RUNNER_TLS_CERT_FILE: /tls/server.pem
+      RUNNER_TLS_KEY_FILE: /tls/server-key.pem
+    volumes:
+      - ./tls:/tls:ro
+    ports:
+      - "${RUNNER_PRIVATE_IP:?Set reviewed private VM address}:3200:3200"
+    networks: [isolated]
+networks:
+  isolated:
+    internal: true

@@ -16,6 +16,7 @@ const limitFields: { key: keyof PlanLimits; label: string; minimum?: number }[] 
   { key: 'maxWorkflows', label: 'Maximum workflows' },
   { key: 'maxPublishedWorkflows', label: 'Maximum published workflows' },
   { key: 'dailyExecutionsLimit', label: 'Daily runs' },
+  { key: 'dailyJavaScriptExecutionsLimit', label: 'Daily JavaScript attempts (paid only, max 100000)', minimum: 0 },
   { key: 'dailyAiRequestsLimit', label: 'Daily AI requests' },
   { key: 'monthlyAiTokensLimit', label: 'Monthly AI tokens' },
   { key: 'minScheduleIntervalSeconds', label: 'Minimum schedule interval (seconds)', minimum: 10 },
@@ -226,7 +227,7 @@ export function UsagePlanEditor({ plans, busy, error, onSave, onRemove }: {
                   </div>
                 )}
                 <label className="sm:col-span-2">Description<textarea className={fieldClass} maxLength={500} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></label>
-                {limitFields.map(({ key, label, minimum }) => <label key={key}>{label}<input className={fieldClass} type="number" required min={minimum ?? 1} value={Number.isNaN(draft.limits[key]) ? '' : draft.limits[key]} onChange={(event) => setDraft({ ...draft, limits: { ...draft.limits, [key]: event.target.valueAsNumber } })} /></label>)}
+                {limitFields.map(({ key, label, minimum }) => <label key={key}>{label}<input className={fieldClass} type="number" required min={minimum ?? 1} value={Number.isNaN(draft.limits[key]) ? '' : (draft.limits[key] ?? (draft.monthlyPriceUsd > 0 ? Math.min(draft.limits.dailyExecutionsLimit,100000) : 0))} onChange={(event) => setDraft({ ...draft, limits: { ...draft.limits, [key]: event.target.valueAsNumber } })} /></label>)}
               </div>
             </fieldset>
             {submitted && !editing && plans.some((plan) => plan.id === draft.id) ? (

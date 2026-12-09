@@ -1,7 +1,7 @@
 import { googleConfigured, beginGoogleOAuth, finishGoogleOAuth } from './serverGoogleOAuth.ts';
 import { runnerConfigured } from './serverRunner.ts';
 import { resolveCodePermission, executeWorkspaceCode, CodeRateLimitError } from './serverCodePolicy.ts';
-import { changeCodeGrant, listCodeGrants, memberExecutionConfigured } from './serverCodeRuntime.ts';
+import { revokePaidCodeOrder, listPaidCodeOrders, memberExecutionConfigured } from './serverCodeRuntime.ts';
 import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -554,21 +554,16 @@ async function startServer() {
   }));
 
   app.get('/api/admin/runner', requireAuth, requireSuperAdmin, apiHandler(async (_req,res) => {
-    res.json({configured:runnerConfigured(),mode:'trusted-staging',publicExecution:false,
+    res.json({configured:runnerConfigured(),mode:'trusted-staging',paidExecutionConfigured:memberExecutionConfigured(),publicExecution:false,
       enabled:(await getPlatformSettings()).codeNodeEnabled === true});
   }));
 
-  app.get('/api/admin/code-grants', requireAuth, requireSuperAdmin, apiHandler(async (_req,res) => {
-    res.json({ memberExecutionConfigured: memberExecutionConfigured(), grants: await listCodeGrants() });
-  }));
-  app.put('/api/admin/code-grants/:userId', requireAuth, requireSuperAdmin, apiHandler(async (req,res) => {
-    const actor = (req as AuthenticatedRequest).authUser!;
-    const hours = req.body?.hours;
-    if (hours !== null && (!Number.isInteger(hours) || hours < 1 || hours > 168 || !memberExecutionConfigured())) {
-      res.status(400).json({error:'Trusted isolated staging must be configured; grant duration must be 1–168 hours.'});return;
-    }
-    if (!await changeCodeGrant(actor.email, req.params.userId, hours)) { res.status(404).json({error:'Eligible account not found.'});return; }
-    res.json({memberExecutionConfigured:memberExecutionConfigured(),grants:await listCodeGrants()});
+  // Old timed grants deliberately cannot authorize v2.4 paid execution.
+  app.get('/api/admin/code-orders',requireAuth,requireSuperAdmin,apiHandler(async(_req,res)=>res.json({orders:await listPaidCodeOrders()})));
+  app.put('/api/admin/code-orders/:orderId/revoke', requireAuth, requireSuperAdmin, apiHandler(async(req,res)=>{
+    const actor=(req as AuthenticatedRequest).authUser!;
+    if(!await revokePaidCodeOrder(actor.email,req.params.orderId)){res.status(404).json({error:'Paid order not found'});return;}
+    res.json({ok:true});
   }));
 
   const localPlanRequest = (req: express.Request) =>

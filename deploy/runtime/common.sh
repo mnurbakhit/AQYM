@@ -54,8 +54,8 @@ write_app_env(){
   local original="$1" output="$2" tag="$3" sha="$4" password
   password="$(env_value A2U_DB_PASSWORD "$original")"
   [[ "$password" =~ ^[a-f0-9]{48}$ ]] || die "Unsupported generated DB password format"
-  sed -E '/^(A2U_IMAGE_TAG|A2U_SOURCE_COMMIT|DATABASE_URL|A2U_ALLOW_TRUSTED_MEMBER_JS|A2U_TRUSTED_JS_ISOLATION_ATTESTED|A2U_TRUSTED_JS_USER_IDS)=/d' "$original" > "$output"
-  printf '\nA2U_IMAGE_TAG=%s\nA2U_SOURCE_COMMIT=%s\nDATABASE_URL=postgresql://a2u_app:%s@a2u-postgres:5432/a2u\nA2U_ALLOW_TRUSTED_MEMBER_JS=false\nA2U_TRUSTED_JS_ISOLATION_ATTESTED=false\nA2U_TRUSTED_JS_USER_IDS=\n' "$tag" "$sha" "$password" >> "$output"
+  sed -E '/^(A2U_IMAGE_TAG|A2U_SOURCE_COMMIT|DATABASE_URL|A2U_ALLOW_TRUSTED_MEMBER_JS|A2U_TRUSTED_JS_ISOLATION_ATTESTED|A2U_TRUSTED_JS_USER_IDS|A2U_PAID_JS_ENABLED|A2U_PAID_JS_DEDICATED_HOST_APPROVED)=/d' "$original" > "$output"
+  printf '\nA2U_IMAGE_TAG=%s\nA2U_SOURCE_COMMIT=%s\nDATABASE_URL=postgresql://a2u_app:%s@a2u-postgres:5432/a2u\nA2U_ALLOW_TRUSTED_MEMBER_JS=false\nA2U_TRUSTED_JS_ISOLATION_ATTESTED=false\nA2U_TRUSTED_JS_USER_IDS=\nA2U_PAID_JS_ENABLED=false\nA2U_PAID_JS_DEDICATED_HOST_APPROVED=false\n' "$tag" "$sha" "$password" >> "$output"
   chmod 600 "$output"
 }
 activate_env(){ install -m 600 "$1" "$ROOT/.env.runtime-new" && /bin/mv -f "$ROOT/.env.runtime-new" "$ENV_FILE" && cmp -s "$1" "$ENV_FILE"; }

@@ -963,8 +963,9 @@ export default function App() {
       targetNodeId,
       webhookPayload: webhookOverride,
       disabledConnectorTypes: platformSettings?.disabledConnectorTypes,
-      codeNodeEnabled: codePermission.allowed && platformSettings?.codeNodeEnabled !== false,
-      codeNodeDeniedReason: codePermission.reason,
+      // Manual Code nodes always ask the authenticated server for current per-code permission.
+      // A cached generic palette permission must not block the fixed paid invoice test.
+      codeNodeEnabled: true,
       signal,
       onNodeStart: (nodeId) => {
         if (signal?.aborted) return;
@@ -1781,6 +1782,7 @@ export default function App() {
                 </button>
 
                 <button
+                  data-testid="workflow-test"
                   onClick={() => runWorkflowExecution()}
                   disabled={isExecuting || activeWorkflow.nodes.length === 0}
                   className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold text-white bg-[#EA4B2B] hover:bg-[#D43F21] disabled:opacity-55 transition-colors cursor-pointer whitespace-nowrap"

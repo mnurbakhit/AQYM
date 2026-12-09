@@ -55,7 +55,7 @@ export async function revokePaidCodeOrder(actorEmail:string,orderId:string):Prom
  * Lock order: global admission -> account -> receipt rows -> runtime row.
  * No lease is acquired from a client-supplied role or plan.
  */
-export async function acquireCodeLease(userId: string, allowMember: boolean, expectedAdmin?:boolean): Promise<string | null> {
+export async function acquireCodeLease(userId: string, allowMember: boolean, expectedAdmin?:boolean, fixedManualRecipe = false): Promise<string | null> {
   const token=crypto.randomUUID(), client=await getPool().connect();
   try{
     await client.query('BEGIN');
@@ -67,7 +67,7 @@ export async function acquireCodeLease(userId: string, allowMember: boolean, exp
     if(expectedAdmin!==undefined && admin!==expectedAdmin){await client.query('ROLLBACK');return null;}
     let dailyLimit=0;
     if(!admin){
-      if(!allowMember||!memberExecutionConfigured()||!['member','admin'].includes(u.rows[0].role)){await client.query('ROLLBACK');return null;}
+      if(!allowMember||(!fixedManualRecipe&&!memberExecutionConfigured())||!['member','admin'].includes(u.rows[0].role)){await client.query('ROLLBACK');return null;}
       const orders=await client.query<PaidOrderRow>(orderQuery+' FOR SHARE',[userId]);
       const entitlement=paidCodeEntitlement(orders.rows,userId);
       if(!entitlement){await client.query('ROLLBACK');return null;}

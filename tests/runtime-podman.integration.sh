@@ -6,7 +6,12 @@ umask 077
 [[ "${GITHUB_ACTIONS:-}" == true && "${A2U_PODMAN_TEST:-}" == disposable && "$(id -u)" == 0 ]] || { echo "Disposable rootful CI required"; exit 2; }
 repo="$(git rev-parse --show-toplevel)"
 candidate="$(git rev-parse HEAD)"
-base=e49fe5bf3ef09b23233c6d41381bea1ea18f08ea
+source_schema="${A2U_TEST_SOURCE_SCHEMA:-6}"
+case "$source_schema" in
+  6) base=e49fe5bf3ef09b23233c6d41381bea1ea18f08ea; mode=--approve-additive-v7;;
+  7) base=36f57949811121ec92ddf613455eb260496fffc8; mode=--approve-schema-v7-image-only;;
+  *) exit 2;;
+esac
 [[ ! -e /opt/a2u ]] || { echo "Refusing existing /opt/a2u"; exit 1; }
 for n in a2u-postgres a2u-app a2u-runner a2u-worker a2u-scheduler ci-unrelated-sentinel; do
   if podman container exists "$n"; then echo "Refusing existing container";exit 1;fi
@@ -62,7 +67,7 @@ unset app_password admin_password runner_token
 podman run -d --name a2u-postgres --network a2u-net --network-alias a2u-postgres --env-file "$work/pg.env" -v a2u-postgres-data:/var/lib/postgresql/data -v "$repo/deploy/postgres/10-init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro" docker.io/library/postgres:17-alpine >/dev/null
 wait_for 45 db_ready
 podman run --rm --network a2u-net --env-file "$work/migrate.env" "$oldimage" node --experimental-transform-types serverMigrate.ts >/dev/null
-[[ "$(schema_version)" == 6 ]]
+[[ "$(schema_version)" == "$source_schema" ]]
 podman run -d --name a2u-runner --network a2u-net --network-alias a2u-runner --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m --cap-drop ALL --security-opt no-new-privileges --pids-limit 64 --env-file "$work/runner.env" localhost/a2u-wasm-runner:staging >/dev/null
 wait_for 30 runner_ready
 podman run -d --name ci-unrelated-sentinel --network none --entrypoint /bin/sleep docker.io/library/postgres:17-alpine 3600 >/dev/null
@@ -90,12 +95,16 @@ restic init >/dev/null
 chown 0:0 "$ENV_FILE" /opt/a2u/.a2u-db-admin.env
 chmod 600 "$ENV_FILE" /opt/a2u/.a2u-db-admin.env
 stat -c 'fixture: %n mode=%a owner=%u' "$ENV_FILE" /opt/a2u/.a2u-db-admin.env
-echo "Old schema 6 ready; starting reviewed image migration rehearsal."
+echo "Old schema $source_schema ready; starting reviewed upgrade rehearsal."
 # Require the migration to use the intended DB namespace, not CNI DNS.
 # The actual v6-to-v7 migration must still succeed and retain the old account.
-bash deploy/runtime/upgrade.sh --candidate "$candidate" --apply --approve-additive-v7
+bash deploy/runtime/upgrade.sh --candidate "$candidate" --apply "$mode"
 release_dir="$(cat /opt/a2u/backups/v24-last-release)"
-grep -q 'Dedicated A2U schema ready' "$release_dir/migration.log"
+if [[ "$source_schema" == 6 ]]; then
+  grep -q 'Dedicated A2U schema ready' "$release_dir/migration.log"
+else
+  [[ ! -e "$release_dir/migration.log" ]]
+fi
 [[ "$(schema_version)" == 7 ]]
 verify_app
 verify_fixture(){
@@ -111,7 +120,35 @@ PY
   is_running ci-unrelated-sentinel
 }
 verify_fixture
-echo "Additive migration and old account/workflow retention: PASS"
+echo "Schema $source_schema upgrade and old account/workflow retention: PASS"
+if [[ "$source_schema" == 7 ]]; then
+  # Real HTTP on a paid-disabled compatibility deployment. Synthetic settled receipt only.
+  podman exec a2u-app node --experimental-transform-types --input-type=module -e "import {getPool,closePool} from './src/db/index.ts'; import {persistBillingOrder,settleBillingOrder,updatePlatformSettings} from './serverStore.ts'; import {USAGE_PLAN_CATALOG} from './src/data/usagePlans.ts'; const u=(await getPool().query(\"SELECT id FROM a2u_users WHERE email='podman-fixture@example.invalid'\")).rows[0]; await persistBillingOrder({id:'ci-invoice-receipt',userId:u.id,gateway:'stripe',mode:'live',plan:USAGE_PLAN_CATALOG[1],period:'monthly',amountCents:1900,currency:'USD',createdAt:new Date().toISOString(),origin:'https://example.invalid'}); await settleBillingOrder('ci-invoice-receipt','pi_ci_invoice'); await updatePlatformSettings('ci@example.invalid',{codeNodeEnabled:true,manualRunsEnabled:true}); await closePool();"
+  python3 - "$work/account" <<'PY'
+import json,sys,urllib.request,urllib.error
+base="http://127.0.0.1:3100"
+token=json.load(open(sys.argv[1]))["token"]
+def call(path,data=None,token=None):
+    h={"Content-Type":"application/json","X-Requested-With":"A2U"}
+    if token:h["Authorization"]="Bearer "+token
+    req=urllib.request.Request(base+path,data=None if data is None else json.dumps(data).encode(),headers=h)
+    try:
+        with urllib.request.urlopen(req,timeout=15) as r:return r.status,json.load(r)
+    except urllib.error.HTTPError as e:return e.code,json.load(e)
+code="return items.map(({ json }) => ({ json: { invoice: json.invoice, daysOverdue: json.daysOverdue, balance: Number(json.total) - Number(json.paid) } }));"
+payload={"code":code,"items":[{"json":{"invoice":"INV-20","daysOverdue":18,"total":300,"paid":100}}]}
+status,p=call("/api/code/permission",token=token)
+assert status==200 and not p["allowed"] and "Dedicated JavaScript Runner" in p["reason"]
+status,p=call("/api/code/execute",payload,token)
+assert status==200 and p["items"]==[{"json":{"invoice":"INV-20","daysOverdue":18,"balance":200}}]
+assert call("/api/code/execute",{**payload,"code":code+" "},token)[0]==503
+assert call("/api/code/execute",payload)[0]==401
+status,free=call("/api/auth/register",{"name":"Free Fixture","email":"ci-free@example.invalid","password":"TestPassword-1234!","preferredLocale":"en"})
+assert status==201
+assert call("/api/code/execute",{**payload,"role":"super_admin","userId":"forged"},free["token"])[0]==403
+print("Paid manual invoice HTTP result 200; arbitrary code, anonymous and free denied: PASS")
+PY
+fi
 bash deploy/runtime/lifecycle.sh stop
 bash deploy/runtime/lifecycle.sh start
 verify_fixture

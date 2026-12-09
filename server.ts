@@ -541,7 +541,7 @@ async function startServer() {
   app.post('/api/code/execute', requireAuth, apiHandler(async (req,res) => {
     const user = (req as AuthenticatedRequest).authUser!;
     const settings = await getPlatformSettings();
-    const permission = await resolveCodePermission(user, settings, true);
+    const permission = await resolveCodePermission(user, settings, true, req.body?.code);
     if (!permission.allowed) { res.status(permission.status).json({error:permission.reason}); return; }
     const controller = new AbortController();
     res.on('close', () => controller.abort());

@@ -90,7 +90,7 @@ export const AiUsageSidebarCard: React.FC<AiUsageSidebarCardProps> = ({
         onClick={allExhausted ? onOpenCredentials : onOpenInsights}
         title={
           allExhausted
-            ? `Free AI Usage · Limit reached · Resets in ${resetCountdown}`
+            ? `Free AI Usage · ${label} · ${planExhausted || pool?.planQuotaExhausted ? 'Account quota reached' : 'Models unavailable'}`
             : `Free AI Usage · ${activeModelLabel || 'Auto Multi-AI'} · ${label}`
         }
         aria-label={`Free AI Usage, daily quota ${label}`}
@@ -130,7 +130,7 @@ export const AiUsageSidebarCard: React.FC<AiUsageSidebarCardProps> = ({
                 Free AI Usage
               </span>
               <span className="tabular-nums text-[10px] text-slate-500 dark:text-slate-400">
-                {allExhausted ? 'Limit reached' : label}
+                {label}
               </span>
             </div>
 

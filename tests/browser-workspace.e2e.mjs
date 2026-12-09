@@ -23,9 +23,11 @@ try{
    assert.equal(await page.getByTestId('workspace-shell').getAttribute('data-user-id'),account.user.id);
  };
  const state=async()=>page.evaluate(async()=>{const r=await fetch('/api/workspace/state');if(!r.ok)throw Error('workspace status '+r.status);return r.json()});
+ const usage=async()=>page.evaluate(async()=>{const r=await fetch('/api/workspace/usage');if(!r.ok)throw Error('usage status '+r.status);return r.json()});
  await page.goto(base);
  await login(a);
  const first=await state();
+ assert.equal((await usage()).usage.dailyAiRequests,0);
  assert.ok(first.workflows.length>0);
  const marker='Browser A private workflow';
  await page.getByTestId('workflow-name').fill(marker);
@@ -36,6 +38,7 @@ try{
  await page.waitForFunction(async()=> (await fetch('/api/auth/me')).status===401);
  await login(b);
  const second=await state();
+ assert.equal((await usage()).usage.dailyAiRequests,0);
  assert.ok(second.workflows.length>0);
  assert.ok(second.workflows.every(w=>!first.workflows.some(x=>x.id===w.id)&&w.name!==marker));
  assert.notEqual(await page.getByTestId('workflow-name').inputValue(),marker);

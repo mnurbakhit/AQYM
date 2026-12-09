@@ -37,7 +37,7 @@ export async function resolveCodePermission(actor: Actor | null | undefined, set
   const budget=entitlement??(eligible&&manual?await getManualRecipeAccess(actor.id):null);
   if(!budget||!actor)return permission;
   const usedToday=await getCodeUsage(actor.id);
-  return {...permission,planId:budget.planId,dailyLimit:budget.dailyLimit,usedToday,...('expiresAt' in budget?{expiresAt:budget.expiresAt}:{})};
+  return {...permission,planId:budget.planId,dailyLimit:budget.dailyLimit,usedToday,...('expiresAt' in budget&&typeof budget.expiresAt==='string'?{expiresAt:budget.expiresAt}:{})};
 
 }
 

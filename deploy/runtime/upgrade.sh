@@ -69,11 +69,17 @@ stop_named a2u-app
 A2U_PARENT_LOCK=1 bash "$RUNTIME_DIR/backup-verified.sh" --offline > "$backup/backup.log" 2>&1
 grep -E "^Verified encrypted snapshot:|^Database restore" "$backup/backup.log"
 {
-  printf 'DATABASE_URL=postgresql://a2u_db_admin:%s@a2u-postgres:5432/a2u\nA2U_DB_USER=a2u_app\nNODE_ENV=production\n' "$adminpass"
+  # Admin migration runs only in the existing database container's network namespace.
+  # Use literal loopback: CNI DNS must never send privileged migration traffic to a public/host address.
+  printf 'DATABASE_URL=postgresql://a2u_db_admin:%s@127.0.0.1:5432/a2u\nA2U_DB_USER=a2u_app\nNODE_ENV=production\n' "$adminpass"
   grep -E '^(A2U_ENCRYPTION_KEY|A2U_ENCRYPTION_KEY_VERSION|A2U_ENCRYPTION_PREVIOUS_KEYS|SESSION_SECRET)=' "$backup/candidate.env"
 } > "$backup/migration.env"
 unset adminpass
-podman run --rm --pull=never --network a2u-net --cap-drop ALL --security-opt no-new-privileges --env-file "$backup/migration.env" "$newimage" node --experimental-transform-types serverMigrate.ts > "$backup/migration.log" 2>&1
+dbid="$(podman inspect a2u-postgres --format '{{.Id}}')"
+[[ "$dbid" =~ ^[a-f0-9]{64}$ ]] || die "Cannot identify existing A2U PostgreSQL container"
+is_running a2u-postgres && db_ready || die "A2U PostgreSQL unavailable before migration"
+echo "Migrating via A2U PostgreSQL network namespace (no external DNS)."
+podman run --rm --pull=never --network "container:$dbid" --cap-drop ALL --security-opt no-new-privileges --env-file "$backup/migration.env" "$newimage" node --experimental-transform-types serverMigrate.ts > "$backup/migration.log" 2>&1
 rm -f "$backup/migration.env"
 [[ "$(schema_version)" == 7 ]]
 changed=true

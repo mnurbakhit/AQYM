@@ -13,3 +13,6 @@ From current /opt/a2u, preserve .env and admin env, ensure clean tracked tree, f
 
 ## Validation
 CI is authoritative at candidate SHA: entitlement units, SQL migration/lease/quota, workspace/background regressions, separate Docker mTLS runner HTTP, Chromium browser account-switch, Podman/Restic v6→v7 migration and image rollback. CI fixtures simulate provider-verified settlement, no real payment or production secrets. No live runner or VPS validation performed.
+
+### AlmaLinux 8 / CNI migration connection hardening
+The admin migration now joins only the existing named A2U PostgreSQL container network namespace by inspected container ID and connects to literal 127.0.0.1:5432. This avoids CNI DNS fallback to a public address and never publishes PostgreSQL or changes host DNS, firewall or other databases. Runtime app/runner still use their existing private network DNS; investigate their name resolution separately if incorrect. A new CI run is required for this candidate; do not reuse the earlier SHA's passing result. Verify target namespace connection read-only before maintenance. No production deployment performed by this commit.

@@ -91,7 +91,11 @@ chown 0:0 "$ENV_FILE" /opt/a2u/.a2u-db-admin.env
 chmod 600 "$ENV_FILE" /opt/a2u/.a2u-db-admin.env
 stat -c 'fixture: %n mode=%a owner=%u' "$ENV_FILE" /opt/a2u/.a2u-db-admin.env
 echo "Old schema 6 ready; starting reviewed image migration rehearsal."
+# Require the migration to use the intended DB namespace, not CNI DNS.
+# The actual v6-to-v7 migration must still succeed and retain the old account.
 bash deploy/runtime/upgrade.sh --candidate "$candidate" --apply --approve-additive-v7
+release_dir="$(cat /opt/a2u/backups/v24-last-release)"
+grep -q 'Dedicated A2U schema ready' "$release_dir/migration.log"
 [[ "$(schema_version)" == 7 ]]
 verify_app
 verify_fixture(){

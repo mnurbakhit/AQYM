@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 source "$(dirname "$0")/common.sh"
 require_layout
-[[ $# == 4 && "$1" == --candidate && "$2" =~ ^[0-9a-f]{40}$ && "$3" == --apply && "$4" == --approve-additive-v7 ]] || die "Usage: managed-upgrade.sh --candidate FULL_SHA --apply --approve-additive-v7"
+[[ $# == 4 && "$1" == --candidate && "$2" =~ ^[0-9a-f]{40}$ && "$3" == --apply && ( "$4" == --approve-additive-v7 || "$4" == --approve-schema-v7-image-only ) ]] || die "Usage: managed-upgrade.sh --candidate FULL_SHA --apply {--approve-additive-v7|--approve-schema-v7-image-only}"
 [[ "$(git -C "$RUNTIME_DIR" rev-parse HEAD)" == "$2" ]] || die "Check out reviewed candidate first"
 command -v restic >/dev/null || die "Restic required"
 systemctl is-active --quiet a2u-runtime.service || die "Expected existing v2.3 boot manager"

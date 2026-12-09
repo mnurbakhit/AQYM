@@ -140,6 +140,10 @@ jobs:
           A2U_HTTP_TEST=disposable node tests/browser-workspace.e2e.mjs
 
   podman-lifecycle:
+    strategy:
+      fail-fast: false
+      matrix:
+        source_schema: [6, 7]
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -152,4 +156,4 @@ jobs:
       - name: Disposable rootful Podman upgrade, backup restore and image rollback
         run: |
           sudo git config --global --add safe.directory "$PWD"
-          sudo env GITHUB_ACTIONS=true A2U_PODMAN_TEST=disposable bash tests/runtime-podman.integration.sh
+          sudo env GITHUB_ACTIONS=true A2U_PODMAN_TEST=disposable A2U_TEST_SOURCE_SCHEMA=${{ matrix.source_schema }} bash tests/runtime-podman.integration.sh

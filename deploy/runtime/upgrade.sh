@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 source "$(dirname "$0")/common.sh"
-[[ $# == 4 && "$1" == --candidate && "$2" =~ ^[0-9a-f]{40}$ && "$3" == --apply && "$4" == --approve-additive-v7 ]] || die "Usage: upgrade.sh --candidate FULL_SHA --apply --approve-additive-v7"
+[[ $# == 4 && "$1" == --candidate && "$2" =~ ^[0-9a-f]{40}$ && "$3" == --apply && ( "$4" == --approve-additive-v7 || "$4" == --approve-schema-v7-image-only ) ]] || die "Usage: upgrade.sh --candidate FULL_SHA --apply {--approve-additive-v7|--approve-schema-v7-image-only}"
+mode="$4"
 candidate="$2"
 require_layout
 require_no_manager
@@ -26,7 +27,13 @@ adminpass="$(env_value POSTGRES_PASSWORD "$ROOT/.a2u-db-admin.env")"
 [[ "$adminpass" =~ ^[a-f0-9]{48}$ ]] || die "Unsupported DB admin password format"
 start_named a2u-postgres
 wait_for 30 db_ready || die "Database unavailable"
-[[ "$(schema_version)" == 6 ]] || die "This migration entrypoint requires schema v6; use explicit rollback/review for other schemas"
+expected_source=6
+if [[ "$mode" == --approve-schema-v7-image-only ]]; then
+  expected_source=7
+  # This compatibility installer intentionally does not recreate a remote paid runner setup.
+  [[ "$(env_value A2U_PAID_JS_ENABLED "$ENV_FILE")" != true && "$(env_value A2U_PAID_JS_DEDICATED_HOST_APPROVED "$ENV_FILE")" != true ]] || die "Remote paid runner already configured; use reviewed deployment preserving its mounts and credentials"
+fi
+[[ "$(schema_version)" == "$expected_source" ]] || die "Unexpected source schema for requested upgrade mode"
 require_no_background
 if runner_enabled; then start_named a2u-runner; wait_for 20 runner_ready || die "Runner not ready"; fi
 backup="$(mktemp -d "$ROOT/backups/release-v24.XXXXXXXX")"
@@ -68,6 +75,7 @@ trap finish EXIT
 stop_named a2u-app
 A2U_PARENT_LOCK=1 bash "$RUNTIME_DIR/backup-verified.sh" --offline > "$backup/backup.log" 2>&1
 grep -E "^Verified encrypted snapshot:|^Database restore" "$backup/backup.log"
+if [[ "$mode" == --approve-additive-v7 ]]; then
 {
   # Admin migration runs only in the existing database container's network namespace.
   # Use literal loopback: CNI DNS must never send privileged migration traffic to a public/host address.
@@ -81,6 +89,10 @@ is_running a2u-postgres && db_ready || die "A2U PostgreSQL unavailable before mi
 echo "Migrating via A2U PostgreSQL network namespace (no external DNS)."
 podman run --rm --pull=never --network "container:$dbid" --cap-drop ALL --security-opt no-new-privileges --env-file "$backup/migration.env" "$newimage" node --experimental-transform-types serverMigrate.ts > "$backup/migration.log" 2>&1
 rm -f "$backup/migration.env"
+else
+  unset adminpass
+  echo "Schema v7 image-only upgrade: no administrator migration or DDL."
+fi
 [[ "$(schema_version)" == 7 ]]
 changed=true
 activate_env "$backup/candidate.env"

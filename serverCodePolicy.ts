@@ -2,27 +2,34 @@ import { hasSqlConfig } from './src/db/index.ts';
 import { acquireCodeLease, releaseCodeLease, getCodeEntitlement, getCodeUsage, memberExecutionConfigured } from './serverCodeRuntime.ts';
 import { runnerConfigured, executeTrustedCode } from './serverRunner.ts';
 import { executePaidCode } from './serverPaidRunner.ts';
+import { isInvoiceBalanceRecipe, calculateInvoiceBalance } from './serverInvoiceRecipe.ts';
 
 type Actor = { id: string; role: string; status: string };
 type Settings = { codeNodeEnabled?: boolean; maintenanceMode?: boolean; manualRunsEnabled?: boolean; disabledConnectorTypes?: string[]; enabledCategories?: { transform?: boolean } };
 export type CodePermission = { allowed: boolean; reason: string; status: number; planId?:string; dailyLimit?:number; usedToday?:number; expiresAt?:string };
 
 /** Server-controlled, explicit opt-in. No request body, plan or client role can grant execution. */
-export function codePermission(actor: Actor | null | undefined, settings: Settings, manual = false, granted = false): CodePermission {
+export function codePermission(actor: Actor | null | undefined, settings: Settings, manual = false, granted = false, invoiceRecipe = false): CodePermission {
   const deny = (reason: string, status = 403): CodePermission => ({ allowed: false, reason, status });
   if (!actor || actor.status !== 'active') return deny('An active account is required for JavaScript execution.');
-  if (settings.maintenanceMode || !settings.codeNodeEnabled || !(actor.role==='super_admin'?runnerConfigured():memberExecutionConfigured())) return deny('JavaScript Code nodes are currently disabled by the Super Admin.', 503);
+  if (settings.maintenanceMode) return deny('JavaScript execution is unavailable during maintenance.', 503);
+  if (!settings.codeNodeEnabled) return deny('JavaScript Code nodes are currently disabled by the Super Admin.', 503);
   if (settings.disabledConnectorTypes?.includes('code') || settings.enabledCategories?.transform === false) return deny('JavaScript connector is disabled.');
   if (manual && settings.manualRunsEnabled === false) return deny('Manual workflow runs are disabled.');
-  if (actor.role !== 'super_admin' && !(memberExecutionConfigured() && ['member','admin'].includes(actor.role) && granted)) {
-    return deny('An active verified paid Usage Plan is required for JavaScript execution.');
+  if (actor.role==='super_admin') {
+    if (!runnerConfigured()) return deny('Trusted JavaScript Runner is not configured.',503);
+  } else {
+    if (!['member','admin'].includes(actor.role)||!granted)
+      return deny('An active verified paid Usage Plan is required for JavaScript execution.');
+    if (!(manual && invoiceRecipe) && !memberExecutionConfigured())
+      return deny('Dedicated JavaScript Runner is not configured. The built-in Invoice Aging Report calculation is available for paid manual tests.',503);
   }
   return { allowed: true, reason: '', status: 200 };
 }
 
-export async function resolveCodePermission(actor: Actor | null | undefined, settings: Settings, manual = false): Promise<CodePermission> {
+export async function resolveCodePermission(actor: Actor | null | undefined, settings: Settings, manual = false, code?:unknown): Promise<CodePermission> {
   const entitlement=actor && actor.role!=='super_admin' && hasSqlConfig() ? await getCodeEntitlement(actor.id) : null;
-  const permission=codePermission(actor,settings,manual,Boolean(entitlement));
+  const permission=codePermission(actor,settings,manual,Boolean(entitlement),isInvoiceBalanceRecipe(code));
   if(!entitlement||!actor)return permission;
   const usedToday=await getCodeUsage(actor.id);
   return {...permission,planId:entitlement.planId,dailyLimit:entitlement.dailyLimit,usedToday,expiresAt:entitlement.expiresAt};
@@ -57,13 +64,14 @@ export function createCodeLimiter(now = Date.now, maxPerMinute = 30) {
 }
 const limiter = createCodeLimiter();
 export async function executeWorkspaceCode(actor: Actor, settings: Settings, code: unknown, items: unknown, signal?: AbortSignal, manual = false): Promise<unknown[]> {
-  const permission = await resolveCodePermission(actor, settings, manual);
+  const invoiceRecipe = actor.role!=='super_admin' && manual && isInvoiceBalanceRecipe(code);
+  const permission = await resolveCodePermission(actor, settings, manual, code);
   if (!permission.allowed) throw new Error(permission.reason);
   signal?.throwIfAborted();
   if (hasSqlConfig()) {
-    const token = await acquireCodeLease(actor.id, memberExecutionConfigured(), actor.role==='super_admin');
+    const token = await acquireCodeLease(actor.id, memberExecutionConfigured() || invoiceRecipe, actor.role==='super_admin', invoiceRecipe);
     if (!token) throw new CodeRateLimitError();
-    try { signal?.throwIfAborted(); return await (actor.role==='super_admin'?executeTrustedCode(code,items,signal):executePaidCode(code,items,signal)); }
+    try { signal?.throwIfAborted(); return invoiceRecipe ? calculateInvoiceBalance(items) : await (actor.role==='super_admin'?executeTrustedCode(code,items,signal):executePaidCode(code,items,signal)); }
     finally { await releaseCodeLease(actor.id, token).catch(()=>{}); }
   }
   if (process.env.NODE_ENV === 'production' || actor.role !== 'super_admin') throw new Error('PostgreSQL runtime required.');

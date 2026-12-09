@@ -12,6 +12,8 @@ const {ensureMigrationsApplied,runMigrations,getMigrationStatus}=await import('.
 const {registerUser,persistBillingOrder,settleBillingOrder}=await import('../serverStore.ts');
 const {getCodeEntitlement,getCodeUsage,acquireCodeLease,releaseCodeLease,revokePaidCodeOrder,blockVerifiedPayment}=await import('../serverCodeRuntime.ts');
 const {USAGE_PLAN_CATALOG}=await import('../src/data/usagePlans.ts');
+const {executeWorkspaceCode}=await import('../serverCodePolicy.ts');
+const {INVOICE_BALANCE_SOURCE}=await import('../serverInvoiceRecipe.ts');
 test('v6 additive migration; paid plan, UTC budget, global admission, fencing and revocation',async()=>{
  await ensureMigrationsApplied();
  const pool=getPool(),tmp=fs.mkdtempSync(path.join(os.tmpdir(),'a2u-code-'));
@@ -34,6 +36,22 @@ test('v6 additive migration; paid plan, UTC budget, global admission, fencing an
   };
   await purchase(id,'test');assert.equal(await getCodeEntitlement(id),null);
   const order=await purchase(id);await purchase(b);await purchase(c);
+  // Paid manual test works even with dedicated runner disabled; no arbitrary JS fallback.
+  const recipeUser=await make();await purchase(recipeUser);
+  const freeUser=await make();
+  const actor=(id:string)=>({id,role:'member',status:'active'});
+  const settings={codeNodeEnabled:true,manualRunsEnabled:true};
+  const items=[{json:{invoice:'INV-20',daysOverdue:18,total:300,paid:100}}];
+  process.env.A2U_PAID_JS_ENABLED='false';
+  assert.deepEqual(await executeWorkspaceCode(actor(recipeUser),settings,INVOICE_BALANCE_SOURCE,items,undefined,true),[{json:{invoice:'INV-20',daysOverdue:18,balance:200}}]);
+  assert.equal(await getCodeUsage(recipeUser),1);
+  await assert.rejects(executeWorkspaceCode(actor(freeUser),settings,INVOICE_BALANCE_SOURCE,items,undefined,true),/paid Usage Plan/);
+  await assert.rejects(executeWorkspaceCode(actor(recipeUser),settings,INVOICE_BALANCE_SOURCE+' ',items,undefined,true),/Dedicated JavaScript Runner/);
+  await assert.rejects(executeWorkspaceCode(actor(recipeUser),settings,INVOICE_BALANCE_SOURCE,items),/Dedicated JavaScript Runner/);
+  await assert.rejects(executeWorkspaceCode(actor(recipeUser),{...settings,codeNodeEnabled:false},INVOICE_BALANCE_SOURCE,items,undefined,true),/disabled/);
+  assert.deepEqual(await executeWorkspaceCode(actor(recipeUser),settings,INVOICE_BALANCE_SOURCE,items,undefined,true),[{json:{invoice:'INV-20',daysOverdue:18,balance:200}}]);
+  await assert.rejects(executeWorkspaceCode(actor(recipeUser),settings,INVOICE_BALANCE_SOURCE,items,undefined,true),/quota/);
+  process.env.A2U_PAID_JS_ENABLED='true';
   const raceOrders=await Promise.all([b,c].map(async userId=>{
     const orderId=crypto.randomUUID();
     await persistBillingOrder({id:orderId,userId,gateway:'stripe',mode:'live',plan:USAGE_PLAN_CATALOG[1],period:'monthly',amountCents:1900,currency:'USD',createdAt:new Date().toISOString(),origin:'https://example.invalid'});

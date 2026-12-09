@@ -33,11 +33,21 @@ test('denied or aborted calls cannot reach runner; permitted call returns bounde
  configure();let calls=0;const original=globalThis.fetch;
  globalThis.fetch=async()=>{calls++;return new Response(JSON.stringify({items:[{json:{result:42}}]}))};
  try{
-  await assert.rejects(executeWorkspaceCode(stranger,settings,'return items',[]),/disabled|paid Usage Plan/);
+  await assert.rejects(executeWorkspaceCode(stranger,settings,'return items',[]),/disabled|paid Usage Plan|Runner is not configured/);
   const controller=new AbortController();controller.abort();
   await assert.rejects(executeWorkspaceCode(admin,settings,'return items',[],controller.signal));
   assert.equal(calls,0);
   process.env.A2U_ALLOW_TRUSTED_MEMBER_JS='true';
   assert.deepEqual(await executeWorkspaceCode(admin,settings,'return items',[]),[{json:{result:42}}]);assert.equal(calls,1);
  }finally{globalThis.fetch=original}
+});
+
+test('denial reason distinguishes missing plan, runner and global disable',()=>{
+ configure();process.env.A2U_PAID_JS_ENABLED='false';
+ assert.match(codePermission(member,settings,true,false).reason,/paid Usage Plan/);
+ assert.match(codePermission(member,settings,true,true).reason,/Dedicated JavaScript Runner/);
+ assert.equal(codePermission(member,settings,true,true,true).allowed,true);
+ assert.equal(codePermission(member,settings,false,true,true).allowed,false);
+ assert.equal(codePermission(member,settings,true,false,true).allowed,false);
+ assert.equal(codePermission(member,{...settings,codeNodeEnabled:false},true,true,true).allowed,false);
 });

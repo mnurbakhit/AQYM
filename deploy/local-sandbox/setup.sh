@@ -25,6 +25,16 @@ run_sandbox(){
    -v "$d/socket:/socket:rw,z" "$@" "$image" >/dev/null
 }
 run_sandbox "$name" "$work"
+verify_namespace(){
+ local n="$1" pid hostns sandboxns mode
+ pid=$(podman inspect --format '{{.State.Pid}}' "$n") || return 1
+ mode=$(podman inspect --format '{{.HostConfig.NetworkMode}}' "$n") || return 1
+ [[ "$pid" =~ ^[1-9][0-9]*$ && "$mode" == none ]] || return 1
+ hostns=$(readlink /proc/1/ns/net) || return 1
+ sandboxns=$(readlink "/proc/$pid/ns/net") || return 1
+ [[ "$hostns" =~ ^net:\[[0-9]+\]$ && "$sandboxns" =~ ^net:\[[0-9]+\]$ && "$hostns" != "$sandboxns" ]] || return 1
+ echo "Host network namespace separation: PASS"
+}
 probe(){
  python3 - "$1/socket/runner.sock" "$1/runner.env" <<'PY'
 import sys,runpy
@@ -32,7 +42,7 @@ sys.argv[2]=open(sys.argv[2]).read().strip().split("=",1)[1]
 runpy.run_path("tests/local-sandbox-smoke.py",run_name="__main__")
 PY
 }
-if ! probe "$work";then
+if ! probe "$work" || ! verify_namespace "$name";then
  podman logs --tail 20 "$name" >&2 || true
  echo "Target host sandbox probe failed; do not activate" >&2;exit 1
 fi
@@ -44,7 +54,7 @@ install -d -m 700 "$dir"
 install -d -m 700 -o 1001 -g 1001 "$dir/socket"
 printf 'A2U_LOCAL_SANDBOX_TOKEN=%s\n' "$(openssl rand -hex 32)" > "$dir/runner.env"
 run_sandbox a2u-local-sandbox "$dir" --restart=unless-stopped
-if ! probe "$dir";then
+if ! probe "$dir" || ! verify_namespace a2u-local-sandbox;then
  podman stop a2u-local-sandbox >/dev/null || true
  echo "Installed sandbox failed self-test; kept offline for review";exit 1
 fi

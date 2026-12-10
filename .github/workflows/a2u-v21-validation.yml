@@ -200,6 +200,7 @@ jobs:
           node-version: '24'
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
+      - run: python3 tests/local-sandbox-network.test.py
       - name: Build from restrictive deployment checkout
         run: |
           set -euo pipefail
@@ -220,6 +221,13 @@ jobs:
           token=disposable-local-sandbox-token-ci-only-0123456789
           docker run -d --name a2u-local-sandbox-ci --network none --ipc private --user 1001:1001 --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 16 --cpus 1 --ulimit core=0:0 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m -e A2U_LOCAL_SANDBOX_TOKEN="$token" -v "$d:/socket:rw" a2u-local-sandbox-ci
           if ! sudo python3 tests/local-sandbox-smoke.py "$d/runner.sock" "$token"; then docker logs a2u-local-sandbox-ci; exit 1; fi
+          pid=$(docker inspect --format '{{.State.Pid}}' a2u-local-sandbox-ci)
+          test "$(docker inspect --format '{{.HostConfig.NetworkMode}}' a2u-local-sandbox-ci)" = none
+          test "$(sudo readlink /proc/1/ns/net)" != "$(sudo readlink "/proc/$pid/ns/net")"
+          # A real container with a normal bridge interface must fail before serving.
+          if docker run --rm --network bridge --ipc private --user 1001:1001 --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 16 --cpus 1 --ulimit core=0:0 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m -e A2U_LOCAL_SANDBOX_TOKEN="$token" a2u-local-sandbox-ci; then
+            echo 'Sandbox unexpectedly accepted network bridge'; exit 1
+          fi
           A2U_LOCAL_SANDBOX_ENABLED=true A2U_LOCAL_SANDBOX_APPROVED=true A2U_LOCAL_SANDBOX_TOKEN="$token" node --experimental-transform-types --test tests/local-sandbox-postgres.integration.test.ts
           # A real app-to-broker HTTP request must fail if isolation approval is removed.
           docker stop a2u-local-sandbox-ci >/dev/null

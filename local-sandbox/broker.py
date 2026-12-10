@@ -1,5 +1,5 @@
 """Single-job Unix socket broker. No app, DB or provider credentials."""
-import hmac, http.server, json, os, pathlib, resource, socket, socketserver, subprocess, tempfile
+import ctypes, hmac, http.server, ipaddress, json, os, pathlib, resource, socket, socketserver, subprocess, tempfile
 MAX = 1024 * 1024
 SOCK = "/socket/runner.sock"
 TOKEN = os.environ.get("A2U_LOCAL_SANDBOX_TOKEN", "")
@@ -39,13 +39,95 @@ def execute(payload):
         raise ValueError("invalid output")
     return result
 
+# Linux can instantiate fallback tunnel devices in every new network namespace.
+# Accept only the known inactive, unaddressed, unrouted defaults; fail closed on
+# unknown links, configured tunnels, missing observations or non-loopback routes.
+FALLBACK_TUNNELS = frozenset(("tunl0", "gre0", "gretap0", "erspan0", "ip_vti0",
+                             "ip6_vti0", "sit0", "ip6tnl0", "ip6gre0"))
+IFF_UP, IFF_LOOPBACK, IFF_RUNNING, IFF_LOWER_UP = 1, 8, 0x40, 0x10000
+
+class Ifaddrs(ctypes.Structure):
+    pass
+
+Ifaddrs._fields_ = [
+    ("next", ctypes.POINTER(Ifaddrs)), ("name", ctypes.c_char_p),
+    ("flags", ctypes.c_uint), ("addr", ctypes.c_void_p),
+    ("netmask", ctypes.c_void_p), ("ifu", ctypes.c_void_p), ("data", ctypes.c_void_p)
+]
+
+def network_observation():
+    # getifaddrs reports all IPv4/IPv6 addresses, including secondary addresses.
+    # Use the namespace's actual interfaces, not /sys/class/net mount contents.
+    names = {name for _, name in socket.if_nameindex()}
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.getifaddrs.argtypes = [ctypes.POINTER(ctypes.POINTER(Ifaddrs))]
+    libc.getifaddrs.restype = ctypes.c_int
+    libc.freeifaddrs.argtypes = [ctypes.POINTER(Ifaddrs)]
+    libc.freeifaddrs.restype = None
+    head = ctypes.POINTER(Ifaddrs)()
+    if libc.getifaddrs(ctypes.byref(head)) != 0:
+        raise OSError(ctypes.get_errno(), "getifaddrs failed")
+    flags, addresses = {}, {}
+    try:
+        p = head
+        while p:
+            row = p.contents
+            name = row.name.decode("ascii")
+            flags.setdefault(name, set()).add(row.flags)
+            if row.addr:
+                family = ctypes.c_ushort.from_address(row.addr).value
+                if family == socket.AF_INET:
+                    addresses.setdefault(name, []).append(str(ipaddress.IPv4Address(ctypes.string_at(row.addr + 4, 4))))
+                elif family == socket.AF_INET6:
+                    addresses.setdefault(name, []).append(str(ipaddress.IPv6Address(ctypes.string_at(row.addr + 8, 16))))
+            p = row.next
+    finally:
+        libc.freeifaddrs(head)
+    return names, flags, addresses
+
+def validate_network(names, flags, addresses, ipv4_routes, ipv6_routes):
+    def reject(reason):
+        raise RuntimeError("network-none required: " + reason)
+    if "lo" not in names or not names <= FALLBACK_TUNNELS | {"lo"}:
+        reject("unexpected interface")
+    if set(flags) != names or not set(addresses) <= names or any(not v for v in flags.values()):
+        reject("incomplete interface observations")
+    for name in names:
+        if name == "lo":
+            if any(not (f & IFF_LOOPBACK) for f in flags[name]):
+                reject("invalid loopback")
+            if any(not ipaddress.ip_address(a).is_loopback for a in addresses.get(name, [])):
+                reject("non-loopback address")
+        elif any(f & (IFF_UP | IFF_RUNNING | IFF_LOWER_UP) for f in flags[name]) or addresses.get(name):
+            reject("active or addressed fallback tunnel: " + name)
+    rows = ipv4_routes.splitlines()
+    if not rows or rows[0].split()[:3] != ["Iface", "Destination", "Gateway"]:
+        reject("unreadable IPv4 routes")
+    for line in rows[1:]:
+        row = line.split()
+        if len(row) != 11 or row[0] != "lo" or row[2] != "00000000" or row[1] == "00000000":
+            reject("unexpected IPv4 route")
+    for line in ipv6_routes.splitlines():
+        row = line.split()
+        if len(row) != 10 or row[-1] != "lo" or row[4] != "0"*32:
+            reject("unexpected IPv6 route")
+        # Kernel unreachable default on lo is not an egress route.
+        if row[0] == "0"*32 and row[1] == "00" and not (int(row[8], 16) & 0x200):
+            reject("usable IPv6 default route")
+
+def check_network():
+    names, flags, addresses = network_observation()
+    validate_network(names, flags, addresses, pathlib.Path("/proc/net/route").read_text(),
+                     pathlib.Path("/proc/net/ipv6_route").read_text())
+    print("Network isolation: loopback and inactive fallback tunnels only", flush=True)
+
 def check_isolation():
     if os.getuid() == 0 or len(TOKEN) < 32: raise RuntimeError("non-root and dedicated token required")
     if os.getpid()!=1: raise RuntimeError("private PID namespace with broker as PID 1 required")
     status = dict(line.split(":", 1) for line in pathlib.Path("/proc/self/status").read_text().splitlines() if ":" in line)
     if int(status["CapEff"].strip(), 16) or status["NoNewPrivs"].strip() != "1" or status["Seccomp"].strip() != "2":
         raise RuntimeError("capabilities, no-new-privileges or seccomp gate")
-    if set(name for _, name in socket.if_nameindex()) != {"lo"}: raise RuntimeError("network-none required")
+    check_network()
     if not os.statvfs("/").f_flag & os.ST_RDONLY: raise RuntimeError("read-only root filesystem required")
     # Docker does not accept --ulimit as on all versions. Set irreversible hard
     # limits here, before accepting requests. Never raise a pre-existing limit.

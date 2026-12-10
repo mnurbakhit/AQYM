@@ -200,7 +200,16 @@ jobs:
           node-version: '24'
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
-      - run: docker build -f local-sandbox/Containerfile -t a2u-local-sandbox-ci local-sandbox
+      - name: Build from restrictive deployment checkout
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          (umask 077; cp local-sandbox/Containerfile local-sandbox/broker.py local-sandbox/worker.c "$d/")
+          chmod 0600 "$d/broker.py" "$d/worker.c"
+          test "$(stat -c %a "$d/broker.py")" = 600
+          docker build -f "$d/Containerfile" -t a2u-local-sandbox-ci "$d"
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 1001:1001 --entrypoint /bin/sh a2u-local-sandbox-ci -ec 'test -r /runner/broker.py && test -x /runner/worker && test ! -w /runner/broker.py && test ! -w /runner/worker'
       - name: Real isolated worker, kernel and Unix socket tests
         run: |
           set -euo pipefail

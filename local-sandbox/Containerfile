@@ -13,6 +13,12 @@ RUN apk add --no-cache python3 libseccomp \
 WORKDIR /runner
 COPY --from=build /worker /runner/worker
 COPY broker.py /runner/broker.py
+# COPY preserves restrictive checkout modes (e.g. a root deployment with umask 077).
+# Normalize only immutable runtime program files, never host secrets or socket permissions.
+RUN chown 0:0 /runner /runner/broker.py /runner/worker \
+ && chmod 0755 /runner /runner/worker \
+ && chmod 0644 /runner/broker.py
 USER 1001:1001
+RUN test -r /runner/broker.py && test -x /runner/worker
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 CMD ["python3","/runner/broker.py"]

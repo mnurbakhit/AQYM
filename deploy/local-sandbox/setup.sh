@@ -32,7 +32,10 @@ sys.argv[2]=open(sys.argv[2]).read().strip().split("=",1)[1]
 runpy.run_path("tests/local-sandbox-smoke.py",run_name="__main__")
 PY
 }
-probe "$work"
+if ! probe "$work";then
+ podman logs --tail 20 "$name" >&2 || true
+ echo "Target host sandbox probe failed; do not activate" >&2;exit 1
+fi
 echo "Target host sandbox probe: PASS"
 if [[ "$1" == --probe ]];then exit 0;fi
 dir=/opt/a2u/sandbox-runtime

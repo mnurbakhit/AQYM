@@ -209,9 +209,13 @@ jobs:
           trap 'docker rm -f a2u-local-sandbox-ci >/dev/null 2>&1 || true; sudo rm -rf "$d"' EXIT
           sudo install -d -o 1001 -g 1001 -m 700 "$d"
           token=disposable-local-sandbox-token-ci-only-0123456789
-          docker run -d --name a2u-local-sandbox-ci --network none --pid private --ipc private --user 1001:1001 --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 16 --cpus 1 --ulimit core=0:0 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m -e A2U_LOCAL_SANDBOX_TOKEN="$token" -v "$d:/socket:rw" a2u-local-sandbox-ci
+          docker run -d --name a2u-local-sandbox-ci --network none --ipc private --user 1001:1001 --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 16 --cpus 1 --ulimit core=0:0 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m -e A2U_LOCAL_SANDBOX_TOKEN="$token" -v "$d:/socket:rw" a2u-local-sandbox-ci
           if ! sudo python3 tests/local-sandbox-smoke.py "$d/runner.sock" "$token"; then docker logs a2u-local-sandbox-ci; exit 1; fi
           A2U_LOCAL_SANDBOX_ENABLED=true A2U_LOCAL_SANDBOX_APPROVED=true A2U_LOCAL_SANDBOX_TOKEN="$token" node --experimental-transform-types --test tests/local-sandbox-postgres.integration.test.ts
           # A real app-to-broker HTTP request must fail if isolation approval is removed.
           docker stop a2u-local-sandbox-ci >/dev/null
           docker logs a2u-local-sandbox-ci
+          # Missing CPU quota must refuse startup before serving any user code.
+          if docker run --rm --network none --ipc private --user 1001:1001 --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 16 --ulimit core=0:0 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m -e A2U_LOCAL_SANDBOX_TOKEN="$token" a2u-local-sandbox-ci; then
+            echo 'Sandbox unexpectedly accepted unbounded CPU'; exit 1
+          fi

@@ -41,6 +41,7 @@ def execute(payload):
 
 def check_isolation():
     if os.getuid() == 0 or len(TOKEN) < 32: raise RuntimeError("non-root and dedicated token required")
+    if os.getpid()!=1: raise RuntimeError("private PID namespace with broker as PID 1 required")
     status = dict(line.split(":", 1) for line in pathlib.Path("/proc/self/status").read_text().splitlines() if ":" in line)
     if int(status["CapEff"].strip(), 16) or status["NoNewPrivs"].strip() != "1" or status["Seccomp"].strip() != "2":
         raise RuntimeError("capabilities, no-new-privileges or seccomp gate")

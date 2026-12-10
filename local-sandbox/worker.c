@@ -65,7 +65,7 @@ int main(int argc,char **argv) {
         errno=0;if(socket(AF_UNIX,SOCK_STREAM,0)!=-1||errno!=EPERM)_exit(2);
         errno=0;if(syscall(SYS_clone,SIGCHLD,0,0,0,0)!=-1||errno!=EPERM)_exit(2);
         errno=0;if(syscall(SYS_execve,"/bin/true",NULL,NULL)!=-1||errno!=EPERM)_exit(2);
-        if(mmap(NULL,128*1024*1024,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0)!=MAP_FAILED)_exit(2);
+        errno=0;if(mmap(NULL,128*1024*1024,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0)!=MAP_FAILED||errno!=ENOMEM)_exit(2);
         emit("PASS\n",5);_exit(0);
     }
     char *input=malloc(MAX+1);if(!input)_exit(1);

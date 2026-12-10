@@ -1,5 +1,5 @@
 import { hasSqlConfig } from './src/db/index.ts';
-import { acquireCodeLease, releaseCodeLease, getCodeEntitlement, getManualRecipeAccess, getCodeUsage, memberExecutionConfigured } from './serverCodeRuntime.ts';
+import { acquireCodeLease, releaseCodeLease, getPlanCodeAccess, getCodeUsage, memberExecutionConfigured } from './serverCodeRuntime.ts';
 import { runnerConfigured, executeTrustedCode } from './serverRunner.ts';
 import { executePaidCode } from './serverPaidRunner.ts';
 import { isInvoiceBalanceRecipe, calculateInvoiceBalance } from './serverInvoiceRecipe.ts';
@@ -20,7 +20,7 @@ export function codePermission(actor: Actor | null | undefined, settings: Settin
     if (!runnerConfigured()) return deny('Trusted JavaScript Runner is not configured.',503);
   } else {
     if (!['member','admin'].includes(actor.role)||!granted)
-      return deny('An active verified paid Usage Plan is required for custom JavaScript execution. The built-in Invoice Aging Report manual test is available within your plan quota.');
+      return deny('An active account with a valid daily JavaScript quota is required.');
     if (!(manual && invoiceRecipe) && !memberExecutionConfigured())
       return deny('Dedicated JavaScript Runner is not configured. The built-in Invoice Aging Report manual test is available within your plan quota.',503);
   }
@@ -30,14 +30,12 @@ export function codePermission(actor: Actor | null | undefined, settings: Settin
 export async function resolveCodePermission(actor: Actor | null | undefined, settings: Settings, manual = false, code?:unknown): Promise<CodePermission> {
   const fixed=manual && isInvoiceBalanceRecipe(code);
   const eligible=actor && actor.role!=='super_admin' && hasSqlConfig();
-  const entitlement=eligible ? await (fixed?getManualRecipeAccess(actor.id):getCodeEntitlement(actor.id)) : null;
-  const permission=codePermission(actor,settings,manual,Boolean(entitlement),fixed);
-  // Generic permission remains false for custom JS on Free. Still expose the
-  // actual bounded manual recipe budget to Insights without granting generic code.
-  const budget=entitlement??(eligible&&manual?await getManualRecipeAccess(actor.id):null);
+  const budget=eligible ? await getPlanCodeAccess(actor.id) : null;
+  const permission=codePermission(actor,settings,manual,Boolean(budget),fixed);
   if(!budget||!actor)return permission;
   const usedToday=await getCodeUsage(actor.id);
-  return {...permission,planId:budget.planId,dailyLimit:budget.dailyLimit,usedToday,...('expiresAt' in budget&&typeof budget.expiresAt==='string'?{expiresAt:budget.expiresAt}:{})};
+  // The transactional lease is the final authority, including concurrent requests.
+  return {...permission,planId:budget.planId,dailyLimit:budget.dailyLimit,usedToday,...(budget.expiresAt?{expiresAt:budget.expiresAt}:{})};
 
 }
 

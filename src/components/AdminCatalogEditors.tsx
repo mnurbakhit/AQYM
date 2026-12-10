@@ -16,7 +16,7 @@ const limitFields: { key: keyof PlanLimits; label: string; minimum?: number }[] 
   { key: 'maxWorkflows', label: 'Maximum workflows' },
   { key: 'maxPublishedWorkflows', label: 'Maximum published workflows' },
   { key: 'dailyExecutionsLimit', label: 'Daily runs' },
-  { key: 'dailyJavaScriptExecutionsLimit', label: 'Daily JavaScript attempts (paid only, max 100000)', minimum: 0 },
+  { key: 'dailyJavaScriptExecutionsLimit', label: 'Daily JavaScript attempts (all plans, max 100000; 0 inherits runs)', minimum: 0 },
   { key: 'dailyAiRequestsLimit', label: 'Daily AI requests' },
   { key: 'monthlyAiTokensLimit', label: 'Monthly AI tokens' },
   { key: 'minScheduleIntervalSeconds', label: 'Minimum schedule interval (seconds)', minimum: 10 },

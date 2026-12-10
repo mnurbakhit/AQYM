@@ -14,7 +14,7 @@ export const USAGE_PLAN_CATALOG: UsagePlanDefinition[] = [
       maxWorkflows: 12,
       maxPublishedWorkflows: 2,
       dailyExecutionsLimit: 100,
-      dailyJavaScriptExecutionsLimit: 0,
+      dailyJavaScriptExecutionsLimit: 100,
       dailyAiRequestsLimit: 50,
       monthlyAiTokensLimit: 150000,
       minScheduleIntervalSeconds: 300,
@@ -80,6 +80,13 @@ export const USAGE_PLAN_MAP: Record<UsagePlanId, UsagePlanDefinition> = {
   enterprise: USAGE_PLAN_CATALOG[3],
 };
 
+/** Legacy zero/absent Code limits inherit daily workflow runs for every plan. */
+export function planJavaScriptLimit(limits: PlanLimits): number {
+  const explicit=limits.dailyJavaScriptExecutionsLimit;
+  const value=typeof explicit==='number' && Number.isSafeInteger(explicit) && explicit>0 ? explicit : limits.dailyExecutionsLimit;
+  return Number.isSafeInteger(value)&&value>0?Math.min(value,100000):0;
+}
+
 export function paidJavaScriptLimit(plan: UsagePlanDefinition): number {
   if (!(plan.monthlyPriceUsd > 0) || plan.id === 'free') return 0;
   const value = plan.limits.dailyJavaScriptExecutionsLimit ?? plan.limits.dailyExecutionsLimit;
@@ -98,7 +105,8 @@ export function resolvePlanLimits(
     return { maxWorkflows: 0, maxPublishedWorkflows: 0, dailyExecutionsLimit: 0,
       dailyAiRequestsLimit: 0, monthlyAiTokensLimit: 0, minScheduleIntervalSeconds: 0 };
   }
-  return applyPlanOverrides(base, customLimits);
+  const result=applyPlanOverrides(base,customLimits);
+  return {...result,dailyJavaScriptExecutionsLimit:planJavaScriptLimit(result)};
 }
 
 export function formatQuota(limit: number): string {
@@ -122,6 +130,10 @@ function applyPlanOverrides(base: PlanLimits, customLimits?: Partial<PlanLimits>
       customLimits.dailyExecutionsLimit > 0
         ? customLimits.dailyExecutionsLimit
         : base.dailyExecutionsLimit,
+    dailyJavaScriptExecutionsLimit:
+      typeof customLimits.dailyJavaScriptExecutionsLimit==='number' && Number.isSafeInteger(customLimits.dailyJavaScriptExecutionsLimit) && customLimits.dailyJavaScriptExecutionsLimit>0
+        ? customLimits.dailyJavaScriptExecutionsLimit
+        : base.dailyJavaScriptExecutionsLimit,
     dailyAiRequestsLimit:
       typeof customLimits.dailyAiRequestsLimit === 'number' &&
       customLimits.dailyAiRequestsLimit > 0

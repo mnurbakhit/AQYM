@@ -149,7 +149,7 @@ status,p=call("/api/code/execute",payload,free["token"])
 assert status==200 and p["items"]==[{"json":{"invoice":"INV-20","daysOverdue":18,"balance":200}}]
 status,p=call("/api/code/permission",token=free["token"])
 assert status==200 and p["allowed"] is False and p["planId"]=="free" and p["dailyLimit"]==100 and p["usedToday"]==1
-assert call("/api/code/execute",{**payload,"code":code+" ","role":"super_admin","userId":"forged"},free["token"])[0]==403
+assert call("/api/code/execute",{**payload,"code":code+" ","role":"super_admin","userId":"forged"},free["token"])[0]==503
 print("Paid and Free manual invoice HTTP result 200; custom code and anonymous denied: PASS")
 PY
 fi

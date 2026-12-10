@@ -25,12 +25,15 @@ assert.deepEqual(ids(y),ids(z));assert.equal(new Set([...ids(x),...ids(y)]).size
 const foreign=x.data.workflows[0];
 assert.equal((await call('/api/workspace/workflows/'+foreign.id,trusted.token,'PUT',{workflow:foreign})).status,403);
 assert.equal((await call('/api/code/permission',trusted.token)).data.allowed,true);
-assert.equal((await call('/api/code/permission',denied.token)).data.allowed,false);
+const freePermission=(await call('/api/code/permission',denied.token)).data;
+assert.equal(freePermission.allowed,true);assert.equal(freePermission.planId,'free');assert.equal(freePermission.dailyLimit,100);
 assert.equal((await call('/api/admin/code-grants/'+trusted.user.id,admin.token,'PUT',{hours:24})).status,404);
 const payload={code:'return items.map(i=>({json:{name:i.json.name.trim(),email:i.json.email.toLowerCase()}}));',items:[{json:{name:' Test ',email:'TEST@EXAMPLE.INVALID'}}]};
 assert.equal((await call('/api/code/execute',null,'POST',payload)).status,401);
-assert.equal((await call('/api/code/execute',denied.token,'POST',{...payload,role:'super_admin',userId:trusted.user.id})).status,403);
-for(const actor of [admin,trusted]){
+assert.equal((await call('/api/code/execute',denied.token,'POST',{...payload,role:'super_admin',userId:trusted.user.id})).status,200);
+assert.equal((await call('/api/code/permission',denied.token)).data.usedToday,1);
+assert.equal((await call('/api/code/permission',trusted.token)).data.usedToday,0);
+for(const actor of [admin,trusted,denied]){
  const out=await call('/api/code/execute',actor.token,'POST',payload);
  assert.equal(out.status,200);assert.deepEqual(out.data.items,[{json:{name:'Test',email:'test@example.invalid'}}]);
 }
@@ -44,12 +47,12 @@ const webhook=signature=>fetch(base+'/api/billing/webhooks/stripe/live',{method:
 assert.equal((await webhook('t='+time+',v1='+'0'.repeat(64))).status,400);
 assert.equal((await call('/api/code/permission',trusted.token)).data.allowed,true);
 assert.equal((await webhook('t='+time+',v1='+good)).status,200);
-assert.equal((await call('/api/code/permission',trusted.token)).data.allowed,false);
+const refunded=(await call('/api/code/permission',trusted.token)).data;assert.equal(refunded.allowed,true);assert.equal(refunded.planId,'free');assert.equal(refunded.dailyLimit,100);
 assert.equal((await call('/api/admin/code-orders/ci-paid-order/revoke',admin.token,'PUT',{})).status,200);
-assert.equal((await call('/api/code/execute',trusted.token,'POST',payload)).status,403);
+assert.equal((await call('/api/code/execute',trusted.token,'POST',payload)).status,200);
 assert.equal((await call('/api/admin/settings',admin.token,'PUT',{codeNodeEnabled:false})).status,200);
 assert.equal((await call('/api/code/execute',admin.token,'POST',payload)).status,503);
-console.log('HTTP workspace isolation, admin/paid member mTLS WASM, untrusted denial and global kill switch: PASS');
+console.log('HTTP workspace isolation, admin/Free/paid member mTLS WASM, quota fallback and global kill switch: PASS');
 
 assert.equal((await call('/api/admin/gemini',admin.token)).data.disabled,true);
 assert.equal((await call('/api/admin/gemini',admin.token,'PUT',{apiKey:'not-a-real-shared-key'})).status,410);

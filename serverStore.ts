@@ -2446,7 +2446,7 @@ export async function saveUsagePlan(actorEmail: string, input: Partial<UsagePlan
     !(['maxWorkflows', 'maxPublishedWorkflows', 'dailyExecutionsLimit', 'dailyAiRequestsLimit', 'monthlyAiTokensLimit', 'minScheduleIntervalSeconds'] as const).every(
       (key) => Number.isSafeInteger(limits[key]) && limits[key] >= (key === 'minScheduleIntervalSeconds' ? 10 : 1)
     ) ||
-    (limits.dailyJavaScriptExecutionsLimit !== undefined && (!Number.isSafeInteger(limits.dailyJavaScriptExecutionsLimit) || limits.dailyJavaScriptExecutionsLimit < (monthlyPriceUsd > 0 ? 1 : 0) || limits.dailyJavaScriptExecutionsLimit > 100000)) ||
+    (limits.dailyJavaScriptExecutionsLimit !== undefined && (!Number.isSafeInteger(limits.dailyJavaScriptExecutionsLimit) || limits.dailyJavaScriptExecutionsLimit < 0 || limits.dailyJavaScriptExecutionsLimit > 100000)) ||
     limits.maxPublishedWorkflows > limits.maxWorkflows
   ) {
     return {
@@ -2464,7 +2464,7 @@ export async function saveUsagePlan(actorEmail: string, input: Partial<UsagePlan
     yearlyEnabled,
     yearlyDiscountPercent,
     supportTier,
-    limits: { ...resolvePlanLimits('free', limits), dailyJavaScriptExecutionsLimit: monthlyPriceUsd > 0 ? Math.min(limits.dailyJavaScriptExecutionsLimit ?? limits.dailyExecutionsLimit, 100000) : 0 },
+    limits: { ...resolvePlanLimits('free', limits), dailyJavaScriptExecutionsLimit: Math.min(limits.dailyJavaScriptExecutionsLimit || limits.dailyExecutionsLimit, 100000) },
   };
 
   const settings = await getPlatformSettings();

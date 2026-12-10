@@ -122,7 +122,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
     setPaidOrderBusy(true);
     try{
       const r=await fetch('/api/admin/code-orders/'+encodeURIComponent(id)+'/revoke',{method:'PUT',headers:{Authorization:`Bearer ${authToken}`,'X-Requested-With':'A2U'}});
-      if(!r.ok)throw Error('Revocation failed');await loadPaidOrders();setNotice('Paid Code access revoked.');
+      if(!r.ok)throw Error('Revocation failed');await loadPaidOrders();setNotice('Purchased Code quota revoked; assigned plan still applies.');
     }catch(e){setError(e instanceof Error?e.message:'Revocation failed');}finally{setPaidOrderBusy(false);}
   };
   const [connectorSearch, setConnectorSearch] = useState('');
@@ -819,9 +819,9 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
               </span>
             </div>
             <div className="p-4 border-b text-xs space-y-2">
-              <p>JavaScript access follows verified paid Usage Plans; no temporary grants. Member execution requires an approved dedicated runner. The global Code module and account suspension remain emergency controls.</p>
-              <details><summary className="cursor-pointer font-medium">Paid Code receipts — refunds/disputes (latest 250)</summary>
-                {paidOrders.map(o=><div key={o.id} className="flex flex-wrap items-center gap-2 py-1"><span>{o.planId} · {o.gateway} · {data.users.find(u=>u.user.id===o.userId)?.user.email??o.userId}</span><code>{o.id}</code>{o.revokedAt?<span>Revoked</span>:<button disabled={paidOrderBusy} className="text-red-500 underline" onClick={()=>void revokePaidOrder(o.id)}>Revoke code</button>}</div>)}
+              <p>Custom JavaScript is included in every Usage Plan, including Free. No separate purchase or temporary grant. Member execution requires an approved isolated runner. The global Code module and account suspension remain emergency controls.</p>
+              <details><summary className="cursor-pointer font-medium">Purchased quota receipts — refunds/disputes (latest 250)</summary>
+                {paidOrders.map(o=><div key={o.id} className="flex flex-wrap items-center gap-2 py-1"><span>{o.planId} · {o.gateway} · {data.users.find(u=>u.user.id===o.userId)?.user.email??o.userId}</span><code>{o.id}</code>{o.revokedAt?<span>Revoked</span>:<button disabled={paidOrderBusy} className="text-red-500 underline" onClick={()=>void revokePaidOrder(o.id)}>Revoke purchased quota</button>}</div>)}
               </details>
             </div>
             <div className="overflow-x-auto">

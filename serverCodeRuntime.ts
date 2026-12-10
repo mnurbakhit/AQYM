@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { getPool } from './src/db/index.ts';
 import { paidCodeEntitlement, type PaidOrderRow } from './serverPaidCodeEntitlement.ts';
 import { paidRunnerConfigured } from './serverPaidRunner.ts';
-import { freeRecipeAccess } from './serverFreeRecipeQuota.ts';
+import { planCodeAccess } from './serverPlanCodeQuota.ts';
 
 export const memberExecutionConfigured = paidRunnerConfigured;
 const orderQuery = "SELECT id,user_id,mode,status,plan_id,amount_minor,paid_at,code_revoked_at,data FROM a2u_billing_orders WHERE user_id=$1 AND mode='live' AND status='paid' AND plan_id IS NOT NULL ORDER BY created_at,id";
@@ -10,14 +10,14 @@ export async function getCodeEntitlement(userId:string) {
   const r=await getPool().query<PaidOrderRow>(orderQuery,[userId]);
   return paidCodeEntitlement(r.rows,userId);
 }
-export async function getManualRecipeAccess(userId:string) {
-  const paid=await getCodeEntitlement(userId);
-  if(paid)return paid;
+export async function getPlanCodeAccess(userId:string) {
   const u=await getPool().query('SELECT plan,custom_limits,role,status FROM a2u_users WHERE id=$1',[userId]);
   if(!u.rowCount||u.rows[0].status!=='active'||!['member','admin'].includes(u.rows[0].role))return null;
-  const settings=await getPool().query("SELECT data FROM a2u_platform_settings WHERE id='default'");
-  return freeRecipeAccess(u.rows[0],settings.rows[0]?.data??{});
+  const [settings,orders]=await Promise.all([getPool().query("SELECT data FROM a2u_platform_settings WHERE id='default'"),getPool().query<PaidOrderRow>(orderQuery,[userId])]);
+  return planCodeAccess(u.rows[0],settings.rows[0]?.data??{},orders.rows,userId);
 }
+// Compatibility for existing callers; both fixed and custom Code use the same plan budget.
+export const getManualRecipeAccess=getPlanCodeAccess;
 export async function listPaidCodeOrders():Promise<{id:string;userId:string;planId:string;gateway:string;revokedAt:string|null}[]>{
  const r=await getPool().query("SELECT id,user_id,plan_id,gateway,code_revoked_at FROM a2u_billing_orders WHERE mode='live' AND status='paid' AND plan_id IS NOT NULL AND paid_at IS NOT NULL ORDER BY created_at DESC LIMIT 250");
  return r.rows.map(x=>({id:x.id,userId:x.user_id,planId:x.plan_id,gateway:x.gateway,revokedAt:x.code_revoked_at?new Date(x.code_revoked_at).toISOString():null}));
@@ -60,7 +60,7 @@ export async function revokePaidCodeOrder(actorEmail:string,orderId:string):Prom
 }
 
 /** Shared across app/worker processes; one account lease, two global leases,
- * 30 attempts/minute and a separate paid-plan UTC daily attempt budget.
+ * 30 attempts/minute and a separate Usage Plan UTC daily attempt budget.
  * Lock order: global admission -> account -> receipt rows -> runtime row.
  * No lease is acquired from a client-supplied role or plan.
  */
@@ -78,11 +78,8 @@ export async function acquireCodeLease(userId: string, allowMember: boolean, exp
     if(!admin){
       if(!allowMember||(!fixedManualRecipe&&!memberExecutionConfigured())||!['member','admin'].includes(u.rows[0].role)){await client.query('ROLLBACK');return null;}
       const orders=await client.query<PaidOrderRow>(orderQuery+' FOR SHARE',[userId]);
-      let entitlement:{planId:string;dailyLimit:number}|null=paidCodeEntitlement(orders.rows,userId);
-      if(!entitlement&&fixedManualRecipe){
-        const settings=await client.query("SELECT data FROM a2u_platform_settings WHERE id='default' FOR SHARE");
-        entitlement=freeRecipeAccess(u.rows[0],settings.rows[0]?.data??{});
-      }
+      const settings=await client.query("SELECT data FROM a2u_platform_settings WHERE id='default' FOR SHARE");
+      const entitlement=planCodeAccess(u.rows[0],settings.rows[0]?.data??{},orders.rows,userId);
       if(!entitlement){await client.query('ROLLBACK');return null;}
       dailyLimit=entitlement.dailyLimit;
     }

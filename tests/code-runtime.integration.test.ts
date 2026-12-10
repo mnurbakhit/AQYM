@@ -10,7 +10,7 @@ if(url.hostname!=='127.0.0.1'||url.pathname!=='/a2u_test'||process.env.SQL_HOST)
 const {getPool,closePool}=await import('../src/db/index.ts');
 const {ensureMigrationsApplied,runMigrations,getMigrationStatus}=await import('../src/db/migrations.ts');
 const {registerUser,persistBillingOrder,settleBillingOrder}=await import('../serverStore.ts');
-const {getCodeEntitlement,getCodeUsage,acquireCodeLease,releaseCodeLease,revokePaidCodeOrder,blockVerifiedPayment}=await import('../serverCodeRuntime.ts');
+const {getCodeEntitlement,getPlanCodeAccess,getCodeUsage,acquireCodeLease,releaseCodeLease,revokePaidCodeOrder,blockVerifiedPayment}=await import('../serverCodeRuntime.ts');
 const {USAGE_PLAN_CATALOG}=await import('../src/data/usagePlans.ts');
 const {executeWorkspaceCode}=await import('../serverCodePolicy.ts');
 const {INVOICE_BALANCE_SOURCE}=await import('../serverInvoiceRecipe.ts');
@@ -27,7 +27,10 @@ test('v6 additive migration; paid plan, UTC budget, global admission, fencing an
   // Config presence fixture only; real mTLS is tested separately.
   const dummy=path.join(tmp,'dummy');fs.writeFileSync(dummy,'test');
   Object.assign(process.env,{A2U_PAID_JS_ENABLED:'true',A2U_PAID_JS_DEDICATED_HOST_APPROVED:'true',A2U_PAID_JS_RUNNER_URL:'https://runner.example.invalid/execute',A2U_PAID_JS_RUNNER_TOKEN:'p'.repeat(40),A2U_PAID_JS_CA_FILE:dummy,A2U_PAID_JS_CERT_FILE:dummy,A2U_PAID_JS_KEY_FILE:dummy});
-  assert.equal(await acquireCodeLease(id,true),null);
+  assert.equal((await getPlanCodeAccess(id))?.dailyLimit,100);
+  const freeLease=await acquireCodeLease(id,true,false);assert.ok(freeLease);await releaseCodeLease(id,freeLease);
+  // Reset this fixture only; the paid quota tests below assume zero attempts.
+  await pool.query("DELETE FROM a2u_code_runtime WHERE user_id=$1",[id]);
   const purchase=async(userId:string,mode:'live'|'test'='live')=>{
     const orderId=crypto.randomUUID();
     await persistBillingOrder({id:orderId,userId,gateway:'stripe',mode,plan:{...USAGE_PLAN_CATALOG[1],limits:{...USAGE_PLAN_CATALOG[1].limits,dailyJavaScriptExecutionsLimit:2}},period:'monthly',amountCents:1900,currency:'USD',createdAt:new Date().toISOString(),origin:'https://example.invalid'});
@@ -48,20 +51,27 @@ test('v6 additive migration; paid plan, UTC budget, global admission, fencing an
   // Free manual fixed recipe uses the current plan quota, not a paid receipt.
   assert.deepEqual(await executeWorkspaceCode(actor(freeUser),settings,INVOICE_BALANCE_SOURCE,items,undefined,true),[{json:{invoice:'INV-20',daysOverdue:18,balance:200}}]);
   assert.equal(await getCodeUsage(freeUser),1);
-  await assert.rejects(executeWorkspaceCode(actor(freeUser),settings,INVOICE_BALANCE_SOURCE+' ',items,undefined,true),/paid Usage Plan/);
-  await pool.query("UPDATE a2u_users SET plan='free',custom_limits=$2 WHERE id=$1",[freeUser,JSON.stringify({dailyExecutionsLimit:2})]);
+  await assert.rejects(executeWorkspaceCode(actor(freeUser),settings,INVOICE_BALANCE_SOURCE+' ',items,undefined,true),/Dedicated JavaScript Runner/);
+  await pool.query("UPDATE a2u_users SET plan='free',custom_limits=$2 WHERE id=$1",[freeUser,JSON.stringify({dailyExecutionsLimit:2,dailyJavaScriptExecutionsLimit:2})]);
   assert.deepEqual(await executeWorkspaceCode(actor(freeUser),settings,INVOICE_BALANCE_SOURCE,items,undefined,true),[{json:{invoice:'INV-20',daysOverdue:18,balance:200}}]);
   await assert.rejects(executeWorkspaceCode(actor(freeUser),settings,INVOICE_BALANCE_SOURCE,items,undefined,true),/quota/);
   await pool.query("UPDATE a2u_code_runtime SET daily_key=(NOW() AT TIME ZONE 'UTC')::date-1 WHERE user_id=$1",[freeUser]);
   assert.deepEqual(await executeWorkspaceCode(actor(freeUser),settings,INVOICE_BALANCE_SOURCE,items,undefined,true),[{json:{invoice:'INV-20',daysOverdue:18,balance:200}}]);
   await assert.rejects(executeWorkspaceCode(actor(freeUser),{...settings,codeNodeEnabled:false},INVOICE_BALANCE_SOURCE,items,undefined,true),/disabled/);
-  await assert.rejects(executeWorkspaceCode(actor(freeUser),settings,INVOICE_BALANCE_SOURCE,items),/paid Usage Plan/);
+  await assert.rejects(executeWorkspaceCode(actor(freeUser),settings,INVOICE_BALANCE_SOURCE,items),/Dedicated JavaScript Runner/);
   await assert.rejects(executeWorkspaceCode(actor(recipeUser),settings,INVOICE_BALANCE_SOURCE+' ',items,undefined,true),/Dedicated JavaScript Runner/);
   await assert.rejects(executeWorkspaceCode(actor(recipeUser),settings,INVOICE_BALANCE_SOURCE,items),/Dedicated JavaScript Runner/);
   await assert.rejects(executeWorkspaceCode(actor(recipeUser),{...settings,codeNodeEnabled:false},INVOICE_BALANCE_SOURCE,items,undefined,true),/disabled/);
   assert.deepEqual(await executeWorkspaceCode(actor(recipeUser),settings,INVOICE_BALANCE_SOURCE,items,undefined,true),[{json:{invoice:'INV-20',daysOverdue:18,balance:200}}]);
   await assert.rejects(executeWorkspaceCode(actor(recipeUser),settings,INVOICE_BALANCE_SOURCE,items,undefined,true),/quota/);
   process.env.A2U_PAID_JS_ENABLED='true';
+  // Both custom and fixed code share the exact same atomic attempt budget.
+  const one=await acquireCodeLease(freeUser,true,false);assert.ok(one);await releaseCodeLease(freeUser,one);
+  assert.equal(await acquireCodeLease(freeUser,true,false),null);
+  const assigned=await make();
+  await pool.query("UPDATE a2u_users SET plan='pro' WHERE id=$1",[assigned]);
+  assert.equal((await getPlanCodeAccess(assigned))?.dailyLimit,10000);
+  const assignedLease=await acquireCodeLease(assigned,true,false);assert.ok(assignedLease);await releaseCodeLease(assigned,assignedLease);
   const raceOrders=await Promise.all([b,c].map(async userId=>{
     const orderId=crypto.randomUUID();
     await persistBillingOrder({id:orderId,userId,gateway:'stripe',mode:'live',plan:USAGE_PLAN_CATALOG[1],period:'monthly',amountCents:1900,currency:'USD',createdAt:new Date().toISOString(),origin:'https://example.invalid'});
@@ -100,7 +110,7 @@ test('v6 additive migration; paid plan, UTC budget, global admission, fencing an
   assert.equal(await getCodeEntitlement(id),null);
   const manualOrder=await purchase(id);
   await revokePaidCodeOrder('ci-admin@example.invalid',manualOrder);
-  assert.equal(await getCodeEntitlement(id),null);assert.equal(await acquireCodeLease(id,true,false),null);
+  assert.equal(await getCodeEntitlement(id),null);assert.equal((await getPlanCodeAccess(id))?.planId,'free');const fallback=await acquireCodeLease(id,true,false);assert.ok(fallback);await releaseCodeLease(id,fallback);
   assert.equal((await pool.query("SELECT count(*)::int n FROM a2u_audit_logs WHERE target=$1 AND action='PAID_CODE_REVOKED'",[manualOrder])).rows[0].n,1);
   await pool.query("UPDATE a2u_users SET status='suspended' WHERE id=$1",[b]);assert.equal(await acquireCodeLease(b,true,false),null);
  }finally{fs.rmSync(tmp,{recursive:true,force:true});await closePool()}

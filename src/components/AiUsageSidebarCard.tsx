@@ -91,7 +91,7 @@ export const AiUsageSidebarCard: React.FC<AiUsageSidebarCardProps> = ({
         title={
           allExhausted
             ? `Free AI Usage · ${label} · ${planExhausted || pool?.planQuotaExhausted ? 'Account quota reached' : 'Models unavailable'}`
-            : `Free AI Usage · ${activeModelLabel || 'Auto Multi-AI'} · ${label}`
+            : `Free AI Usage · ${activeModelLabel || 'Personal OpenRouter'} · ${label}`
         }
         aria-label={`Free AI Usage, daily quota ${label}`}
         className={`mx-2.5 mt-2 flex w-[calc(100%-1.25rem)] items-center justify-center rounded-lg border px-2 py-1.5 transition-colors cursor-pointer ${
@@ -140,7 +140,7 @@ export const AiUsageSidebarCard: React.FC<AiUsageSidebarCardProps> = ({
                   ? planExhausted || pool?.planQuotaExhausted ? 'Your account quota reached' : 'AI models unavailable or exhausted'
                   : activeModelLabel
                   ? `Active: ${activeModelLabel}`
-                  : 'Auto multi-AI pool'}
+                  : 'Personal OpenRouter'}
               </span>
             </div>
 
@@ -184,7 +184,7 @@ export const AiUsageSidebarCard: React.FC<AiUsageSidebarCardProps> = ({
             </span>
           </div>
           <p className="text-[10px] leading-snug text-slate-700 dark:text-slate-300">
-            {planExhausted || pool?.planQuotaExhausted ? 'Your account quota is exhausted. Wait for the quota reset or review your Usage Plan.' : 'The configured AI models are unavailable or exhausted. A shared provider key may have its own limit.'}
+            {planExhausted || pool?.planQuotaExhausted ? 'Your account quota is exhausted. Wait for the quota reset or review your Usage Plan.' : 'The configured AI models are unavailable or exhausted. Connect your own OpenRouter account or review its provider quota.'}
           </p>
           <button
             type="button"

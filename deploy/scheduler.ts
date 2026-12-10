@@ -33,18 +33,7 @@ function log(level: 'INFO' | 'WARN' | 'ERROR', msg: string, meta?: Record<string
   );
 }
 
-function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return null;
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
+function getGeminiClient():GoogleGenAI|null{return null;}
 
 async function runLoop() {
   await initPersistenceStore();

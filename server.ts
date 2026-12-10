@@ -138,24 +138,15 @@ import {
 } from './serverPostgres.ts';
 
 import type { UsagePlanId } from './src/data/usagePlans.ts';
+import {beginPersonalAiOAuth,finishPersonalAiOAuth,personalAiOrigin,PERSONAL_AI_CALLBACK,PersonalAiError,credentialMatchesProvider,personalFreeCredential,callPersonalFreeModel} from './serverPersonalAi.ts';
 
 dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return null;
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
+// Compatibility argument for the scheduler; AI nodes now resolve their owner's credentials.
+function getGeminiClient():GoogleGenAI|null{return null;}
 
 function safeParseAiJson<T>(rawText: string, fallback: T): T {
   const cleaned = String(rawText || '')
@@ -182,7 +173,7 @@ function safeParseAiJson<T>(rawText: string, fallback: T): T {
 }
 
 function extractGeminiError(err: unknown, fallback = 'Gemini API request failed'): { status: number; message: string } {
-  if(err instanceof AccountAiQuotaError)return {status:429,message:err.message};
+  if(err instanceof AccountAiQuotaError || err instanceof PersonalAiError)return {status:err.status,message:err.message};
   const rawMessage = err instanceof Error ? err.message : String(err || fallback);
   const trimmed = rawMessage.trim();
 
@@ -222,7 +213,7 @@ function extractGeminiError(err: unknown, fallback = 'Gemini API request failed'
   if (status === 400 || /API_KEY_INVALID|invalid api key/i.test(message)) {
     return {
       status: 400,
-      message: `${message} Ask a Super Admin to check the shared Gemini key under Credentials.`,
+      message: `${message} Check your personal AI connection under Credentials.`,
     };
   }
   if (status === 402 || /prepayment credits are depleted/i.test(message)) {
@@ -231,7 +222,7 @@ function extractGeminiError(err: unknown, fallback = 'Gemini API request failed'
   if (status === 403 || /PERMISSION_DENIED/i.test(message)) {
     return {
       status: 403,
-      message: `${message} Ask a Super Admin to check the shared Gemini project permissions.`,
+      message: `${message} Check your personal AI provider permissions.`,
     };
   }
   if (status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(message)) {
@@ -243,6 +234,7 @@ function extractGeminiError(err: unknown, fallback = 'Gemini API request failed'
 // Pool usage is model-specific telemetry, not a second account debit.
 // The authenticated account row is reserved exactly once across all fallbacks.
 async function runMeteredFreeTierAi(req:Parameters<typeof runFreeTierAiWithFallback>[0]){
+  if(!personalFreeCredential(req.userCredentials))throw new PersonalAiError(401);
   const initial=getFreeAiPoolSnapshot(req.userId,req.planQuotaAllowed,req.userCredentials);
   if(initial.allExhausted)throw new FreeAiPoolExhaustedError('Your account quota or available AI models are exhausted.',initial);
   const result=await runAccountAiRequest(req.userId,()=>runFreeTierAiWithFallback({...req,planQuotaAllowed:true}),r=>r.usage.totalTokens);
@@ -282,36 +274,13 @@ async function generateContentWithRetry(
   throw lastErr;
 }
 
-function translateLabels(ai: GoogleGenAI, targetName: string, entries: { key: string; text: string }[]) {
-  return generateContentWithRetry(ai, {
-    model: 'gemini-3.1-flash-lite',
-    contents: `Translate every item in this JSON array into ${targetName}. Preserve product names ("A2U", "Telegram", "Slack", "HubSpot", "GitHub", "Gemini") and template variables like {{ $json.name }} unchanged.\n${JSON.stringify(
-      entries
-    )}`,
-    config: {
-      systemInstruction:
-        'You are a precision software localization engine. Return natural, idiomatic UI translations matching each exact input key.',
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          translations: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                key: { type: Type.STRING },
-                text: { type: Type.STRING },
-              },
-              required: ['key', 'text'],
-            },
-          },
-        },
-        required: ['translations'],
-      },
-    },
-  });
+async function translateLabelsPersonal(userId:string,targetName:string,entries:{key:string;text:string}[]){
+  const [quota,ws]=await Promise.all([checkAiQuota(userId),getOrCreateWorkspace(userId,true)]);
+  return runMeteredFreeTierAi({userId,planQuotaAllowed:quota.allowed,userCredentials:ws.credentials,
+    responseMimeType:'application/json',systemInstruction:'Translate each supplied label accurately. Return JSON object {"translations":[{"key":"original key","text":"translation"}]}. Preserve product names and template variables.',
+    prompt:'Target language: '+targetName+'\n'+JSON.stringify(entries)});
 }
+
 
 interface WebhookEvent {
   ownerId?: string;
@@ -688,28 +657,34 @@ async function startServer() {
     })
   );
 
-  app.get('/api/admin/gemini', requireAuth, requireSuperAdmin, (_req, res) => {
-    res.json({ configured: Boolean(process.env.GEMINI_API_KEY?.trim()) });
-  });
-  app.put(
-    '/api/admin/gemini',
-    requireAuth,
-    requireSuperAdmin,
-    apiHandler(async (req, res) => {
-      if (!req.is('application/json')) {
-        res.status(415).json({ error: 'Send credential updates as JSON.' });
-        return;
-      }
-      const key = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
-      if (!/^[A-Za-z0-9_-]{20,256}$/.test(key) || key === 'MY_GEMINI_API_KEY') {
-        res.status(400).json({ error: 'Enter a Gemini API key from Google AI Studio.' });
-        return;
-      }
-      await saveServerEnvironment(new Map([['GEMINI_API_KEY', key]]));
-      res.json({ configured: true });
-    })
-  );
-
+  // Retain the old endpoint as a fail-closed compatibility response.
+  app.get('/api/admin/gemini',requireAuth,requireSuperAdmin,(_req,res)=>res.json({configured:false,disabled:true}));
+  app.put('/api/admin/gemini',requireAuth,requireSuperAdmin,(_req,res)=>res.status(410).json({error:'Shared AI is disabled. Connect your personal AI account.'}));
+  app.get('/api/ai/personal/status',requireAuth,apiHandler(async(req,res)=>{
+    const actor=(req as AuthenticatedRequest).authUser!;
+    const ws=await getOrCreateWorkspace(actor.id,true);
+    res.json({connected:Boolean(personalFreeCredential(ws.credentials)),oauthConfigured:Boolean(personalAiOrigin()),shared:false});
+  }));
+  app.post('/api/ai/openrouter/start',requireAuth,apiHandler(async(req,res)=>{
+    const auth=req as AuthenticatedRequest;
+    if(!personalAiOrigin()||!isHttpsRequest(req)){res.status(503).json({error:'Configure the canonical HTTPS A2U Personal AI origin.'});return;}
+    const flow=beginPersonalAiOAuth(auth.authUser!.id,auth.authToken!);
+    res.cookie('a2u_personal_ai_state',flow.cookie,{httpOnly:true,secure:true,sameSite:'lax',path:PERSONAL_AI_CALLBACK,maxAge:300000});
+    res.json({url:flow.url});
+  }));
+  app.get(PERSONAL_AI_CALLBACK,apiHandler(async(req,res)=>{
+    const cookie=parseCookieHeader(req.headers.cookie).a2u_personal_ai_state||'';
+    res.clearCookie('a2u_personal_ai_state',{httpOnly:true,secure:true,sameSite:'lax',path:PERSONAL_AI_CALLBACK});
+    res.set('Cache-Control','no-store');res.set('Referrer-Policy','no-referrer');
+    try{
+      const ctx=await resolveAuthContext(req);if(!ctx)throw Error('Sign in again');
+      const key=await finishPersonalAiOAuth(cookie,typeof req.query.state==='string'?req.query.state:'',typeof req.query.code==='string'?req.query.code:'',ctx.user.id,ctx.token);
+      // Use the existing encrypted account-scoped credential vault, never return the key.
+      await saveSingleCredential(ctx.user.id,{id:'cred_'+crypto.randomUUID(),name:'Personal OpenRouter (OAuth)',provider:'OpenRouter',type:'bearer_token',value:key,createdAt:new Date().toISOString()});
+      res.redirect(303,'/?personal_ai=connected');
+    }catch{res.redirect(303,'/?personal_ai=failed');}
+  }));
+  
   app.post(
     '/api/admin/crypto/rotate',
     requireAuth,
@@ -1438,18 +1413,13 @@ async function startServer() {
         res.json({ code, englishName, nativeName: nativeName ?? englishName, translations: STATIC_TRANSLATIONS.en });
         return;
       }
-      const ai = getGeminiClient();
-      if (!ai) {
-        res.status(503).json({ error: 'Shared Gemini is unavailable. Add the server key under Credentials → Shared Gemini.' });
-        return;
-      }
       const entries = Object.entries(STATIC_TRANSLATIONS.en).map(([key, text]) => ({ key, text }));
       const translations: Record<string, string> = {};
       try {
         for (let offset = 0; offset < entries.length; offset += 25) {
           const batch = entries.slice(offset, offset + 25);
           const allowed = new Set(batch.map(({ key }) => key));
-          const response = await runAccountAiRequest(actor.id,()=>translateLabels(ai,englishName,batch),r=>r.usageMetadata?.totalTokenCount ?? ((r.usageMetadata?.promptTokenCount??0)+(r.usageMetadata?.candidatesTokenCount??0)));
+          const response=await translateLabelsPersonal(actor.id,englishName,batch);
           const parsed = safeParseAiJson<{ translations?: { key: string; text: string }[] }>(response.text ?? '', {});
           if (!Array.isArray(parsed.translations)) throw new Error('AI did not return a translation dictionary.');
           for (const item of parsed.translations) {
@@ -1628,15 +1598,7 @@ async function startServer() {
           return;
         }
 
-        const ai = getGeminiClient();
-        if (!ai) {
-          res.status(503).json({
-            error: 'Shared Gemini is unavailable. Ask a Super Admin to add the server key under Credentials → Shared Gemini.',
-          });
-          return;
-        }
-
-        const response = await runAccountAiRequest(actor.id,()=>translateLabels(ai,targetName,missing),r=>r.usageMetadata?.totalTokenCount ?? ((r.usageMetadata?.promptTokenCount??0)+(r.usageMetadata?.candidatesTokenCount??0)));
+        const response=await translateLabelsPersonal(actor.id,targetName,missing);
         const parsed = safeParseAiJson<{ translations?: { key: string; text: string }[] }>(
           response.text ?? '{}',
           {}
@@ -1656,14 +1618,7 @@ async function startServer() {
           await saveCachedTranslations(targetKey, newCachePairs);
         }
 
-        const usageMeta = response.usageMetadata;
-        const usageObj = {
-          promptTokens: usageMeta?.promptTokenCount ?? 0,
-          outputTokens: usageMeta?.candidatesTokenCount ?? 0,
-          totalTokens:
-            usageMeta?.totalTokenCount ??
-            (usageMeta?.promptTokenCount ?? 0) + (usageMeta?.candidatesTokenCount ?? 0),
-        };
+        const usageObj=response.usage;
          res.json({
           targetLanguage: targetKey,
           translations: resultMap,
@@ -2433,8 +2388,10 @@ async function startServer() {
         let freeAiPoolSnapshot = undefined;
 
         const ws = await getOrCreateWorkspace(user.id, true);
-        const savedCred = ws.credentials.find((c) => c.id === credentialId);
-        const explicitApiKey = savedCred?.value?.trim() || fallbackApiKey;
+        const savedCred = ws.credentials.find((c) => c.id === credentialId && credentialMatchesProvider(provider,c));
+        if(credentialId&&!savedCred&&provider!=='free_auto'){res.status(400).json({error:'Select your own matching provider credential.'});return;}
+        const explicitApiKey = savedCred?.value?.trim() || '';
+        if(fallbackApiKey&&!explicitApiKey){res.status(400).json({error:'Save your own API key under Credentials first.'});return;}
 
         const workflowResponseSchema = {
           type: Type.OBJECT,
@@ -2510,6 +2467,9 @@ async function startServer() {
             }
             throw err;
           }
+        } else if (provider === 'openrouter' && explicitApiKey) {
+          const result=await runAccountAiRequest(user.id,()=>callPersonalFreeModel(explicitApiKey,userContents,systemInstruction,true),r=>r.usage.totalTokens);
+          rawResponseText=result.text;usage=result.usage;resolvedModel='openrouter/free';resolvedModelLabel='Personal OpenRouter Free Router';
         } else if (provider === 'gemini' && explicitApiKey) {
           const userAi = new GoogleGenAI({
             apiKey: explicitApiKey,

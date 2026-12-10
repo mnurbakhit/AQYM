@@ -3,6 +3,7 @@ import { KeyRound, Pencil, Plus, Trash2 } from 'lucide-react';
 import { Credential } from '../types/workflow';
 import type { WorkspaceGateway } from '../data/billing';
 import { WorkspacePaymentConnections } from './WorkspacePaymentConnections';
+import { PersonalAiConnection } from './PersonalAiConnection';
 
 interface CredentialsViewProps {
   credentials: Credential[];
@@ -141,6 +142,7 @@ export const CredentialsView: React.FC<CredentialsViewProps> = ({
         {authToken && <WorkspacePaymentConnections token={authToken}
           initialGateway={selectedPaymentGateway} onBack={onBackToPaymentNode} />}
 
+        {authToken && <PersonalAiConnection key={authToken} token={authToken}/>}
         {/* Provider Quick-Select Presets */}
         <div className="space-y-2.5">
           <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">

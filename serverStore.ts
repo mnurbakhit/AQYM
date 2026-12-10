@@ -3,6 +3,8 @@ import { instantiateWorkflow } from './src/utils/workflowIdentity.ts';
 import { loadServerEnvironment } from './serverEnvironment.ts';
 import { runnerConfigured } from './serverRunner.ts';
 import { executeWorkspaceCode } from './serverCodePolicy.ts';
+import {runFreeTierAiWithFallback} from './serverFreeAiPool.ts';
+import {personalFreeCredential,credentialMatchesProvider} from './serverPersonalAi.ts';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -3918,54 +3920,19 @@ async function executeServerNode(
       const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
       const outItems: ServerDataItem[] = [];
 
-      if (provider === 'gemini') {
-        const ai = getAiClient();
-        if (!ai) throw new Error('Gemini API key is not configured.');
-        const model =
-          params.model === 'gemini-3.1-flash-lite' ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen';
-        for (let i = 0; i < itemsToProcess.length; i++) {
-          const quota = await checkAiQuota(userId);
-          if (!quota.allowed) throw new Error(quota.reason);
-          const item = itemsToProcess[i];
-          const prompt = String(resolveExpr(String(params.prompt || ''), item, i, byName));
-          const systemPrompt = String(resolveExpr(String(params.systemPrompt || ''), item, i, byName));
-          const responseText = await runAccountAiRequest(userId,async()=>{
-          let responseText = '';
-          let totalTokens=0;
-          let lastErr: unknown;
-          for (let attempt = 0; attempt < 3; attempt++) {
-            try {
-              const response = await ai.models.generateContent({
-                model,
-                contents: prompt,
-                ...(systemPrompt ? { config: { systemInstruction: systemPrompt } } : {}),
-              });
-              responseText = (response.text ?? '').trim();
-              totalTokens=response.usageMetadata?.totalTokenCount ?? ((response.usageMetadata?.promptTokenCount??0)+(response.usageMetadata?.candidatesTokenCount??0));
-              lastErr = null;
-              break;
-            } catch (err) {
-              lastErr = err;
-              const msg = err instanceof Error ? err.message : String(err || '');
-              const retryable =
-                /429|500|502|503|504|fetch failed|ECONNRESET|ETIMEDOUT|<!doctype/i.test(msg) &&
-                !/prepayment credits|API_KEY_INVALID|PERMISSION_DENIED/i.test(msg);
-              if (!retryable || attempt === 2) break;
-              await new Promise((r) => setTimeout(r, 500 * Math.pow(2, attempt)));
-            }
-          }
-          if (lastErr) {
-            const raw = lastErr instanceof Error ? lastErr.message : String(lastErr);
-            if (/^\s*<!doctype|^\s*<html/i.test(raw)) {
-              throw new Error('AI upstream gateway returned HTML instead of JSON.');
-            }
-            throw lastErr instanceof Error ? lastErr : new Error(raw);
-          }
-          return {responseText,totalTokens};
-          },result=>result.totalTokens);
-          outItems.push({ json: { ...item.json, [outputField]: responseText.responseText } });
+      if (provider === 'gemini' || provider === 'openrouter' || provider === 'free_auto') {
+        const selected=findCred();
+        if(provider==='openrouter' && selected && !credentialMatchesProvider('openrouter',selected))throw Error('Select your own OpenRouter credential.');
+        const owned=provider==='openrouter'&&selected?[selected]:credentials;
+        if(!personalFreeCredential(owned))throw Error('Connect your personal OpenRouter account under Credentials.');
+        for(const [i,item] of itemsToProcess.entries()){
+          const prompt=String(resolveExpr(String(params.prompt||''),item,i,byName));
+          const systemInstruction=String(resolveExpr(String(params.systemPrompt||''),item,i,byName));
+          const quota=await checkAiQuota(userId);
+          const result=await runAccountAiRequest(userId,()=>runFreeTierAiWithFallback({userId,prompt,systemInstruction,planQuotaAllowed:quota.allowed,userCredentials:owned}),r=>r.usage.totalTokens);
+          outItems.push({json:{...item.json,[outputField]:result.text}});
         }
-        return { main: outItems };
+        return {main:outItems};
       }
 
       const cred = findCred();

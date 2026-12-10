@@ -183,9 +183,10 @@ async function aiModel(args: {
   const { provider, model, prompt, systemPrompt, jsonMode, credential } = args;
   const callProxyHttp = (args: Parameters<typeof proxyHttp>[0]) => proxyHttp(args, signal);
 
-  if (provider === 'gemini') {
+  if (provider === 'gemini' || provider === 'openrouter' || provider === 'free_auto') {
     const { data } = await fetchJsonSafe<{
       model?: string;
+      provider?: string;
       text?: string;
       parsedJson?: unknown;
       usage?: { totalTokens?: number };
@@ -206,7 +207,7 @@ async function aiModel(args: {
       text: data.text || '',
       parsedJson: data.parsedJson,
       model: usedModel,
-      provider: 'gemini',
+      provider: data.provider || 'openrouter',
     };
   }
 

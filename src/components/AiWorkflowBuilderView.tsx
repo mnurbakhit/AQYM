@@ -167,7 +167,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
   const matchingCredentials = useMemo(() => {
     if (selectedProvider === 'free_auto') return [];
     const exact = credentials.filter(
-      (c) => ((c.provider || '').toLowerCase() === selectedProvider || (selectedProvider==='gemini' && (c.provider||'').toLowerCase()==='google gemini'))
+      (c) => ((c.provider || '').toLowerCase() === selectedProvider || (selectedProvider==='gemini' && (c.provider||'').toLowerCase()==='google gemini') || (selectedProvider==='anthropic' && (c.provider||'').toLowerCase()==='anthropic claude') || (selectedProvider==='xai' && (c.provider||'').toLowerCase()==='xai grok') || (selectedProvider==='mistral' && (c.provider||'').toLowerCase()==='mistral ai') || (selectedProvider==='perplexity' && (c.provider||'').toLowerCase()==='perplexity sonar'))
     );
     return exact;
   }, [credentials, selectedProvider]);
@@ -175,13 +175,13 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
   const activeCredential = useMemo(() => {
     if (!providerConfig || !providerConfig.requiresCredential) return undefined;
     if (selectedCredentialId) {
-      return credentials.find((c) => c.id === selectedCredentialId);
+      return matchingCredentials.find((c) => c.id === selectedCredentialId);
     }
     const exact = credentials.find(
-      (c) => ((c.provider || '').toLowerCase() === selectedProvider || (selectedProvider==='gemini' && (c.provider||'').toLowerCase()==='google gemini'))
+      (c) => ((c.provider || '').toLowerCase() === selectedProvider || (selectedProvider==='gemini' && (c.provider||'').toLowerCase()==='google gemini') || (selectedProvider==='anthropic' && (c.provider||'').toLowerCase()==='anthropic claude') || (selectedProvider==='xai' && (c.provider||'').toLowerCase()==='xai grok') || (selectedProvider==='mistral' && (c.provider||'').toLowerCase()==='mistral ai') || (selectedProvider==='perplexity' && (c.provider||'').toLowerCase()==='perplexity sonar'))
     );
     return exact;
-  }, [providerConfig, selectedCredentialId, credentials, selectedProvider]);
+  }, [providerConfig, selectedCredentialId, credentials, selectedProvider, matchingCredentials]);
 
   const selectablePlatforms = useMemo(() => {
     const q = platformSearch.trim().toLowerCase();
@@ -499,7 +499,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
                         <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                       )}
                       <span className="truncate">
-                        {showExhaustedBanner ? 'Free pool exhausted' : 'Multi-AI Free Pool Active'}
+                        {showExhaustedBanner ? 'Connect or check personal quota' : 'Personal Free AI Connected'}
                       </span>
                     </span>
                     <button
@@ -513,7 +513,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
                 ) : !providerConfig?.requiresCredential ? (
                   <div className="px-3 py-2 text-xs rounded-lg border border-emerald-500/25 bg-emerald-500/8 text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
                     <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">Free-Tier Auto Fallback Ready</span>
+                    <span className="truncate">Personal OpenRouter Free only</span>
                   </div>
                 ) : matchingCredentials.length === 0 ? (
                   <button

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import {GoogleGenAI} from '@google/genai';
 import {encryptSecret,decryptSecret,isEncryptedSecret} from './serverCrypto.ts';
 import type {Credential} from './src/types/workflow.ts';
 
@@ -48,7 +49,7 @@ export async function finishPersonalAiOAuth(cookie:string,state:string,code:stri
   return result.key as string;
 }
 export function credentialMatchesProvider(provider:string,credential?:Pick<Credential,'provider'>):boolean{
-  const aliases:Record<string,string[]>={gemini:['gemini','google gemini'],openrouter:['openrouter'],openai:['openai'],anthropic:['anthropic'],deepseek:['deepseek'],xai:['xai','xai grok'],groq:['groq'],mistral:['mistral','mistral ai'],cerebras:['cerebras'],cohere:['cohere'],perplexity:['perplexity']};
+  const aliases:Record<string,string[]>={gemini:['gemini','google gemini'],openrouter:['openrouter'],openai:['openai'],anthropic:['anthropic','anthropic claude'],deepseek:['deepseek'],xai:['xai','xai grok'],groq:['groq'],mistral:['mistral','mistral ai'],cerebras:['cerebras'],cohere:['cohere'],perplexity:['perplexity','perplexity sonar']};
   return !!credential&&!!aliases[provider]?.includes((credential.provider||'').trim().toLowerCase());
 }
 export function personalFreeCredential(credentials:Credential[]=[]):Credential|undefined{
@@ -69,4 +70,48 @@ export async function callPersonalFreeModel(apiKey:string,prompt:string,systemIn
   if(typeof text!=='string')throw new PersonalAiError(502);
   const pt=Number(result.usage?.prompt_tokens)||0,ot=Number(result.usage?.completion_tokens)||0;
   return {text,usage:{promptTokens:pt,outputTokens:ot,totalTokens:Number(result.usage?.total_tokens)||pt+ot}};
+}
+
+export const DIRECT_AI_ENDPOINTS:Readonly<Record<string,string>>=Object.freeze({
+ openai:'https://api.openai.com/v1/chat/completions',deepseek:'https://api.deepseek.com/chat/completions',
+ xai:'https://api.x.ai/v1/chat/completions',groq:'https://api.groq.com/openai/v1/chat/completions',
+ mistral:'https://api.mistral.ai/v1/chat/completions',perplexity:'https://api.perplexity.ai/chat/completions',
+ cerebras:'https://api.cerebras.ai/v1/chat/completions',anthropic:'https://api.anthropic.com/v1/messages',
+ cohere:'https://api.cohere.com/v2/chat'
+});
+/** Explicit BYOK provider requests only; pricing is the user's provider's responsibility.
+ * OpenRouter remains free-only even when explicitly selected. Never fallback to another key.
+ */
+export async function callPersonalDirectModel(provider:string,credential:Credential,model:string,prompt:string,systemInstruction?:string,jsonMode=false){
+ if(!credentialMatchesProvider(provider,credential)||!credential.value?.trim())throw new PersonalAiError(401);
+ if(provider==='openrouter')return callPersonalFreeModel(credential.value.trim(),prompt,systemInstruction,jsonMode);
+ if(!model||model.length>160||!/^[a-zA-Z0-9_.:/-]+$/.test(model)||Buffer.byteLength(prompt+(systemInstruction||''))>262144)throw new PersonalAiError(400);
+ const key=credential.value.trim();
+ let result:any, text:unknown,pt=0,ot=0,total=0;
+ if(provider==='gemini'){
+   try{
+     const ai=new GoogleGenAI({apiKey:key,httpOptions:{timeout:25000}});
+     result=await ai.models.generateContent({model,contents:prompt,config:{maxOutputTokens:2048,...(systemInstruction?{systemInstruction}:{}),...(jsonMode?{responseMimeType:'application/json'}:{})}});
+     text=result.text;pt=Number(result.usageMetadata?.promptTokenCount)||0;ot=Number(result.usageMetadata?.candidatesTokenCount)||0;total=Number(result.usageMetadata?.totalTokenCount)||0;
+   }catch(e){const status=Number((e as {status?:number}).status)||502;throw new PersonalAiError(status);}
+ }else{
+   const url=Object.hasOwn(DIRECT_AI_ENDPOINTS,provider)?DIRECT_AI_ENDPOINTS[provider]:null;
+   if(!url)throw new PersonalAiError(400);
+   const messages=[...(systemInstruction?[{role:'system',content:systemInstruction}]:[]),{role:'user',content:prompt}];
+   const headers:Record<string,string>={'Content-Type':'application/json'};
+   if(provider==='anthropic'){
+     headers['x-api-key']=key;headers['anthropic-version']='2023-06-01';
+     result=await boundedProviderJson(url,{method:'POST',headers,body:JSON.stringify({model,max_tokens:2048,system:systemInstruction,messages:[{role:'user',content:prompt}]})});
+     text=Array.isArray(result.content)?result.content.map((x:any)=>typeof x.text==='string'?x.text:'').join(''):'';
+     pt=Number(result.usage?.input_tokens)||0;ot=Number(result.usage?.output_tokens)||0;
+   }else{
+     headers.Authorization='Bearer '+key;
+     result=await boundedProviderJson(url,{method:'POST',headers,body:JSON.stringify({model,messages,max_tokens:2048,...(jsonMode&&['openai','deepseek','groq','mistral','cerebras','cohere'].includes(provider)?{response_format:{type:'json_object'}}:{})})});
+     if(result.error)throw new PersonalAiError(Number(result.error.code)||502);
+     if(provider==='cohere'){text=Array.isArray(result.message?.content)?result.message.content.map((x:any)=>typeof x.text==='string'?x.text:'').join(''):'';pt=Number(result.usage?.billed_units?.input_tokens)||0;ot=Number(result.usage?.billed_units?.output_tokens)||0;}
+     else{text=result.choices?.[0]?.message?.content;pt=Number(result.usage?.prompt_tokens)||0;ot=Number(result.usage?.completion_tokens)||0;total=Number(result.usage?.total_tokens)||0;}
+   }
+ }
+ if(typeof text!=='string')throw new PersonalAiError(502);
+ return {text,usage:{promptTokens:pt,outputTokens:ot,totalTokens:total||pt+ot}};
 }

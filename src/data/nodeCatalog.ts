@@ -29,8 +29,8 @@ export const AI_MODEL_OPTIONS: {
 }[] = [
   {
     provider: 'gemini',
-    label: 'Google Gemini (Built-in)',
-    requiresCredential: false,
+    label: 'Google Gemini (Personal API key)',
+    requiresCredential: true,
     models: [
       { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen (Fast & Capable)' },
       { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash Lite' },
@@ -77,14 +77,9 @@ export const AI_MODEL_OPTIONS: {
   },
   {
     provider: 'openrouter',
-    label: 'OpenRouter (Multi-Model)',
-    requiresCredential: true,
-    models: [
-      { id: 'openai/gpt-4o-mini', label: 'OpenRouter · GPT-4o mini' },
-      { id: 'anthropic/claude-3.5-sonnet', label: 'OpenRouter · Claude 3.5 Sonnet' },
-      { id: 'google/gemini-2.5-pro', label: 'OpenRouter · Gemini 2.5 Pro' },
-      { id: 'deepseek/deepseek-chat-v3-0324', label: 'OpenRouter · DeepSeek V3' },
-    ],
+    label: 'OpenRouter (Personal Free)',
+    requiresCredential: false,
+    models: [{id:'openrouter/free',label:'OpenRouter Free Router'}],
   },
   {
     provider: 'groq',

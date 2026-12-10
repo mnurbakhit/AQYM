@@ -83,6 +83,7 @@ import {
   markPhoneVerifiedForUser,
   type PublicUser,
   runAccountAiRequest,
+  runPersonalAiRequest,
   AccountAiQuotaError,
   registerUser,
   removeUsagePlan,
@@ -138,7 +139,7 @@ import {
 } from './serverPostgres.ts';
 
 import type { UsagePlanId } from './src/data/usagePlans.ts';
-import {beginPersonalAiOAuth,finishPersonalAiOAuth,personalAiOrigin,PERSONAL_AI_CALLBACK,PersonalAiError,credentialMatchesProvider,personalFreeCredential,callPersonalFreeModel} from './serverPersonalAi.ts';
+import {beginPersonalAiOAuth,finishPersonalAiOAuth,personalAiOrigin,PERSONAL_AI_CALLBACK,PersonalAiError,personalFreeCredential} from './serverPersonalAi.ts';
 
 dotenv.config();
 
@@ -240,38 +241,6 @@ async function runMeteredFreeTierAi(req:Parameters<typeof runFreeTierAiWithFallb
   const result=await runAccountAiRequest(req.userId,()=>runFreeTierAiWithFallback({...req,planQuotaAllowed:true}),r=>r.usage.totalTokens);
   const quota=await checkAiQuota(req.userId);
   return {...result,poolStatus:getFreeAiPoolSnapshot(req.userId,quota.allowed,req.userCredentials)};
-}
-
-async function generateContentWithRetry(
-  ai: GoogleGenAI,
-  params: Parameters<GoogleGenAI['models']['generateContent']>[0],
-  maxAttempts = 3
-) {
-  let lastErr: unknown;
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    try {
-      return await ai.models.generateContent(params);
-    } catch (err) {
-      lastErr = err;
-      const parsed = extractGeminiError(err);
-      const isRetryable =
-        parsed.status === 429 ||
-        parsed.status === 500 ||
-        parsed.status === 502 ||
-        parsed.status === 503 ||
-        parsed.status === 504 ||
-        /fetch failed|ECONNRESET|ETIMEDOUT|HTML response|Unexpected token/i.test(parsed.message);
-      if (
-        !isRetryable ||
-        /prepayment credits|API_KEY_INVALID|PERMISSION_DENIED/i.test(parsed.message) ||
-        attempt === maxAttempts - 1
-      ) {
-        throw err;
-      }
-      await new Promise((r) => setTimeout(r, 500 * Math.pow(2, attempt)));
-    }
-  }
-  throw lastErr;
 }
 
 async function translateLabelsPersonal(userId:string,targetName:string,entries:{key:string;text:string}[]){
@@ -2014,31 +1983,12 @@ async function startServer() {
       const startedAt = Date.now();
       try {
         const user = (req as AuthenticatedRequest).authUser!;
-        const [aiQuota, ws] = await Promise.all([
-          checkAiQuota(user.id),
-          getOrCreateWorkspace(user.id, true),
-        ]);
-
-        const {
-          model = 'gemini-4-hydrogen',
-          prompt,
-          systemInstruction,
-          responseMimeType,
-        } = req.body ?? {};
-
-        if (typeof prompt !== 'string' || !prompt.trim()) {
-          res.status(400).json({ error: 'Prompt text is required.' });
-          return;
-        }
-
-        const waterfall = await runMeteredFreeTierAi({
-          userId: user.id,
-          prompt: prompt.trim(),
-          systemInstruction: typeof systemInstruction === 'string' ? systemInstruction.trim() : undefined,
-          responseMimeType: responseMimeType === 'application/json' ? 'application/json' : 'text/plain',
-          preferredModelId: typeof model === 'string' && model.trim() ? model.trim() : undefined,
-          planQuotaAllowed: aiQuota.allowed,
-          userCredentials: ws.credentials,
+        const {provider='free_auto',model,credentialId,prompt,systemInstruction,responseMimeType}=req.body??{};
+        if(typeof prompt!=='string'||!prompt.trim()){res.status(400).json({error:'Prompt text is required.'});return;}
+        const waterfall=await runPersonalAiRequest(user.id,{
+          provider:typeof provider==='string'?provider:'free_auto',model:typeof model==='string'?model:undefined,
+          credentialId:typeof credentialId==='string'?credentialId:undefined,prompt:prompt.trim(),
+          systemInstruction:typeof systemInstruction==='string'?systemInstruction:undefined,jsonMode:responseMimeType==='application/json'
         });
 
         let parsedJson: unknown = undefined;
@@ -2387,241 +2337,9 @@ async function startServer() {
         let switchedFrom: string[] = [];
         let freeAiPoolSnapshot = undefined;
 
-        const ws = await getOrCreateWorkspace(user.id, true);
-        const savedCred = ws.credentials.find((c) => c.id === credentialId && credentialMatchesProvider(provider,c));
-        if(credentialId&&!savedCred&&provider!=='free_auto'){res.status(400).json({error:'Select your own matching provider credential.'});return;}
-        const explicitApiKey = savedCred?.value?.trim() || '';
-        if(fallbackApiKey&&!explicitApiKey){res.status(400).json({error:'Save your own API key under Credentials first.'});return;}
-
-        const workflowResponseSchema = {
-          type: Type.OBJECT,
-          properties: {
-            name: { type: Type.STRING },
-            description: { type: Type.STRING },
-            flowType: { type: Type.STRING },
-            summary: { type: Type.STRING },
-            nodes: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  id: { type: Type.STRING },
-                  type: { type: Type.STRING },
-                  name: { type: Type.STRING },
-                  parametersJson: { type: Type.STRING },
-                },
-                required: ['id', 'type', 'name', 'parametersJson'],
-              },
-            },
-            edges: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  sourceId: { type: Type.STRING },
-                  sourceHandle: { type: Type.STRING },
-                  targetId: { type: Type.STRING },
-                  targetHandle: { type: Type.STRING },
-                },
-                required: ['sourceId', 'sourceHandle', 'targetId', 'targetHandle'],
-              },
-            },
-          },
-          required: ['name', 'description', 'flowType', 'summary', 'nodes', 'edges'],
-        };
-
-        if (provider === 'free_auto' || (provider === 'gemini' && !explicitApiKey)) {
-          const aiQuota = await checkAiQuota(user.id);
-          try {
-            const waterfall = await runMeteredFreeTierAi({
-              userId: user.id,
-              prompt: userContents,
-              systemInstruction,
-              responseMimeType: 'application/json',
-              geminiResponseSchema: workflowResponseSchema,
-              preferredModelId: provider === 'gemini' ? model : undefined,
-              planQuotaAllowed: aiQuota.allowed,
-              userCredentials: ws.credentials,
-            });
-            rawResponseText = waterfall.text || '{}';
-            usage = waterfall.usage;
-            resolvedProvider = waterfall.provider;
-            resolvedModel = waterfall.model;
-            resolvedModelLabel = waterfall.modelLabel;
-            switchedFrom = waterfall.switchedFrom;
-            freeAiPoolSnapshot = waterfall.poolStatus;
-            // Already accounted for by runMeteredFreeTierAi.
-          } catch (err) {
-            if (err instanceof FreeAiPoolExhaustedError) {
-              res.status(429).json({
-                error: err.message,
-                code: err.code,
-                allExhausted: true,
-                promptAddCredential: true,
-                nextResetAt: err.poolStatus.nextResetAt,
-                resetInSeconds: err.poolStatus.resetInSeconds,
-                freeAiPool: err.poolStatus,
-                durationMs: Date.now() - startedAt,
-              });
-              return;
-            }
-            throw err;
-          }
-        } else if (provider === 'openrouter' && explicitApiKey) {
-          const result=await runAccountAiRequest(user.id,()=>callPersonalFreeModel(explicitApiKey,userContents,systemInstruction,true),r=>r.usage.totalTokens);
-          rawResponseText=result.text;usage=result.usage;resolvedModel='openrouter/free';resolvedModelLabel='Personal OpenRouter Free Router';
-        } else if (provider === 'gemini' && explicitApiKey) {
-          const userAi = new GoogleGenAI({
-            apiKey: explicitApiKey,
-            httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-          });
-          const response = await generateContentWithRetry(userAi, {
-            model: model || 'gemini-4-hydrogen',
-            contents: userContents,
-            config: {
-              systemInstruction,
-              responseMimeType: 'application/json',
-              responseSchema: workflowResponseSchema,
-            },
-          });
-          rawResponseText = response.text ?? '{}';
-          const usageMeta = response.usageMetadata;
-          usage = {
-            promptTokens: usageMeta?.promptTokenCount ?? 0,
-            outputTokens: usageMeta?.candidatesTokenCount ?? 0,
-            totalTokens:
-              usageMeta?.totalTokenCount ??
-              (usageMeta?.promptTokenCount ?? 0) + (usageMeta?.candidatesTokenCount ?? 0),
-          };
-        } else {
-          const apiKey = explicitApiKey;
-          if (!apiKey) {
-            res.status(400).json({
-              error: `Select a saved ${provider.toUpperCase()} API credential under Credentials first.`,
-            });
-            return;
-          }
-
-          if (provider === 'anthropic') {
-            const upstream = await fetch('https://api.anthropic.com/v1/messages', {
-              method: 'POST',
-              headers: {
-                'x-api-key': apiKey,
-                'anthropic-version': '2023-06-01',
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({
-                model,
-                max_tokens: 2048,
-                system: systemInstruction,
-                messages: [{ role: 'user', content: userContents }],
-              }),
-              signal: AbortSignal.timeout(25000),
-            });
-            const data = (await upstream.json().catch(() => ({}))) as {
-              content?: { text?: string }[];
-              usage?: { input_tokens?: number; output_tokens?: number };
-              error?: { message?: string };
-            };
-            if (!upstream.ok) {
-              res.status(upstream.status).json({
-                error: data.error?.message || `Anthropic request failed (HTTP ${upstream.status}).`,
-              });
-              return;
-            }
-            rawResponseText = (data.content || []).map((b) => b.text || '').join('\n').trim();
-            const pt = data.usage?.input_tokens ?? 0;
-            const ot = data.usage?.output_tokens ?? 0;
-            usage = { promptTokens: pt, outputTokens: ot, totalTokens: pt + ot };
-          } else if (provider === 'cohere') {
-            const upstream = await fetch('https://api.cohere.com/v2/chat', {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${apiKey}`,
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({
-                model,
-                response_format: { type: 'json_object' },
-                messages: [
-                  { role: 'system', content: systemInstruction },
-                  { role: 'user', content: userContents },
-                ],
-              }),
-              signal: AbortSignal.timeout(25000),
-            });
-            const data = (await upstream.json().catch(() => ({}))) as {
-              message?: { content?: Array<{ text?: string }> };
-              usage?: { billed_units?: { input_tokens?: number; output_tokens?: number } };
-              error?: { message?: string };
-            };
-            if (!upstream.ok) {
-              res.status(upstream.status).json({
-                error: data.error?.message || `Cohere request failed (HTTP ${upstream.status}).`,
-              });
-              return;
-            }
-            rawResponseText = (data.message?.content || []).map((b) => b.text || '').join('\n').trim();
-            const pt = data.usage?.billed_units?.input_tokens ?? 0;
-            const ot = data.usage?.billed_units?.output_tokens ?? 0;
-            usage = { promptTokens: pt, outputTokens: ot, totalTokens: pt + ot };
-          } else {
-            const endpointMap: Record<string, string> = {
-              openai: 'https://api.openai.com/v1/chat/completions',
-              deepseek: 'https://api.deepseek.com/chat/completions',
-              xai: 'https://api.x.ai/v1/chat/completions',
-              openrouter: 'https://openrouter.ai/api/v1/chat/completions',
-              groq: 'https://api.groq.com/openai/v1/chat/completions',
-              mistral: 'https://api.mistral.ai/v1/chat/completions',
-              perplexity: 'https://api.perplexity.ai/chat/completions',
-              cerebras: 'https://api.cerebras.ai/v1/chat/completions',
-            };
-            const targetEndpoint = endpointMap[provider];
-            if (!targetEndpoint) {
-              res.status(400).json({ error: `Unsupported AI provider "${provider}".` });
-              return;
-            }
-            const upstream = await fetch(targetEndpoint, {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${apiKey}`,
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({
-                model,
-                ...(provider === 'openai' ||
-                provider === 'deepseek' ||
-                provider === 'groq' ||
-                provider === 'mistral' ||
-                provider === 'cerebras'
-                  ? { response_format: { type: 'json_object' } }
-                  : {}),
-                messages: [
-                  { role: 'system', content: systemInstruction },
-                  { role: 'user', content: userContents },
-                ],
-              }),
-              signal: AbortSignal.timeout(25000),
-            });
-            const data = (await upstream.json().catch(() => ({}))) as {
-              choices?: { message?: { content?: string } }[];
-              usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
-              error?: { message?: string };
-            };
-            if (!upstream.ok) {
-              res.status(upstream.status).json({
-                error: data.error?.message || `${provider.toUpperCase()} request failed (HTTP ${upstream.status}).`,
-              });
-              return;
-            }
-            rawResponseText = data.choices?.[0]?.message?.content?.trim() || '{}';
-            usage = {
-              promptTokens: data.usage?.prompt_tokens ?? 0,
-              outputTokens: data.usage?.completion_tokens ?? 0,
-              totalTokens: data.usage?.total_tokens ?? 0,
-            };
-          }
-        }
+        if(fallbackApiKey){res.status(400).json({error:'Save your own API key under Credentials first.'});return;}
+        const result=await runPersonalAiRequest(user.id,{provider,model,credentialId:credentialId||undefined,prompt:userContents,systemInstruction,jsonMode:true});
+        rawResponseText=result.text||'{}';usage=result.usage;resolvedProvider=result.provider;resolvedModel=result.model;resolvedModelLabel=result.modelLabel;switchedFrom=result.switchedFrom;freeAiPoolSnapshot=result.poolStatus;
 
         const parsed = safeParseAiJson<{
           name?: string;
@@ -2670,9 +2388,9 @@ async function startServer() {
           if (def.type === 'ai_text' || def.type === 'ai_classifier' || def.type === 'ai_extractor') {
             if (!mergedParams.provider) mergedParams.provider = provider;
             if (!mergedParams.model && provider === mergedParams.provider) mergedParams.model = model;
-            if (provider !== 'gemini' && credentialId && !mergedParams.credentialId) {
-              mergedParams.credentialId = credentialId;
-            }
+            mergedParams.provider=provider==='free_auto'?'openrouter':provider;
+            mergedParams.model=provider==='free_auto'||provider==='openrouter'?'openrouter/free':model;
+            mergedParams.credentialId=credentialId||'';
           }
           if (def.type === 'webhook' && (!mergedParams.hookId || mergedParams.hookId === 'order-events')) {
             mergedParams.hookId = `ai-hook-${stamp.toString(36).slice(-5)}`;

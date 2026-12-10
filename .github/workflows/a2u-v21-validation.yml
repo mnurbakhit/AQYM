@@ -1,7 +1,7 @@
-name: A2U v2.4.3 plan JS runtime validation
+name: A2U v2.4.4 secure sandbox and AI validation
 on:
   push:
-    branches: [feature/a2u-v24-paid-js-runtime, feature/a2u-v241-workflow-execution-fix, feature/a2u-v242-personal-ai, feature/a2u-v243-plan-js-runtime]
+    branches: [feature/a2u-v24-paid-js-runtime, feature/a2u-v241-workflow-execution-fix, feature/a2u-v242-personal-ai, feature/a2u-v243-plan-js-runtime, feature/a2u-v244-secure-sandbox]
   workflow_dispatch:
 permissions:
   contents: read

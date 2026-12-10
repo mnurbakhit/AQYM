@@ -34,3 +34,16 @@ test('no environment key or paid model fallback; two personal credentials and 42
  assert.equal(out.text,'ok');assert.deepEqual(keys,['Bearer '+keyA,'Bearer '+keyB]);assert.equal(getFreeAiPoolSnapshot('a',true,[cred(keyA)]).allExhausted,true);assert.equal(getFreeAiPoolSnapshot('b',true,[cred(keyB)]).allExhausted,false);
  }finally{globalThis.fetch=original}
 });
+
+test('structured request fallback stays on same free key; no retries on quota, network or malformed success',async()=>{
+ const original=globalThis.fetch,requests=[];
+ try{
+  globalThis.fetch=async(u,init)=>{requests.push({url:u,key:init.headers.Authorization,body:JSON.parse(init.body)});return requests.length===1?new Response('{}',{status:404}):new Response(JSON.stringify({choices:[{message:{content:'\x60\x60\x60json\n{"nodes":[]}\n\x60\x60\x60'}}],usage:{total_tokens:15}}));};
+  const out=await callPersonalFreeModel(keyA,'build workflow','JSON only',true);
+  assert.deepEqual(JSON.parse(out.text),{nodes:[]});assert.equal(requests.length,2);
+  assert.ok(requests[0].body.response_format);assert.equal(requests[1].body.response_format,undefined);
+  for(const r of requests){assert.equal(r.key,'Bearer '+keyA);assert.equal(r.body.model,'openrouter/free');assert.equal(r.body.provider.max_price.prompt,0);assert.equal(r.body.provider.max_price.completion,0);}
+  for(const status of [401,402,429,503]){let n=0;globalThis.fetch=async()=>{n++;return new Response('{}',{status})};await assert.rejects(callPersonalFreeModel(keyA,'build','JSON',true),e=>e.status===status);assert.equal(n,1);}
+  let n=0;globalThis.fetch=async()=>{n++;return new Response(JSON.stringify({choices:[{message:{content:'not JSON'}}]}))};await assert.rejects(callPersonalFreeModel(keyA,'build','JSON',true),/invalid JSON/);assert.equal(n,1);
+ }finally{globalThis.fetch=original;}
+});

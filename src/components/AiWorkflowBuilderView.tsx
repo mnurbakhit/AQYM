@@ -138,12 +138,16 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
   }, [authToken]);
 
   useEffect(() => {
+    setFreeAiPool(null);setPoolExhaustedNotice(false);
     void loadFreePool();
+    const timer=window.setInterval(()=>void loadFreePool(),15000);
+    return ()=>window.clearInterval(timer);
   }, [loadFreePool]);
 
   const isFreeAutoMode = selectedProvider === 'free_auto';
   const showExhaustedBanner =
     isFreeAutoMode && Boolean(poolExhaustedNotice || freeAiPool?.allExhausted);
+  const personalStatus=!freeAiPool?'Checking personal connection…':freeAiPool.configuredCount===0?'Connect personal OpenRouter':freeAiPool.planQuotaExhausted?'A2U AI quota reached':freeAiPool.allExhausted?'Personal free route unavailable':'Personal key saved (not live-tested)';
 
   useEffect(() => {
     if (!showExhaustedBanner && !freeAiPool) return;
@@ -281,7 +285,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
       if (!response.ok) {
         if (response.status === 429 && payload.allExhausted) {
           setPoolExhaustedNotice(true);
-          setError('');
+          setError(payload.error || 'Your personal AI quota or route is unavailable.');
           return;
         }
         throw new Error(payload.error || 'Failed to generate workflow with AI.');
@@ -294,6 +298,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
       setError(cause instanceof Error ? cause.message : 'Failed to generate workflow with AI.');
     } finally {
       setGenerating(false);
+      void loadFreePool();
     }
   };
 
@@ -332,7 +337,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
               Create Workflow with AI
             </h1>
             <p className="text-sm text-slate-500 dark:text-slate-400 max-w-2xl">
-              Automatically rotates across all daily free-tier AI models (Gemini, Groq, OpenRouter, Mistral, Cerebras, Cohere) or runs with your own API Credential.
+              Uses your personal OpenRouter free models or your explicitly selected personal provider credential.
             </p>
           </div>
 
@@ -352,12 +357,12 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
               <div className="flex items-center gap-2 text-xs font-bold text-amber-900 dark:text-amber-300">
                 <Clock className="w-4 h-4 shrink-0" />
                 <span>
-                  All daily free-tier AI limits are reached · Resets in{' '}
+                  {personalStatus} · Local reset estimate{' '}
                   <span className="tabular-nums">{resetCountdown}</span> ({nextResetClock})
                 </span>
               </div>
               <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-                Every free-tier AI model has reached its daily quota. If you agree, please enter your own API Credential to continue generating workflows immediately.
+                Check your personal connection, A2U AI quota or temporary provider cooldown. No shared or paid fallback is used.
               </p>
             </div>
             <button
@@ -376,7 +381,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
               <div className="flex flex-wrap items-center gap-2.5 min-w-0">
                 <Sparkles className="w-4 h-4 text-violet-500 shrink-0" />
                 <span className="font-semibold text-slate-900 dark:text-slate-100">
-                  Auto Free-Tier AI Pool Active
+                  Personal OpenRouter route
                 </span>
                 <span className="text-slate-600 dark:text-slate-300">
                   Current model:{' '}
@@ -429,7 +434,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
               </span>
               <span className="text-[11px] text-slate-500 dark:text-slate-400">
                 {isFreeAutoMode
-                  ? 'Automatic waterfall across all daily free-tier AI models'
+                  ? 'Free-only routing using your own OpenRouter account'
                   : providerConfig?.requiresCredential
                   ? 'Uses your saved API key from Credentials'
                   : 'Uses free-tier pool or your saved API key'}
@@ -499,7 +504,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
                         <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                       )}
                       <span className="truncate">
-                        {showExhaustedBanner ? 'Connect or check personal quota' : 'Personal Free AI Connected'}
+                        {personalStatus}
                       </span>
                     </span>
                     <button
@@ -664,7 +669,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
             <span className="text-xs text-slate-500 dark:text-slate-400">
               Designing with{' '}
               <strong>
-                {isFreeAutoMode ? 'Auto Free-Tier AI Pool' : providerConfig?.label}
+                {isFreeAutoMode ? 'Personal OpenRouter Free' : providerConfig?.label}
               </strong>{' '}
               ({isFreeAutoMode ? activePoolModelLabel || 'Auto' : selectedModel})
               {selectedPlatforms.length > 0 ? ` · ${selectedPlatforms.length} preferred connectors` : ''}

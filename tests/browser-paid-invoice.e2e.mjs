@@ -16,7 +16,7 @@ try{
  assert.equal(await page.getByTestId('workflow-name').inputValue(),'Invoice Aging Report');
  const permission=await page.evaluate(async()=>{const r=await fetch('/api/code/permission');if(!r.ok)throw Error('permission '+r.status);return r.json()});
  assert.equal(permission.allowed,false);
- assert.match(permission.reason,paid?/Dedicated JavaScript Runner/:/paid Usage Plan/);
+ assert.match(permission.reason,/Dedicated JavaScript Runner/);
  if(!paid){assert.equal(permission.planId,'free');assert.equal(permission.dailyLimit,100);}
  const response=page.waitForResponse(r=>r.url().endsWith('/api/code/execute')&&r.request().method()==='POST');
  await page.getByTestId('workflow-test').click();

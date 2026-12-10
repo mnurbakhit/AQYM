@@ -3,6 +3,8 @@ import { instantiateWorkflow } from './src/utils/workflowIdentity.ts';
 import { loadServerEnvironment } from './serverEnvironment.ts';
 import { runnerConfigured } from './serverRunner.ts';
 import { executeWorkspaceCode } from './serverCodePolicy.ts';
+import {runFreeTierAiWithFallback} from './serverFreeAiPool.ts';
+import {personalFreeCredential,credentialMatchesProvider,callPersonalDirectModel,PersonalAiError} from './serverPersonalAi.ts';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1552,6 +1554,27 @@ export async function runAccountAiRequest<T>(userId:string,operation:()=>Promise
   const count=Math.max(0,Math.round(Number(tokens(result))||0));
   fresh.dailyAiTokens+=count;fresh.monthlyAiTokens+=count;saveDevStore();
   return result;
+}
+
+export type PersonalAiRequest={provider?:string;model?:string;credentialId?:string;prompt:string;systemInstruction?:string;jsonMode?:boolean};
+/** All dedicated AI nodes/builders use this boundary. User ID comes only from server authentication or job ownership. */
+export async function runPersonalAiRequest(userId:string,req:PersonalAiRequest){
+ const provider=req.provider||'free_auto';
+ const ws=await getOrCreateWorkspace(userId,true);
+ const credential=req.credentialId?ws.credentials.find(c=>c.id===req.credentialId):undefined;
+ if(req.credentialId && (!credential||!credentialMatchesProvider(provider,credential)))throw new PersonalAiError(403);
+ const auto=provider==='free_auto'||provider==='openrouter'||(provider==='gemini'&&!credential);
+ if(auto){
+   const owned=credential?[credential]:ws.credentials;
+   if(!personalFreeCredential(owned))throw new PersonalAiError(401);
+   const quota=await checkAiQuota(userId);
+   const result=await runAccountAiRequest(userId,()=>runFreeTierAiWithFallback({userId,prompt:req.prompt,systemInstruction:req.systemInstruction,responseMimeType:req.jsonMode?'application/json':'text/plain',planQuotaAllowed:quota.allowed,userCredentials:owned}),r=>r.usage.totalTokens);
+   return result;
+ }
+ if(!credential)throw new PersonalAiError(401);
+ const model=req.model||'';
+ const out=await runAccountAiRequest(userId,()=>callPersonalDirectModel(provider,credential,model,req.prompt,req.systemInstruction,req.jsonMode),r=>r.usage.totalTokens);
+ return {...out,provider,model,modelLabel:model,switchedFrom:[] as string[],poolStatus:undefined};
 }
 
 // ---------------- Auth, Persistent Sessions, & Explicit Admin Bootstrap ----------------
@@ -3912,119 +3935,35 @@ async function executeServerNode(
       };
     }
 
-    case 'ai_text': {
-      const provider = String(params.provider || 'gemini');
-      const outputField = String(params.outputField || 'aiResponse');
-      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
-      const outItems: ServerDataItem[] = [];
-
-      if (provider === 'gemini') {
-        const ai = getAiClient();
-        if (!ai) throw new Error('Gemini API key is not configured.');
-        const model =
-          params.model === 'gemini-3.1-flash-lite' ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen';
-        for (let i = 0; i < itemsToProcess.length; i++) {
-          const quota = await checkAiQuota(userId);
-          if (!quota.allowed) throw new Error(quota.reason);
-          const item = itemsToProcess[i];
-          const prompt = String(resolveExpr(String(params.prompt || ''), item, i, byName));
-          const systemPrompt = String(resolveExpr(String(params.systemPrompt || ''), item, i, byName));
-          const responseText = await runAccountAiRequest(userId,async()=>{
-          let responseText = '';
-          let totalTokens=0;
-          let lastErr: unknown;
-          for (let attempt = 0; attempt < 3; attempt++) {
-            try {
-              const response = await ai.models.generateContent({
-                model,
-                contents: prompt,
-                ...(systemPrompt ? { config: { systemInstruction: systemPrompt } } : {}),
-              });
-              responseText = (response.text ?? '').trim();
-              totalTokens=response.usageMetadata?.totalTokenCount ?? ((response.usageMetadata?.promptTokenCount??0)+(response.usageMetadata?.candidatesTokenCount??0));
-              lastErr = null;
-              break;
-            } catch (err) {
-              lastErr = err;
-              const msg = err instanceof Error ? err.message : String(err || '');
-              const retryable =
-                /429|500|502|503|504|fetch failed|ECONNRESET|ETIMEDOUT|<!doctype/i.test(msg) &&
-                !/prepayment credits|API_KEY_INVALID|PERMISSION_DENIED/i.test(msg);
-              if (!retryable || attempt === 2) break;
-              await new Promise((r) => setTimeout(r, 500 * Math.pow(2, attempt)));
-            }
-          }
-          if (lastErr) {
-            const raw = lastErr instanceof Error ? lastErr.message : String(lastErr);
-            if (/^\s*<!doctype|^\s*<html/i.test(raw)) {
-              throw new Error('AI upstream gateway returned HTML instead of JSON.');
-            }
-            throw lastErr instanceof Error ? lastErr : new Error(raw);
-          }
-          return {responseText,totalTokens};
-          },result=>result.totalTokens);
-          outItems.push({ json: { ...item.json, [outputField]: responseText.responseText } });
+    case 'ai_text':
+    case 'ai_classifier':
+    case 'ai_extractor': {
+      const provider=String(params.provider||'gemini');
+      const model=String(params.model||'gemini-4-hydrogen');
+      const credentialId=String(params.credentialId||'')||undefined;
+      const items=inputItems.length?inputItems:[{json:{}}];
+      const out:Record<string,ServerDataItem[]>={main:[],cat_0:[],cat_1:[],other:[]};
+      for(const [i,item] of items.entries()){
+        signal?.throwIfAborted();
+        const expr=(value:unknown)=>String(resolveExpr(String(value||''),item,i,byName));
+        let prompt=expr(params.prompt),systemInstruction=expr(params.systemPrompt),jsonMode=params.outputFormat==='json';
+        const cat0=String(params.category0||'billing'),cat1=String(params.category1||'technical');
+        if(node.type==='ai_classifier'){
+          prompt='Classify input into '+JSON.stringify([cat0,cat1,'other'])+'. Definitions: '+String(params.category0Desc||'')+'; '+String(params.category1Desc||'')+'. Return JSON category, confidence, reason. Input: '+expr(params.inputText||'{{ $json }}');systemInstruction='Return a valid JSON object.';jsonMode=true;
+        }else if(node.type==='ai_extractor'){
+          prompt='Extract fields according to this schema: '+String(params.schemaDescription||'Extract key entities as JSON')+'\nInput: '+expr(params.inputText||'{{ $json }}');systemInstruction='Return a valid JSON object.';jsonMode=true;
         }
-        return { main: outItems };
+        const result=await runPersonalAiRequest(userId,{provider,model,credentialId,prompt,systemInstruction,jsonMode});
+        let parsed:unknown;
+        if(jsonMode){try{parsed=JSON.parse(result.text.replace(/^```json\s*|\s*```$/g,''));}catch{}}
+        if(node.type==='ai_classifier'){
+          const classification=parsed&&typeof parsed==='object'&&!Array.isArray(parsed)?parsed as Record<string,unknown>:{category:'other',reason:result.text};
+          const cat=String(classification.category||'other').toLowerCase();
+          out[cat===cat0.toLowerCase()?'cat_0':cat===cat1.toLowerCase()?'cat_1':'other'].push({json:{...item.json,classification}});
+        }else if(node.type==='ai_extractor'){out.main.push({json:{...item.json,extracted:parsed??{rawExtracted:result.text}}});}
+        else{out.main.push({json:{...item.json,[String(params.outputField||'aiResponse')]:jsonMode?parsed??result.text:result.text,_aiMeta:{provider:result.provider,model:result.model}}});}
       }
-
-      const cred = findCred();
-      if (!cred) throw new Error(`Select a saved ${provider.toUpperCase()} credential in this node.`);
-      const model = String(params.model || 'gpt-4o-mini');
-
-      for (let i = 0; i < itemsToProcess.length; i++) {
-        const item = itemsToProcess[i];
-        const prompt = String(resolveExpr(String(params.prompt || ''), item, i, byName));
-        const systemPrompt = String(resolveExpr(String(params.systemPrompt || ''), item, i, byName));
-
-        if (provider === 'anthropic') {
-          const res = await serverSafeFetch({
-            url: 'https://api.anthropic.com/v1/messages',
-            method: 'POST',
-            headers: {
-              'x-api-key': cred.value,
-              'anthropic-version': '2023-06-01',
-              'Content-Type': 'application/json',
-            },
-            body: {
-              model,
-              max_tokens: 1024,
-              ...(systemPrompt ? { system: systemPrompt } : {}),
-              messages: [{ role: 'user', content: prompt }],
-            },
-          });
-          const blocks = (res.data as { content?: { text?: string }[] })?.content || [];
-          const text = blocks.map((b) => b.text || '').join('\n').trim();
-          outItems.push({ json: { ...item.json, [outputField]: text } });
-        } else {
-          const endpointMap: Record<string, string> = {
-            openai: 'https://api.openai.com/v1/chat/completions',
-            deepseek: 'https://api.deepseek.com/chat/completions',
-            xai: 'https://api.x.ai/v1/chat/completions',
-            openrouter: 'https://openrouter.ai/api/v1/chat/completions',
-            groq: 'https://api.groq.com/openai/v1/chat/completions',
-            mistral: 'https://api.mistral.ai/v1/chat/completions',
-            perplexity: 'https://api.perplexity.ai/chat/completions',
-          };
-          const messages: { role: string; content: string }[] = [];
-          if (systemPrompt) messages.push({ role: 'system', content: systemPrompt });
-          messages.push({ role: 'user', content: prompt });
-          const res = await serverSafeFetch({
-            url: endpointMap[provider] || endpointMap.openai,
-            method: 'POST',
-            headers: {
-              Authorization: `Bearer ${cred.value}`,
-              'Content-Type': 'application/json',
-            },
-            body: { model, messages },
-          });
-          const text =
-            (res.data as { choices?: { message?: { content?: string } }[] })?.choices?.[0]?.message?.content?.trim() ||
-            '';
-          outItems.push({ json: { ...item.json, [outputField]: text } });
-        }
-      }
-      return { main: outItems };
+      return node.type==='ai_classifier'?{cat_0:out.cat_0,cat_1:out.cat_1,other:out.other}:{main:out.main};
     }
 
     case 'telegram': {

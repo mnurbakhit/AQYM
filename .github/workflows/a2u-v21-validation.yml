@@ -1,7 +1,7 @@
-name: A2U v2.4.1 workflow execution validation
+name: A2U v2.4.2 personal AI validation
 on:
   push:
-    branches: [feature/a2u-v24-paid-js-runtime, feature/a2u-v241-workflow-execution-fix]
+    branches: [feature/a2u-v24-paid-js-runtime, feature/a2u-v241-workflow-execution-fix, feature/a2u-v242-personal-ai]
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,7 +16,7 @@ jobs:
           node-version: '24'
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
-      - run: node --experimental-transform-types --test tests/runner-bridge.test.mjs tests/workspace-identity.test.mjs tests/code-policy.test.mjs tests/paid-code-entitlement.test.mjs tests/paid-payment-events.test.mjs tests/invoice-recipe.test.mjs tests/free-recipe-quota.test.mjs
+      - run: node --experimental-transform-types --test tests/runner-bridge.test.mjs tests/workspace-identity.test.mjs tests/code-policy.test.mjs tests/paid-code-entitlement.test.mjs tests/paid-payment-events.test.mjs tests/invoice-recipe.test.mjs tests/free-recipe-quota.test.mjs tests/personal-ai.test.mjs
       - run: for f in deploy/scripts/*.sh deploy/runtime/*.sh; do bash -n "$f"; done
       - run: bash tests/runtime-shell.test.sh
       - run: node --check execution-runner/server.mjs && node --check execution-runner/execute.mjs
@@ -77,6 +77,7 @@ jobs:
       - run: node --experimental-transform-types --test tests/code-runtime.integration.test.ts
       - run: node --experimental-transform-types --test tests/background-runtime.integration.test.ts
       - run: node --experimental-transform-types --test tests/ai-account-usage.integration.test.ts
+      - run: node --experimental-transform-types --test tests/personal-ai-postgres.integration.test.ts
       - run: |
           PORT=3100 node --experimental-transform-types server.ts > /tmp/a2u-test.log 2>&1 &
           pid=$!

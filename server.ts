@@ -83,6 +83,7 @@ import {
   markPhoneVerifiedForUser,
   type PublicUser,
   runAccountAiRequest,
+  runPersonalAiRequest,
   AccountAiQuotaError,
   registerUser,
   removeUsagePlan,
@@ -138,24 +139,15 @@ import {
 } from './serverPostgres.ts';
 
 import type { UsagePlanId } from './src/data/usagePlans.ts';
+import {beginPersonalAiOAuth,finishPersonalAiOAuth,personalAiOrigin,PERSONAL_AI_CALLBACK,PersonalAiError,personalFreeCredential} from './serverPersonalAi.ts';
 
 dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-function getGeminiClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) return null;
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
+// Compatibility argument for the scheduler; AI nodes now resolve their owner's credentials.
+function getGeminiClient():GoogleGenAI|null{return null;}
 
 function safeParseAiJson<T>(rawText: string, fallback: T): T {
   const cleaned = String(rawText || '')
@@ -182,7 +174,7 @@ function safeParseAiJson<T>(rawText: string, fallback: T): T {
 }
 
 function extractGeminiError(err: unknown, fallback = 'Gemini API request failed'): { status: number; message: string } {
-  if(err instanceof AccountAiQuotaError)return {status:429,message:err.message};
+  if(err instanceof AccountAiQuotaError || err instanceof PersonalAiError)return {status:err.status,message:err.message};
   const rawMessage = err instanceof Error ? err.message : String(err || fallback);
   const trimmed = rawMessage.trim();
 
@@ -216,13 +208,13 @@ function extractGeminiError(err: unknown, fallback = 'Gemini API request failed'
     }
   }
 
-  const sharedKey = process.env.GEMINI_API_KEY?.trim();
-  if (sharedKey) message = message.replaceAll(sharedKey, '[redacted]');
+  // Do not return credential-shaped values from upstream errors.
+  message=message.replace(/(?:sk-or-v1-|sk-|AIza|gsk_)[A-Za-z0-9_-]{12,}/g,'[redacted]');
 
   if (status === 400 || /API_KEY_INVALID|invalid api key/i.test(message)) {
     return {
       status: 400,
-      message: `${message} Ask a Super Admin to check the shared Gemini key under Credentials.`,
+      message: `${message} Check your personal AI connection under Credentials.`,
     };
   }
   if (status === 402 || /prepayment credits are depleted/i.test(message)) {
@@ -231,7 +223,7 @@ function extractGeminiError(err: unknown, fallback = 'Gemini API request failed'
   if (status === 403 || /PERMISSION_DENIED/i.test(message)) {
     return {
       status: 403,
-      message: `${message} Ask a Super Admin to check the shared Gemini project permissions.`,
+      message: `${message} Check your personal AI provider permissions.`,
     };
   }
   if (status === 429 || /RESOURCE_EXHAUSTED|quota/i.test(message)) {
@@ -243,6 +235,7 @@ function extractGeminiError(err: unknown, fallback = 'Gemini API request failed'
 // Pool usage is model-specific telemetry, not a second account debit.
 // The authenticated account row is reserved exactly once across all fallbacks.
 async function runMeteredFreeTierAi(req:Parameters<typeof runFreeTierAiWithFallback>[0]){
+  if(!personalFreeCredential(req.userCredentials))throw new PersonalAiError(401);
   const initial=getFreeAiPoolSnapshot(req.userId,req.planQuotaAllowed,req.userCredentials);
   if(initial.allExhausted)throw new FreeAiPoolExhaustedError('Your account quota or available AI models are exhausted.',initial);
   const result=await runAccountAiRequest(req.userId,()=>runFreeTierAiWithFallback({...req,planQuotaAllowed:true}),r=>r.usage.totalTokens);
@@ -250,68 +243,13 @@ async function runMeteredFreeTierAi(req:Parameters<typeof runFreeTierAiWithFallb
   return {...result,poolStatus:getFreeAiPoolSnapshot(req.userId,quota.allowed,req.userCredentials)};
 }
 
-async function generateContentWithRetry(
-  ai: GoogleGenAI,
-  params: Parameters<GoogleGenAI['models']['generateContent']>[0],
-  maxAttempts = 3
-) {
-  let lastErr: unknown;
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    try {
-      return await ai.models.generateContent(params);
-    } catch (err) {
-      lastErr = err;
-      const parsed = extractGeminiError(err);
-      const isRetryable =
-        parsed.status === 429 ||
-        parsed.status === 500 ||
-        parsed.status === 502 ||
-        parsed.status === 503 ||
-        parsed.status === 504 ||
-        /fetch failed|ECONNRESET|ETIMEDOUT|HTML response|Unexpected token/i.test(parsed.message);
-      if (
-        !isRetryable ||
-        /prepayment credits|API_KEY_INVALID|PERMISSION_DENIED/i.test(parsed.message) ||
-        attempt === maxAttempts - 1
-      ) {
-        throw err;
-      }
-      await new Promise((r) => setTimeout(r, 500 * Math.pow(2, attempt)));
-    }
-  }
-  throw lastErr;
+async function translateLabelsPersonal(userId:string,targetName:string,entries:{key:string;text:string}[]){
+  const [quota,ws]=await Promise.all([checkAiQuota(userId),getOrCreateWorkspace(userId,true)]);
+  return runMeteredFreeTierAi({userId,planQuotaAllowed:quota.allowed,userCredentials:ws.credentials,
+    responseMimeType:'application/json',systemInstruction:'Translate each supplied label accurately. Return JSON object {"translations":[{"key":"original key","text":"translation"}]}. Preserve product names and template variables.',
+    prompt:'Target language: '+targetName+'\n'+JSON.stringify(entries)});
 }
 
-function translateLabels(ai: GoogleGenAI, targetName: string, entries: { key: string; text: string }[]) {
-  return generateContentWithRetry(ai, {
-    model: 'gemini-3.1-flash-lite',
-    contents: `Translate every item in this JSON array into ${targetName}. Preserve product names ("A2U", "Telegram", "Slack", "HubSpot", "GitHub", "Gemini") and template variables like {{ $json.name }} unchanged.\n${JSON.stringify(
-      entries
-    )}`,
-    config: {
-      systemInstruction:
-        'You are a precision software localization engine. Return natural, idiomatic UI translations matching each exact input key.',
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          translations: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                key: { type: Type.STRING },
-                text: { type: Type.STRING },
-              },
-              required: ['key', 'text'],
-            },
-          },
-        },
-        required: ['translations'],
-      },
-    },
-  });
-}
 
 interface WebhookEvent {
   ownerId?: string;
@@ -688,28 +626,36 @@ async function startServer() {
     })
   );
 
-  app.get('/api/admin/gemini', requireAuth, requireSuperAdmin, (_req, res) => {
-    res.json({ configured: Boolean(process.env.GEMINI_API_KEY?.trim()) });
-  });
-  app.put(
-    '/api/admin/gemini',
-    requireAuth,
-    requireSuperAdmin,
-    apiHandler(async (req, res) => {
-      if (!req.is('application/json')) {
-        res.status(415).json({ error: 'Send credential updates as JSON.' });
-        return;
-      }
-      const key = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
-      if (!/^[A-Za-z0-9_-]{20,256}$/.test(key) || key === 'MY_GEMINI_API_KEY') {
-        res.status(400).json({ error: 'Enter a Gemini API key from Google AI Studio.' });
-        return;
-      }
-      await saveServerEnvironment(new Map([['GEMINI_API_KEY', key]]));
-      res.json({ configured: true });
-    })
-  );
-
+  // Retain the old endpoint as a fail-closed compatibility response.
+  app.get('/api/admin/gemini',requireAuth,requireSuperAdmin,(_req,res)=>res.json({configured:false,disabled:true}));
+  app.put('/api/admin/gemini',requireAuth,requireSuperAdmin,(_req,res)=>res.status(410).json({error:'Shared AI is disabled. Connect your personal AI account.'}));
+  app.get('/api/ai/personal/status',requireAuth,apiHandler(async(req,res)=>{
+    const actor=(req as AuthenticatedRequest).authUser!;
+    const ws=await getOrCreateWorkspace(actor.id,true);
+    res.json({connected:Boolean(personalFreeCredential(ws.credentials)),oauthConfigured:Boolean(personalAiOrigin()),shared:false});
+  }));
+  app.post('/api/ai/openrouter/start',requireAuth,apiHandler(async(req,res)=>{
+    const auth=req as AuthenticatedRequest;
+    if(!personalAiOrigin()||!isHttpsRequest(req)){res.status(503).json({error:'Configure the canonical HTTPS A2U Personal AI origin.'});return;}
+    const flow=beginPersonalAiOAuth(auth.authUser!.id,auth.authToken!);
+    res.cookie('a2u_personal_ai_state',flow.cookie,{httpOnly:true,secure:true,sameSite:'lax',path:PERSONAL_AI_CALLBACK,maxAge:300000});
+    res.json({url:flow.url});
+  }));
+  app.get(PERSONAL_AI_CALLBACK,apiHandler(async(req,res)=>{
+    const cookie=parseCookieHeader(req.headers.cookie).a2u_personal_ai_state||'';
+    res.clearCookie('a2u_personal_ai_state',{httpOnly:true,secure:true,sameSite:'lax',path:PERSONAL_AI_CALLBACK});
+    res.set('Cache-Control','no-store');res.set('Referrer-Policy','no-referrer');
+    try{
+      const ctx=await resolveAuthContext(req);if(!ctx)throw Error('Sign in again');
+      const key=await finishPersonalAiOAuth(cookie,typeof req.query.state==='string'?req.query.state:'',typeof req.query.code==='string'?req.query.code:'',ctx.user.id,ctx.token);
+      // Use the existing encrypted account-scoped credential vault, never return the key.
+      const ws=await getOrCreateWorkspace(ctx.user.id,false);
+      const existing=ws.credentials.find(c=>c.provider==='OpenRouter'&&c.name==='Personal OpenRouter (OAuth)');
+      await saveSingleCredential(ctx.user.id,{id:existing?.id??'cred_'+crypto.randomUUID(),name:'Personal OpenRouter (OAuth)',provider:'OpenRouter',type:'bearer_token',value:key,createdAt:existing?.createdAt??new Date().toISOString()},existing?.version);
+      res.redirect(303,'/?personal_ai=connected');
+    }catch{res.redirect(303,'/?personal_ai=failed');}
+  }));
+  
   app.post(
     '/api/admin/crypto/rotate',
     requireAuth,
@@ -1438,18 +1384,13 @@ async function startServer() {
         res.json({ code, englishName, nativeName: nativeName ?? englishName, translations: STATIC_TRANSLATIONS.en });
         return;
       }
-      const ai = getGeminiClient();
-      if (!ai) {
-        res.status(503).json({ error: 'Shared Gemini is unavailable. Add the server key under Credentials → Shared Gemini.' });
-        return;
-      }
       const entries = Object.entries(STATIC_TRANSLATIONS.en).map(([key, text]) => ({ key, text }));
       const translations: Record<string, string> = {};
       try {
         for (let offset = 0; offset < entries.length; offset += 25) {
           const batch = entries.slice(offset, offset + 25);
           const allowed = new Set(batch.map(({ key }) => key));
-          const response = await runAccountAiRequest(actor.id,()=>translateLabels(ai,englishName,batch),r=>r.usageMetadata?.totalTokenCount ?? ((r.usageMetadata?.promptTokenCount??0)+(r.usageMetadata?.candidatesTokenCount??0)));
+          const response=await translateLabelsPersonal(actor.id,englishName,batch);
           const parsed = safeParseAiJson<{ translations?: { key: string; text: string }[] }>(response.text ?? '', {});
           if (!Array.isArray(parsed.translations)) throw new Error('AI did not return a translation dictionary.');
           for (const item of parsed.translations) {
@@ -1628,15 +1569,7 @@ async function startServer() {
           return;
         }
 
-        const ai = getGeminiClient();
-        if (!ai) {
-          res.status(503).json({
-            error: 'Shared Gemini is unavailable. Ask a Super Admin to add the server key under Credentials → Shared Gemini.',
-          });
-          return;
-        }
-
-        const response = await runAccountAiRequest(actor.id,()=>translateLabels(ai,targetName,missing),r=>r.usageMetadata?.totalTokenCount ?? ((r.usageMetadata?.promptTokenCount??0)+(r.usageMetadata?.candidatesTokenCount??0)));
+        const response=await translateLabelsPersonal(actor.id,targetName,missing);
         const parsed = safeParseAiJson<{ translations?: { key: string; text: string }[] }>(
           response.text ?? '{}',
           {}
@@ -1656,14 +1589,7 @@ async function startServer() {
           await saveCachedTranslations(targetKey, newCachePairs);
         }
 
-        const usageMeta = response.usageMetadata;
-        const usageObj = {
-          promptTokens: usageMeta?.promptTokenCount ?? 0,
-          outputTokens: usageMeta?.candidatesTokenCount ?? 0,
-          totalTokens:
-            usageMeta?.totalTokenCount ??
-            (usageMeta?.promptTokenCount ?? 0) + (usageMeta?.candidatesTokenCount ?? 0),
-        };
+        const usageObj=response.usage;
          res.json({
           targetLanguage: targetKey,
           translations: resultMap,
@@ -2059,31 +1985,12 @@ async function startServer() {
       const startedAt = Date.now();
       try {
         const user = (req as AuthenticatedRequest).authUser!;
-        const [aiQuota, ws] = await Promise.all([
-          checkAiQuota(user.id),
-          getOrCreateWorkspace(user.id, true),
-        ]);
-
-        const {
-          model = 'gemini-4-hydrogen',
-          prompt,
-          systemInstruction,
-          responseMimeType,
-        } = req.body ?? {};
-
-        if (typeof prompt !== 'string' || !prompt.trim()) {
-          res.status(400).json({ error: 'Prompt text is required.' });
-          return;
-        }
-
-        const waterfall = await runMeteredFreeTierAi({
-          userId: user.id,
-          prompt: prompt.trim(),
-          systemInstruction: typeof systemInstruction === 'string' ? systemInstruction.trim() : undefined,
-          responseMimeType: responseMimeType === 'application/json' ? 'application/json' : 'text/plain',
-          preferredModelId: typeof model === 'string' && model.trim() ? model.trim() : undefined,
-          planQuotaAllowed: aiQuota.allowed,
-          userCredentials: ws.credentials,
+        const {provider='free_auto',model,credentialId,prompt,systemInstruction,responseMimeType}=req.body??{};
+        if(typeof prompt!=='string'||!prompt.trim()){res.status(400).json({error:'Prompt text is required.'});return;}
+        const waterfall=await runPersonalAiRequest(user.id,{
+          provider:typeof provider==='string'?provider:'free_auto',model:typeof model==='string'?model:undefined,
+          credentialId:typeof credentialId==='string'?credentialId:undefined,prompt:prompt.trim(),
+          systemInstruction:typeof systemInstruction==='string'?systemInstruction:undefined,jsonMode:responseMimeType==='application/json'
         });
 
         let parsedJson: unknown = undefined;
@@ -2432,236 +2339,9 @@ async function startServer() {
         let switchedFrom: string[] = [];
         let freeAiPoolSnapshot = undefined;
 
-        const ws = await getOrCreateWorkspace(user.id, true);
-        const savedCred = ws.credentials.find((c) => c.id === credentialId);
-        const explicitApiKey = savedCred?.value?.trim() || fallbackApiKey;
-
-        const workflowResponseSchema = {
-          type: Type.OBJECT,
-          properties: {
-            name: { type: Type.STRING },
-            description: { type: Type.STRING },
-            flowType: { type: Type.STRING },
-            summary: { type: Type.STRING },
-            nodes: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  id: { type: Type.STRING },
-                  type: { type: Type.STRING },
-                  name: { type: Type.STRING },
-                  parametersJson: { type: Type.STRING },
-                },
-                required: ['id', 'type', 'name', 'parametersJson'],
-              },
-            },
-            edges: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  sourceId: { type: Type.STRING },
-                  sourceHandle: { type: Type.STRING },
-                  targetId: { type: Type.STRING },
-                  targetHandle: { type: Type.STRING },
-                },
-                required: ['sourceId', 'sourceHandle', 'targetId', 'targetHandle'],
-              },
-            },
-          },
-          required: ['name', 'description', 'flowType', 'summary', 'nodes', 'edges'],
-        };
-
-        if (provider === 'free_auto' || (provider === 'gemini' && !explicitApiKey)) {
-          const aiQuota = await checkAiQuota(user.id);
-          try {
-            const waterfall = await runMeteredFreeTierAi({
-              userId: user.id,
-              prompt: userContents,
-              systemInstruction,
-              responseMimeType: 'application/json',
-              geminiResponseSchema: workflowResponseSchema,
-              preferredModelId: provider === 'gemini' ? model : undefined,
-              planQuotaAllowed: aiQuota.allowed,
-              userCredentials: ws.credentials,
-            });
-            rawResponseText = waterfall.text || '{}';
-            usage = waterfall.usage;
-            resolvedProvider = waterfall.provider;
-            resolvedModel = waterfall.model;
-            resolvedModelLabel = waterfall.modelLabel;
-            switchedFrom = waterfall.switchedFrom;
-            freeAiPoolSnapshot = waterfall.poolStatus;
-            // Already accounted for by runMeteredFreeTierAi.
-          } catch (err) {
-            if (err instanceof FreeAiPoolExhaustedError) {
-              res.status(429).json({
-                error: err.message,
-                code: err.code,
-                allExhausted: true,
-                promptAddCredential: true,
-                nextResetAt: err.poolStatus.nextResetAt,
-                resetInSeconds: err.poolStatus.resetInSeconds,
-                freeAiPool: err.poolStatus,
-                durationMs: Date.now() - startedAt,
-              });
-              return;
-            }
-            throw err;
-          }
-        } else if (provider === 'gemini' && explicitApiKey) {
-          const userAi = new GoogleGenAI({
-            apiKey: explicitApiKey,
-            httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
-          });
-          const response = await generateContentWithRetry(userAi, {
-            model: model || 'gemini-4-hydrogen',
-            contents: userContents,
-            config: {
-              systemInstruction,
-              responseMimeType: 'application/json',
-              responseSchema: workflowResponseSchema,
-            },
-          });
-          rawResponseText = response.text ?? '{}';
-          const usageMeta = response.usageMetadata;
-          usage = {
-            promptTokens: usageMeta?.promptTokenCount ?? 0,
-            outputTokens: usageMeta?.candidatesTokenCount ?? 0,
-            totalTokens:
-              usageMeta?.totalTokenCount ??
-              (usageMeta?.promptTokenCount ?? 0) + (usageMeta?.candidatesTokenCount ?? 0),
-          };
-        } else {
-          const apiKey = explicitApiKey;
-          if (!apiKey) {
-            res.status(400).json({
-              error: `Select a saved ${provider.toUpperCase()} API credential under Credentials first.`,
-            });
-            return;
-          }
-
-          if (provider === 'anthropic') {
-            const upstream = await fetch('https://api.anthropic.com/v1/messages', {
-              method: 'POST',
-              headers: {
-                'x-api-key': apiKey,
-                'anthropic-version': '2023-06-01',
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({
-                model,
-                max_tokens: 2048,
-                system: systemInstruction,
-                messages: [{ role: 'user', content: userContents }],
-              }),
-              signal: AbortSignal.timeout(25000),
-            });
-            const data = (await upstream.json().catch(() => ({}))) as {
-              content?: { text?: string }[];
-              usage?: { input_tokens?: number; output_tokens?: number };
-              error?: { message?: string };
-            };
-            if (!upstream.ok) {
-              res.status(upstream.status).json({
-                error: data.error?.message || `Anthropic request failed (HTTP ${upstream.status}).`,
-              });
-              return;
-            }
-            rawResponseText = (data.content || []).map((b) => b.text || '').join('\n').trim();
-            const pt = data.usage?.input_tokens ?? 0;
-            const ot = data.usage?.output_tokens ?? 0;
-            usage = { promptTokens: pt, outputTokens: ot, totalTokens: pt + ot };
-          } else if (provider === 'cohere') {
-            const upstream = await fetch('https://api.cohere.com/v2/chat', {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${apiKey}`,
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({
-                model,
-                response_format: { type: 'json_object' },
-                messages: [
-                  { role: 'system', content: systemInstruction },
-                  { role: 'user', content: userContents },
-                ],
-              }),
-              signal: AbortSignal.timeout(25000),
-            });
-            const data = (await upstream.json().catch(() => ({}))) as {
-              message?: { content?: Array<{ text?: string }> };
-              usage?: { billed_units?: { input_tokens?: number; output_tokens?: number } };
-              error?: { message?: string };
-            };
-            if (!upstream.ok) {
-              res.status(upstream.status).json({
-                error: data.error?.message || `Cohere request failed (HTTP ${upstream.status}).`,
-              });
-              return;
-            }
-            rawResponseText = (data.message?.content || []).map((b) => b.text || '').join('\n').trim();
-            const pt = data.usage?.billed_units?.input_tokens ?? 0;
-            const ot = data.usage?.billed_units?.output_tokens ?? 0;
-            usage = { promptTokens: pt, outputTokens: ot, totalTokens: pt + ot };
-          } else {
-            const endpointMap: Record<string, string> = {
-              openai: 'https://api.openai.com/v1/chat/completions',
-              deepseek: 'https://api.deepseek.com/chat/completions',
-              xai: 'https://api.x.ai/v1/chat/completions',
-              openrouter: 'https://openrouter.ai/api/v1/chat/completions',
-              groq: 'https://api.groq.com/openai/v1/chat/completions',
-              mistral: 'https://api.mistral.ai/v1/chat/completions',
-              perplexity: 'https://api.perplexity.ai/chat/completions',
-              cerebras: 'https://api.cerebras.ai/v1/chat/completions',
-            };
-            const targetEndpoint = endpointMap[provider];
-            if (!targetEndpoint) {
-              res.status(400).json({ error: `Unsupported AI provider "${provider}".` });
-              return;
-            }
-            const upstream = await fetch(targetEndpoint, {
-              method: 'POST',
-              headers: {
-                Authorization: `Bearer ${apiKey}`,
-                'Content-Type': 'application/json',
-              },
-              body: JSON.stringify({
-                model,
-                ...(provider === 'openai' ||
-                provider === 'deepseek' ||
-                provider === 'groq' ||
-                provider === 'mistral' ||
-                provider === 'cerebras'
-                  ? { response_format: { type: 'json_object' } }
-                  : {}),
-                messages: [
-                  { role: 'system', content: systemInstruction },
-                  { role: 'user', content: userContents },
-                ],
-              }),
-              signal: AbortSignal.timeout(25000),
-            });
-            const data = (await upstream.json().catch(() => ({}))) as {
-              choices?: { message?: { content?: string } }[];
-              usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number };
-              error?: { message?: string };
-            };
-            if (!upstream.ok) {
-              res.status(upstream.status).json({
-                error: data.error?.message || `${provider.toUpperCase()} request failed (HTTP ${upstream.status}).`,
-              });
-              return;
-            }
-            rawResponseText = data.choices?.[0]?.message?.content?.trim() || '{}';
-            usage = {
-              promptTokens: data.usage?.prompt_tokens ?? 0,
-              outputTokens: data.usage?.completion_tokens ?? 0,
-              totalTokens: data.usage?.total_tokens ?? 0,
-            };
-          }
-        }
+        if(fallbackApiKey){res.status(400).json({error:'Save your own API key under Credentials first.'});return;}
+        const result=await runPersonalAiRequest(user.id,{provider,model,credentialId:credentialId||undefined,prompt:userContents,systemInstruction,jsonMode:true});
+        rawResponseText=result.text||'{}';usage=result.usage;resolvedProvider=result.provider;resolvedModel=result.model;resolvedModelLabel=result.modelLabel;switchedFrom=result.switchedFrom;freeAiPoolSnapshot=result.poolStatus;
 
         const parsed = safeParseAiJson<{
           name?: string;
@@ -2710,9 +2390,9 @@ async function startServer() {
           if (def.type === 'ai_text' || def.type === 'ai_classifier' || def.type === 'ai_extractor') {
             if (!mergedParams.provider) mergedParams.provider = provider;
             if (!mergedParams.model && provider === mergedParams.provider) mergedParams.model = model;
-            if (provider !== 'gemini' && credentialId && !mergedParams.credentialId) {
-              mergedParams.credentialId = credentialId;
-            }
+            mergedParams.provider=provider==='free_auto'?'openrouter':provider;
+            mergedParams.model=provider==='free_auto'||provider==='openrouter'?'openrouter/free':model;
+            mergedParams.credentialId=credentialId||'';
           }
           if (def.type === 'webhook' && (!mergedParams.hookId || mergedParams.hookId === 'order-events')) {
             mergedParams.hookId = `ai-hook-${stamp.toString(36).slice(-5)}`;

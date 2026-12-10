@@ -495,6 +495,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                           setParamsBatch({
                             provider: nextProv,
                             model: provObj.models[0].id,
+                            credentialId: '',
                           });
                         }}
                         className="w-full px-2.5 py-2 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-800 dark:text-slate-200"
@@ -524,6 +525,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                     </div>
                   </div>
 
+                  {activeAiProviderDef.requiresCredential && <p className="text-[11px] text-slate-500">Explicit personal API models may incur charges on your provider account.</p>}
                   {activeAiProviderDef.requiresCredential ? (
                     <CredentialPicker
                       credentials={credentials}
@@ -533,7 +535,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                     />
                   ) : (
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Connected automatically using your workspace Gemini configuration.
+                      Connect your own OpenRouter account under Credentials. Only free models are used; no shared key.
                     </p>
                   )}
                 </div>

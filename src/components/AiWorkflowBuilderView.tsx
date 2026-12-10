@@ -167,21 +167,21 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
   const matchingCredentials = useMemo(() => {
     if (selectedProvider === 'free_auto') return [];
     const exact = credentials.filter(
-      (c) => (c.provider || '').toLowerCase() === selectedProvider
+      (c) => ((c.provider || '').toLowerCase() === selectedProvider || (selectedProvider==='gemini' && (c.provider||'').toLowerCase()==='google gemini') || (selectedProvider==='anthropic' && (c.provider||'').toLowerCase()==='anthropic claude') || (selectedProvider==='xai' && (c.provider||'').toLowerCase()==='xai grok') || (selectedProvider==='mistral' && (c.provider||'').toLowerCase()==='mistral ai') || (selectedProvider==='perplexity' && (c.provider||'').toLowerCase()==='perplexity sonar'))
     );
-    return exact.length > 0 ? exact : credentials;
+    return exact;
   }, [credentials, selectedProvider]);
 
   const activeCredential = useMemo(() => {
     if (!providerConfig || !providerConfig.requiresCredential) return undefined;
     if (selectedCredentialId) {
-      return credentials.find((c) => c.id === selectedCredentialId);
+      return matchingCredentials.find((c) => c.id === selectedCredentialId);
     }
     const exact = credentials.find(
-      (c) => (c.provider || '').toLowerCase() === selectedProvider
+      (c) => ((c.provider || '').toLowerCase() === selectedProvider || (selectedProvider==='gemini' && (c.provider||'').toLowerCase()==='google gemini') || (selectedProvider==='anthropic' && (c.provider||'').toLowerCase()==='anthropic claude') || (selectedProvider==='xai' && (c.provider||'').toLowerCase()==='xai grok') || (selectedProvider==='mistral' && (c.provider||'').toLowerCase()==='mistral ai') || (selectedProvider==='perplexity' && (c.provider||'').toLowerCase()==='perplexity sonar'))
     );
-    return exact ?? credentials[0];
-  }, [providerConfig, selectedCredentialId, credentials, selectedProvider]);
+    return exact;
+  }, [providerConfig, selectedCredentialId, credentials, selectedProvider, matchingCredentials]);
 
   const selectablePlatforms = useMemo(() => {
     const q = platformSearch.trim().toLowerCase();
@@ -244,7 +244,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
       setError('Describe your goal in at least a few words.');
       return;
     }
-    if (providerConfig && providerConfig.requiresCredential && !activeCredential?.value?.trim()) {
+    if (providerConfig && providerConfig.requiresCredential && !(activeCredential?.hasValue || activeCredential?.value?.trim())) {
       setError(`Select or save a ${providerConfig.label} API credential under Credentials first.`);
       return;
     }
@@ -264,7 +264,6 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
           provider: selectedProvider,
           model: selectedProvider === 'free_auto' ? 'auto' : selectedModel,
           credentialId: activeCredential?.id,
-          apiKey: activeCredential?.value,
           selectedPlatforms,
         }),
       });
@@ -447,7 +446,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
                   onChange={(e) => handleSelectProvider(e.target.value as BuilderProviderSelection)}
                   className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-[#262D3D] bg-slate-50 dark:bg-[#0D1017] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#EA4B2B]"
                 >
-                  <option value="free_auto">Auto Free-Tier AI Pool (All Free Models)</option>
+                  <option value="free_auto">Personal OpenRouter (Free only)</option>
                   {AI_MODEL_OPTIONS.map((opt) => (
                     <option key={opt.provider} value={opt.provider}>
                       {opt.label}
@@ -464,7 +463,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
                   <div className="px-3 py-2 text-xs rounded-lg border border-violet-500/30 bg-violet-500/8 text-violet-800 dark:text-violet-300 truncate">
                     {activePoolModelLabel
                       ? `Auto · ${activePoolModelLabel}`
-                      : 'Auto-switch across free models'}
+                      : 'Your OpenRouter account routes free models'}
                   </div>
                 ) : (
                   <select
@@ -500,7 +499,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
                         <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
                       )}
                       <span className="truncate">
-                        {showExhaustedBanner ? 'Free pool exhausted' : 'Multi-AI Free Pool Active'}
+                        {showExhaustedBanner ? 'Connect or check personal quota' : 'Personal Free AI Connected'}
                       </span>
                     </span>
                     <button
@@ -514,7 +513,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
                 ) : !providerConfig?.requiresCredential ? (
                   <div className="px-3 py-2 text-xs rounded-lg border border-emerald-500/25 bg-emerald-500/8 text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
                     <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">Free-Tier Auto Fallback Ready</span>
+                    <span className="truncate">Personal OpenRouter Free only</span>
                   </div>
                 ) : matchingCredentials.length === 0 ? (
                   <button

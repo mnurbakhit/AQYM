@@ -32,7 +32,7 @@ test('admin/member independent persisted AI budgets, one debit, concurrent admis
   await assert.rejects(runAccountAiRequest(b,async()=>{throw Error('provider failed')},()=>0),/provider failed/);
   assert.equal((await checkAiQuota(b)).usage.dailyAiRequests,1);
   assert.equal((await checkAiQuota(b)).usage.dailyAiTokens,0);
-  recordFreePoolUsage(admin,'gemini:gemini-4-hydrogen',12);
+  recordFreePoolUsage(admin,'openrouter:openrouter/free',12);
   assert.equal(getFreeAiPoolSnapshot(admin,true).models[0].used,1);
   assert.equal(getFreeAiPoolSnapshot(a,true).models[0].used,0);
   // Rollover doesn't clear another user's usage.

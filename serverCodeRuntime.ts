@@ -4,7 +4,8 @@ import { paidCodeEntitlement, type PaidOrderRow } from './serverPaidCodeEntitlem
 import { paidRunnerConfigured } from './serverPaidRunner.ts';
 import { planCodeAccess } from './serverPlanCodeQuota.ts';
 
-export const memberExecutionConfigured = paidRunnerConfigured;
+import {localSandboxConfigured} from './serverLocalSandbox.ts';
+export function memberExecutionConfigured(){return localSandboxConfigured()||paidRunnerConfigured();}
 const orderQuery = "SELECT id,user_id,mode,status,plan_id,amount_minor,paid_at,code_revoked_at,data FROM a2u_billing_orders WHERE user_id=$1 AND mode='live' AND status='paid' AND plan_id IS NOT NULL ORDER BY created_at,id";
 export async function getCodeEntitlement(userId:string) {
   const r=await getPool().query<PaidOrderRow>(orderQuery,[userId]);

@@ -1,0 +1,103 @@
+"""Single-job Unix socket broker. No app, DB or provider credentials."""
+import hmac, http.server, json, os, pathlib, resource, socket, socketserver, subprocess, tempfile
+MAX = 1024 * 1024
+SOCK = "/socket/runner.sock"
+TOKEN = os.environ.get("A2U_LOCAL_SANDBOX_TOKEN", "")
+WORKER = "/runner/worker"
+
+def cgroup_file(controller, filename):
+    groups = {}
+    for line in pathlib.Path("/proc/self/cgroup").read_text().splitlines():
+        _, names, path = line.split(":", 2)
+        for name in names.split(","):
+            groups[name] = path
+    for line in pathlib.Path("/proc/self/mountinfo").read_text().splitlines():
+        before, after = line.split(" - ", 1)
+        parts, fs = before.split(), after.split()
+        if fs[0] == "cgroup2" and "" in groups:
+            path = groups[""]
+        elif fs[0] == "cgroup" and controller in fs[2].split(",") and controller in groups:
+            path = groups[controller]
+        else:
+            continue
+        root, mount = parts[3], parts[4]
+        if root != "/" and path != root and not path.startswith(root + "/"): continue
+        relative = path[len(root):].lstrip("/") if root != "/" else path.lstrip("/")
+        p = pathlib.Path(mount) / relative / filename
+        if p.is_file(): return p.read_text().strip()
+    raise RuntimeError("missing effective cgroup controller: " + controller)
+
+def execute(payload):
+    raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode()
+    if len(raw) > MAX: raise ValueError("input too large")
+    with tempfile.TemporaryFile(dir="/tmp") as out:
+        subprocess.run([WORKER], input=raw, stdout=out, stderr=subprocess.DEVNULL,
+                       env={"TZ":"UTC0"}, timeout=4, check=True, close_fds=True)
+        out.seek(0)
+        result = json.loads(out.read(MAX + 1))
+    if not isinstance(result, dict) or not isinstance(result.get("items"), list):
+        raise ValueError("invalid output")
+    return result
+
+def check_isolation():
+    if os.getuid() == 0 or len(TOKEN) < 32: raise RuntimeError("non-root and dedicated token required")
+    status = dict(line.split(":", 1) for line in pathlib.Path("/proc/self/status").read_text().splitlines() if ":" in line)
+    if int(status["CapEff"].strip(), 16) or status["NoNewPrivs"].strip() != "1" or status["Seccomp"].strip() != "2":
+        raise RuntimeError("capabilities, no-new-privileges or seccomp gate")
+    if set(name for _, name in socket.if_nameindex()) != {"lo"}: raise RuntimeError("network-none required")
+    if not os.statvfs("/").f_flag & os.ST_RDONLY: raise RuntimeError("read-only root filesystem required")
+    if not 0 < resource.getrlimit(resource.RLIMIT_AS)[1] <= 128 * 1024 * 1024: raise RuntimeError("hard address-space limit required")
+    if resource.getrlimit(resource.RLIMIT_CORE)[1] != 0: raise RuntimeError("core dumps disabled required")
+    try: q,p=map(int,cgroup_file("cpu","cpu.max").split())
+    except (ValueError,RuntimeError):
+        q=int(cgroup_file("cpu","cpu.cfs_quota_us"));p=int(cgroup_file("cpu","cpu.cfs_period_us"))
+    pids=int(cgroup_file("pids","pids.max"))
+    if not 0 < q <= p or not 0 < pids <= 16: raise RuntimeError("bounded CPU and PID controllers required")
+    probe=subprocess.run([WORKER,"--probe"],env={"TZ":"UTC0"},stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=5,check=True)
+    if probe.stdout!=b"PASS\n":raise RuntimeError("worker kernel isolation probe failed")
+    if execute({"code":"return items.map(i=>({json:{n:i.json.n*3}}));","items":[{"json":{"n":2}}]})!={"items":[{"json":{"n":6}}]}:
+        raise RuntimeError("worker transform probe failed")
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version="HTTP/1.0"
+    def setup(self):
+        super().setup()
+        self.connection.settimeout(2)
+    def log_message(self,*args):pass
+    def send_json(self,status,body):
+        raw=json.dumps(body,separators=(",",":")).encode()
+        if len(raw)>MAX+4096:status,raw=422,b'{"error":"Output too large"}'
+        self.send_response(status);self.send_header("Content-Type","application/json")
+        self.send_header("Cache-Control","no-store");self.send_header("Content-Length",str(len(raw)))
+        self.end_headers();self.wfile.write(raw)
+    def authorized(self):
+        return hmac.compare_digest(self.headers.get("Authorization","").encode(),("Bearer "+TOKEN).encode())
+    def do_GET(self):
+        if not self.authorized():return self.send_json(401,{"error":"Unauthorized"})
+        if self.path!="/health":return self.send_json(404,{"error":"Not found"})
+        self.send_json(200,{"ok":True,"mode":"local-seccomp-v1","maxActive":1})
+    def do_POST(self):
+        if not self.authorized():return self.send_json(401,{"error":"Unauthorized"})
+        if self.path!="/execute":return self.send_json(404,{"error":"Not found"})
+        try:
+            if self.headers.get("Transfer-Encoding") or len(self.headers.get_all("Content-Length",[]))!=1:raise ValueError("invalid length")
+            n=int(self.headers["Content-Length"])
+            if not 0<n<=MAX or self.headers.get("Content-Type","").split(";")[0]!="application/json":raise ValueError("invalid input")
+            payload=json.loads(self.rfile.read(n))
+            if not isinstance(payload,dict) or not isinstance(payload.get("code"),str) or len(payload["code"].encode())>32768 or not isinstance(payload.get("items"),list):raise ValueError("invalid input")
+        except Exception:return self.send_json(400,{"error":"Invalid request"})
+        try:result=execute({"code":payload["code"],"items":payload["items"]})
+        except Exception:return self.send_json(422,{"error":"Sandbox execution rejected or exceeded limits"})
+        self.send_json(200,result)
+class Server(socketserver.UnixStreamServer):
+    request_queue_size=4
+    def handle_error(self,*args):pass
+if __name__=="__main__":
+    check_isolation();os.umask(0o077)
+    if os.path.lexists(SOCK):
+        if not pathlib.Path(SOCK).is_socket():raise RuntimeError("unexpected socket path")
+        os.unlink(SOCK)
+    with Server(SOCK,Handler) as server:
+        os.chmod(SOCK,0o600)
+        print("A2U local seccomp sandbox preflight passed",flush=True)
+        server.serve_forever()

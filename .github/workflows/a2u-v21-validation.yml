@@ -17,7 +17,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: node --experimental-transform-types --test tests/runner-bridge.test.mjs tests/workspace-identity.test.mjs tests/code-policy.test.mjs tests/paid-code-entitlement.test.mjs tests/paid-payment-events.test.mjs tests/invoice-recipe.test.mjs tests/free-recipe-quota.test.mjs tests/personal-ai.test.mjs tests/plan-code-quota.test.mjs
-      - run: for f in deploy/scripts/*.sh deploy/runtime/*.sh; do bash -n "$f"; done
+      - run: for f in deploy/scripts/*.sh deploy/runtime/*.sh deploy/local-sandbox/*.sh; do bash -n "$f"; done
       - run: bash tests/runtime-shell.test.sh
       - run: node --check execution-runner/server.mjs && node --check execution-runner/execute.mjs
   wasm:
@@ -168,3 +168,19 @@ jobs:
         run: |
           sudo git config --global --add safe.directory "$PWD"
           sudo env GITHUB_ACTIONS=true A2U_PODMAN_TEST=disposable A2U_TEST_SOURCE_SCHEMA=${{ matrix.source_schema }} bash tests/runtime-podman.integration.sh
+
+  local-sandbox:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -f local-sandbox/Containerfile -t a2u-local-sandbox-ci local-sandbox
+      - name: Real isolated worker, kernel and Unix socket tests
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'docker rm -f a2u-local-sandbox-ci >/dev/null 2>&1 || true; sudo rm -rf "$d"' EXIT
+          sudo install -d -o 1001 -g 1001 -m 700 "$d/socket"
+          token=disposable-local-sandbox-token-ci-only-0123456789
+          docker run -d --name a2u-local-sandbox-ci --network none --pid private --ipc private --user 1001:1001 --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 16 --cpus 1 --ulimit as=134217728:134217728 --ulimit core=0:0 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m -e A2U_LOCAL_SANDBOX_TOKEN="$token" -v "$d/socket:/socket:rw" a2u-local-sandbox-ci
+          if ! sudo python3 tests/local-sandbox-smoke.py "$d/socket/runner.sock" "$token"; then docker logs a2u-local-sandbox-ci; exit 1; fi

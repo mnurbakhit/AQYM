@@ -183,8 +183,8 @@ export const NODE_CATALOG: NodeCatalogItem[] = [
     inputs: [{ id: 'main' }],
     outputs: [{ id: 'main' }],
     defaultParams: {
-      provider: 'gemini',
-      model: 'gemini-4-hydrogen',
+      provider: 'openrouter',
+      model: 'openrouter/free',
       credentialId: '',
       systemPrompt: 'You are a concise automation assistant.',
       prompt: 'Summarize the key details of this record:\n{{ $json }}',
@@ -206,8 +206,8 @@ export const NODE_CATALOG: NodeCatalogItem[] = [
       { id: 'other', label: 'Other' },
     ],
     defaultParams: {
-      provider: 'gemini',
-      model: 'gemini-4-hydrogen',
+      provider: 'openrouter',
+      model: 'openrouter/free',
       credentialId: '',
       inputText: '{{ $json.message }}',
       category0: 'billing',
@@ -226,8 +226,8 @@ export const NODE_CATALOG: NodeCatalogItem[] = [
     inputs: [{ id: 'main' }],
     outputs: [{ id: 'main' }],
     defaultParams: {
-      provider: 'gemini',
-      model: 'gemini-4-hydrogen',
+      provider: 'openrouter',
+      model: 'openrouter/free',
       credentialId: '',
       inputText: '{{ $json.body }}',
       schemaDescription: 'Extract: customerName (string), urgency (low|medium|high), actionItem (string)',

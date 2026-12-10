@@ -208,8 +208,8 @@ function extractGeminiError(err: unknown, fallback = 'Gemini API request failed'
     }
   }
 
-  const sharedKey = process.env.GEMINI_API_KEY?.trim();
-  if (sharedKey) message = message.replaceAll(sharedKey, '[redacted]');
+  // Do not return credential-shaped values from upstream errors.
+  message=message.replace(/(?:sk-or-v1-|sk-|AIza|gsk_)[A-Za-z0-9_-]{12,}/g,'[redacted]');
 
   if (status === 400 || /API_KEY_INVALID|invalid api key/i.test(message)) {
     return {
@@ -649,7 +649,9 @@ async function startServer() {
       const ctx=await resolveAuthContext(req);if(!ctx)throw Error('Sign in again');
       const key=await finishPersonalAiOAuth(cookie,typeof req.query.state==='string'?req.query.state:'',typeof req.query.code==='string'?req.query.code:'',ctx.user.id,ctx.token);
       // Use the existing encrypted account-scoped credential vault, never return the key.
-      await saveSingleCredential(ctx.user.id,{id:'cred_'+crypto.randomUUID(),name:'Personal OpenRouter (OAuth)',provider:'OpenRouter',type:'bearer_token',value:key,createdAt:new Date().toISOString()});
+      const ws=await getOrCreateWorkspace(ctx.user.id,false);
+      const existing=ws.credentials.find(c=>c.provider==='OpenRouter'&&c.name==='Personal OpenRouter (OAuth)');
+      await saveSingleCredential(ctx.user.id,{id:existing?.id??'cred_'+crypto.randomUUID(),name:'Personal OpenRouter (OAuth)',provider:'OpenRouter',type:'bearer_token',value:key,createdAt:existing?.createdAt??new Date().toISOString()},existing?.version);
       res.redirect(303,'/?personal_ai=connected');
     }catch{res.redirect(303,'/?personal_ai=failed');}
   }));

@@ -165,7 +165,7 @@ export const AiUsageSidebarCard: React.FC<AiUsageSidebarCardProps> = ({
           <button
             type="button"
             onClick={() => setExpanded((prev) => !prev)}
-            title="Show free-tier AI models"
+            title="Show personal free router activity"
             aria-label="Toggle free-tier AI model pool details"
             className="mt-0.5 rounded p-0.5 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200 cursor-pointer"
           >
@@ -201,7 +201,7 @@ export const AiUsageSidebarCard: React.FC<AiUsageSidebarCardProps> = ({
       {expanded && pool && (
         <div className="mt-2 space-y-1.5 border-t border-slate-200 pt-2 dark:border-[#242B3A]">
           <div className="flex items-center justify-between text-[10px] text-slate-500 dark:text-slate-400">
-            <span>Model activity (this account, current process) · {pool.availableCount}/{pool.configuredCount}</span>
+            <span>Local model activity (not provider quota) · {pool.availableCount}/{pool.configuredCount}</span>
             <span className="tabular-nums">Reset: {resetCountdown}</span>
           </div>
           <div className="max-h-36 space-y-1 overflow-y-auto pr-0.5">

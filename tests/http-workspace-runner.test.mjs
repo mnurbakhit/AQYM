@@ -50,3 +50,13 @@ assert.equal((await call('/api/code/execute',trusted.token,'POST',payload)).stat
 assert.equal((await call('/api/admin/settings',admin.token,'PUT',{codeNodeEnabled:false})).status,200);
 assert.equal((await call('/api/code/execute',admin.token,'POST',payload)).status,503);
 console.log('HTTP workspace isolation, admin/paid member mTLS WASM, untrusted denial and global kill switch: PASS');
+
+assert.equal((await call('/api/admin/gemini',admin.token)).data.disabled,true);
+assert.equal((await call('/api/admin/gemini',admin.token,'PUT',{apiKey:'not-a-real-shared-key'})).status,410);
+assert.equal((await call('/api/ai/personal/status',null)).status,401);
+assert.equal((await call('/api/ai/personal/status',denied.token)).data.connected,false);
+assert.equal((await call('/api/ai/gemini',denied.token,'POST',{prompt:'test',provider:'free_auto'})).status,401);
+assert.equal((await call('/api/ai/gemini',denied.token,'POST',{prompt:'test',provider:'openrouter',credentialId:'foreign-id'})).status,403);
+const invalidCallback=await fetch(base+'/api/ai/openrouter/callback?state=bad&code=bad',{redirect:'manual'});
+assert.equal(invalidCallback.status,303);assert.equal(invalidCallback.headers.get('location'),'/?personal_ai=failed');
+console.log('HTTP personal AI auth boundary, missing credential, disabled shared endpoint and invalid OAuth callback: PASS');

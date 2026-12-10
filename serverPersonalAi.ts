@@ -25,7 +25,8 @@ export function beginPersonalAiOAuth(userId:string,sessionToken:string,now=Date.
   return {url:url.href,cookie:encryptSecret(JSON.stringify({state,verifier,userId,sessionHash:hash(sessionToken),expires:now+300000}),AAD)};
 }
 export async function boundedProviderJson(url:string,init:RequestInit,maxBytes=1048576){
-  const res=await fetch(url,{...init,redirect:'error',signal:AbortSignal.timeout(25000)});
+  let res:Response;
+  try{res=await fetch(url,{...init,redirect:'error',signal:AbortSignal.timeout(25000)});}catch{throw new PersonalAiError(502);}
   if(!res.ok){await res.body?.cancel().catch(()=>{});throw new PersonalAiError(res.status);}
   if(!res.body)throw new PersonalAiError(502);
   const reader=res.body.getReader();let size=0;const chunks:Buffer[]=[];
@@ -36,7 +37,7 @@ export async function boundedProviderJson(url:string,init:RequestInit,maxBytes=1
 export class PersonalAiError extends Error{
   status:number;
   constructor(status:number){
-    super(status===429?'Your personal AI provider quota or capacity is exhausted. Check your own OpenRouter account.':status===401||status===403?'Your personal AI connection is invalid or revoked. Reconnect in Credentials.':status===402?'Your personal provider account cannot serve this request without credits. No paid fallback was attempted.':'Personal AI provider unavailable. Try again or reconnect your own account.');
+    super(status===429?'Your personal AI provider quota or capacity is exhausted. Check your own provider account.':status===401||status===403?'Your personal AI connection is invalid or revoked. Reconnect in Credentials.':status===402?'Your personal provider account cannot serve this request without credits. No paid fallback was attempted.':'Personal AI provider unavailable. Try again or reconnect your own account.');
     this.status=status>=400&&status<=599?status:502;
   }
 }
@@ -50,10 +51,11 @@ export async function finishPersonalAiOAuth(cookie:string,state:string,code:stri
 }
 export function credentialMatchesProvider(provider:string,credential?:Pick<Credential,'provider'>):boolean{
   const aliases:Record<string,string[]>={gemini:['gemini','google gemini'],openrouter:['openrouter'],openai:['openai'],anthropic:['anthropic','anthropic claude'],deepseek:['deepseek'],xai:['xai','xai grok'],groq:['groq'],mistral:['mistral','mistral ai'],cerebras:['cerebras'],cohere:['cohere'],perplexity:['perplexity','perplexity sonar']};
-  return !!credential&&!!aliases[provider]?.includes((credential.provider||'').trim().toLowerCase());
+  return !!credential&&Object.hasOwn(aliases,provider)&&aliases[provider].includes((credential.provider||'').trim().toLowerCase());
 }
 export function personalFreeCredential(credentials:Credential[]=[]):Credential|undefined{
-  return credentials.find(c=>credentialMatchesProvider('openrouter',c)&&c.type==='bearer_token'&&/^sk-or-[A-Za-z0-9_-]{20,256}$/.test(c.value?.trim()||''));
+  const available=credentials.filter(c=>credentialMatchesProvider('openrouter',c)&&c.type==='bearer_token'&&/^sk-or-[A-Za-z0-9_-]{20,256}$/.test(c.value?.trim()||''));
+  return available.find(c=>c.name==='Personal OpenRouter (OAuth)')??available[0];
 }
 /** Free mode NEVER accepts a caller-selected paid model, endpoint, preset or provider key. */
 export function personalFreePayload(prompt:string,systemInstruction?:string,jsonMode=false){

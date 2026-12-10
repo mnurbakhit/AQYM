@@ -20,7 +20,7 @@ run_sandbox(){
  local n="$1" d="$2";shift 2
  podman run -d --pull=never --name "$n" --network none --pid private --ipc private --user 1001:1001 \
    --read-only --read-only-tmpfs=false --cap-drop ALL --security-opt no-new-privileges \
-   --pids-limit 16 --cpus 1 --ulimit as=134217728:134217728 --ulimit core=0:0 \
+   --pids-limit 16 --cpus 1 --ulimit core=0:0 \
    --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m --env-file "$d/runner.env" \
    -v "$d/socket:/socket:rw,z" "$@" "$image" >/dev/null
 }

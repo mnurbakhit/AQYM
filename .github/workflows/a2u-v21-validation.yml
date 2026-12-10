@@ -171,16 +171,47 @@ jobs:
 
   local-sandbox:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: a2u_test
+          POSTGRES_USER: a2u_test
+          POSTGRES_PASSWORD: disposable_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U a2u_test -d a2u_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://a2u_test:disposable_test_password@127.0.0.1:5432/a2u_test
+      A2U_TEST_DATABASE: disposable
+      A2U_DISABLE_INLINE_SCHEDULER: 'true'
+      A2U_DISABLE_INLINE_WORKER: 'true'
+      A2U_REQUIRE_POSTGRES: 'true'
+      A2U_ENCRYPTION_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+      SESSION_SECRET: 'test-only-secret-never-use-in-production-0123456789'
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
       - run: docker build -f local-sandbox/Containerfile -t a2u-local-sandbox-ci local-sandbox
       - name: Real isolated worker, kernel and Unix socket tests
         run: |
           set -euo pipefail
-          d=$(mktemp -d)
+          d=/run/a2u-sandbox
+          test ! -e "$d"
           trap 'docker rm -f a2u-local-sandbox-ci >/dev/null 2>&1 || true; sudo rm -rf "$d"' EXIT
-          sudo install -d -o 1001 -g 1001 -m 700 "$d/socket"
+          sudo install -d -o 1001 -g 1001 -m 700 "$d"
           token=disposable-local-sandbox-token-ci-only-0123456789
-          docker run -d --name a2u-local-sandbox-ci --network none --pid private --ipc private --user 1001:1001 --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 16 --cpus 1 --ulimit as=134217728:134217728 --ulimit core=0:0 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m -e A2U_LOCAL_SANDBOX_TOKEN="$token" -v "$d/socket:/socket:rw" a2u-local-sandbox-ci
-          if ! sudo python3 tests/local-sandbox-smoke.py "$d/socket/runner.sock" "$token"; then docker logs a2u-local-sandbox-ci; exit 1; fi
+          docker run -d --name a2u-local-sandbox-ci --network none --pid private --ipc private --user 1001:1001 --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 16 --cpus 1 --ulimit core=0:0 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m -e A2U_LOCAL_SANDBOX_TOKEN="$token" -v "$d:/socket:rw" a2u-local-sandbox-ci
+          if ! sudo python3 tests/local-sandbox-smoke.py "$d/runner.sock" "$token"; then docker logs a2u-local-sandbox-ci; exit 1; fi
+          A2U_LOCAL_SANDBOX_ENABLED=true A2U_LOCAL_SANDBOX_APPROVED=true A2U_LOCAL_SANDBOX_TOKEN="$token" node --experimental-transform-types --test tests/local-sandbox-postgres.integration.test.ts
+          # A real app-to-broker HTTP request must fail if isolation approval is removed.
+          docker stop a2u-local-sandbox-ci >/dev/null
+          docker logs a2u-local-sandbox-ci

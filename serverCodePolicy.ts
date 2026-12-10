@@ -23,7 +23,7 @@ export function codePermission(actor: Actor | null | undefined, settings: Settin
     if (!['member','admin'].includes(actor.role)||!granted)
       return deny('An active account with a valid daily JavaScript quota is required.');
     if (!(manual && invoiceRecipe) && !memberExecutionConfigured())
-      return deny('Dedicated JavaScript Runner is not configured. The built-in Invoice Aging Report manual test is available within your plan quota.',503);
+      return deny('Dedicated JavaScript Runner is not configured and no approved local sandbox is available. The built-in Invoice Aging Report manual test is available within your plan quota.',503);
   }
   return { allowed: true, reason: '', status: 200 };
 }

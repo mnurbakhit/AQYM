@@ -46,6 +46,12 @@ def check_isolation():
         raise RuntimeError("capabilities, no-new-privileges or seccomp gate")
     if set(name for _, name in socket.if_nameindex()) != {"lo"}: raise RuntimeError("network-none required")
     if not os.statvfs("/").f_flag & os.ST_RDONLY: raise RuntimeError("read-only root filesystem required")
+    # Docker does not accept --ulimit as on all versions. Set irreversible hard
+    # limits here, before accepting requests. Never raise a pre-existing limit.
+    old_as=resource.getrlimit(resource.RLIMIT_AS)[1]
+    bounded_as=min(old_as,128*1024*1024) if old_as>=0 else 128*1024*1024
+    resource.setrlimit(resource.RLIMIT_AS,(bounded_as,bounded_as))
+    resource.setrlimit(resource.RLIMIT_CORE,(0,0))
     if not 0 < resource.getrlimit(resource.RLIMIT_AS)[1] <= 128 * 1024 * 1024: raise RuntimeError("hard address-space limit required")
     if resource.getrlimit(resource.RLIMIT_CORE)[1] != 0: raise RuntimeError("core dumps disabled required")
     try: q,p=map(int,cgroup_file("cpu","cpu.max").split())

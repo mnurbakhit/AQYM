@@ -1,5 +1,6 @@
 import { googleConfigured, beginGoogleOAuth, finishGoogleOAuth } from './serverGoogleOAuth.ts';
 import { runnerConfigured } from './serverRunner.ts';
+import {localSandboxConfigured,localSandboxHealthy} from './serverLocalSandbox.ts';
 import { resolveCodePermission, executeWorkspaceCode, CodeRateLimitError } from './serverCodePolicy.ts';
 import { revokePaidCodeOrder, listPaidCodeOrders, memberExecutionConfigured } from './serverCodeRuntime.ts';
 import express from 'express';
@@ -504,7 +505,8 @@ async function startServer() {
   }));
 
   app.get('/api/admin/runner', requireAuth, requireSuperAdmin, apiHandler(async (_req,res) => {
-    res.json({configured:runnerConfigured(),mode:'trusted-staging',paidExecutionConfigured:memberExecutionConfigured(),publicExecution:false,
+    const local=localSandboxConfigured();
+    res.json({configured:runnerConfigured(),mode:local?'local-seccomp-v1':'trusted-staging',paidExecutionConfigured:memberExecutionConfigured(),memberExecutionConfigured:memberExecutionConfigured(),localSandboxConfigured:local,localSandboxHealthy:local&&await localSandboxHealthy(),publicExecution:false,
       enabled:(await getPlatformSettings()).codeNodeEnabled === true});
   }));
 

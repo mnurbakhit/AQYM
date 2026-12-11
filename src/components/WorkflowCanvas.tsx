@@ -624,7 +624,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
           onKeyDown={e=>{if(e.key==='Escape')setNodeQuery('');if(e.key==='Enter'&&searchResults[0])focusNode(searchResults[0]);}}
           className="w-full rounded-lg border border-slate-200 dark:border-[#2B3345] bg-white dark:bg-[#171C27] px-3 py-2 text-xs shadow-sm"/>
         {nodeQuery.trim()&&<div className="mt-1 rounded-lg border border-slate-200 dark:border-[#2B3345] bg-white dark:bg-[#171C27] shadow-lg max-h-56 overflow-auto">
-          {searchResults.length===0?<p className="p-3 text-xs text-slate-500">No matching nodes</p>:searchResults.map(n=><button key={n.id} type="button" onClick={()=>focusNode(n)} className="block w-full px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-xs"><span className="block truncate font-medium">{n.name}</span><span className="text-slate-500">{n.type}</span></button>)}
+          {searchResults.length===0?<p className="p-3 text-xs text-slate-500">No matching nodes</p>:searchResults.map(n=><button key={n.id} data-testid="canvas-search-result" type="button" onClick={()=>focusNode(n)} className="block w-full px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-xs"><span className="block truncate font-medium">{n.name}</span><span className="text-slate-500">{n.type}</span></button>)}
         </div>}
       </div>
       {/* Multi-Select Floating Action Bar */}
@@ -1085,6 +1085,9 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
           return (
             <div
               key={node.id}
+              data-testid="canvas-node"
+              data-node-id={node.id}
+              data-node-type={node.type}
               style={{
                 left: node.position.x,
                 top: node.position.y,

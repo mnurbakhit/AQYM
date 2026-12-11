@@ -1826,6 +1826,7 @@ export default function App() {
               <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
                 <div className="relative flex-1 flex min-h-0 overflow-hidden">
                   <WorkflowCanvas
+                    key={(currentUser?.id??'guest')+':'+activeWorkflow.id}
                     workflow={activeWorkflow}
                     selectedNodeId={selectedNodeId}
                     activeRunningNodeId={activeRunningNodeId}
@@ -1894,6 +1895,7 @@ export default function App() {
                   />
 
                   <NodePaletteDialog
+                    key={currentUser?.id??'guest'}
                     isOpen={paletteState.open}
                     onClose={() => setPaletteState({ open: false })}
                     onSelectNode={handleAddNode}

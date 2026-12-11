@@ -31,6 +31,7 @@ import {
 } from '../types/workflow';
 import { getCategoryAccent, NodeIcon } from './NodeIcon';
 import {minimapBounds,centerCanvas,canvasViewport,findCanvasNodes} from '../utils/canvasNavigation';
+import {EditorHistoryToolbar} from './EditorHistoryToolbar';
 
 interface WorkflowCanvasProps {
   workflow: Workflow;
@@ -219,13 +220,14 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
     currentY: number;
   } | null>(null);
 
-  const groups = workflow.groups ?? [];
+  const groups = useMemo(()=>workflow.groups ?? [],[workflow.groups]);
 
   const activeSelectedSet = useMemo(() => {
-    const s = new Set<string>(multiSelectedIds);
-    if (selectedNodeId) s.add(selectedNodeId);
+    const existing=new Set(workflow.nodes.map(n=>n.id));
+    const s = new Set<string>(multiSelectedIds.filter(id=>existing.has(id)));
+    if (selectedNodeId&&existing.has(selectedNodeId)) s.add(selectedNodeId);
     return s;
-  }, [multiSelectedIds, selectedNodeId]);
+  }, [multiSelectedIds, selectedNodeId,workflow.nodes]);
 
   const screenToCanvas = useCallback(
     (clientX: number, clientY: number) => {
@@ -302,19 +304,15 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
       } else if (draggingNodes) {
         const dx = (e.clientX - draggingNodes.startMouseX) / zoom;
         const dy = (e.clientY - draggingNodes.startMouseY) / zoom;
-        onUpdateNodes(
-          workflow.nodes.map((n) => {
+        let changed=false;
+        const nextNodes=workflow.nodes.map((n) => {
             const orig = draggingNodes.origPositions[n.id];
             if (!orig) return n;
-            return {
-              ...n,
-              position: {
-                x: Math.round((orig.x + dx) / 10) * 10,
-                y: Math.round((orig.y + dy) / 10) * 10,
-              },
-            };
-          })
-        );
+            const x=Math.round((orig.x+dx)/10)*10,y=Math.round((orig.y+dy)/10)*10;
+            if(n.position.x===x&&n.position.y===y)return n;
+            changed=true;return {...n,position:{x,y}};
+          });
+        if(changed)onUpdateNodes(nextNodes);
       } else if (draggingGroup) {
         const dx = Math.round(((e.clientX - draggingGroup.startMouseX) / zoom) / 10) * 10;
         const dy = Math.round(((e.clientY - draggingGroup.startMouseY) / zoom) / 10) * 10;
@@ -1378,6 +1376,12 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
         </button>
       </div>
 
+      {/* Editing tools; history and clipboard remain local to this mounted workflow. */}
+      <div className="absolute left-4 bottom-16 z-20 max-w-[90%]">
+        <EditorHistoryToolbar workflow={workflow} selection={selectedIdsList}
+          dragging={Boolean(draggingNodes||draggingGroup||resizingGroup)} disabled={isExecuting}
+          onApply={onUpdateWorkflowBatch} onSelect={ids=>{setMultiSelectedIds(ids);setSelectedGroupId(null);onSelectNode(ids[0]??null);}}/>
+      </div>
       {/* Top-Right Floating Actions */}
       <div
         onMouseDown={(e) => e.stopPropagation()}

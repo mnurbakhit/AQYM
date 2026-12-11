@@ -38,6 +38,8 @@ export const NodePaletteDialog: React.FC<NodePaletteDialogProps> = ({
 }) => {
   const [query, setQuery] = useState('');
   const [category, setCategory] = useState<'all' | NodeCategory>('all');
+  const [recent,setRecent]=useState<NodeTypeId[]>([]);
+  const [recentOnly,setRecentOnly]=useState(false);
 
   const filteredNodes = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -48,6 +50,7 @@ export const NodePaletteDialog: React.FC<NodePaletteDialogProps> = ({
       if (disabledSet.has(n.type)) return false;
       if (enabledCategories && enabledCategories[n.category] === false) return false;
       if (category !== 'all' && n.category !== category) return false;
+      if(recentOnly&&!recent.includes(n.type))return false;
       if (!q) return true;
       return (
         n.name.toLowerCase().includes(q) ||
@@ -55,7 +58,7 @@ export const NodePaletteDialog: React.FC<NodePaletteDialogProps> = ({
         n.description.toLowerCase().includes(q)
       );
     });
-  }, [query, category, enabledCategories, disabledConnectorTypes, codeNodeEnabled]);
+  }, [query, category, enabledCategories, disabledConnectorTypes, codeNodeEnabled,recentOnly,recent]);
 
   if (!isOpen) return null;
 
@@ -75,6 +78,7 @@ export const NodePaletteDialog: React.FC<NodePaletteDialogProps> = ({
           />
         </div>
 
+        <div className="flex justify-between items-center gap-2 text-xs text-slate-500"><span>{filteredNodes.length} available connectors</span><button type="button" aria-pressed={recentOnly} onClick={()=>setRecentOnly(v=>!v)} className="rounded border px-2 py-1">{recentOnly?'All available':'Recently used'}</button></div>
         <div className="flex items-center gap-1 overflow-x-auto pb-1">
           {CATEGORY_LABELS.map((cat) => (
             <button
@@ -105,6 +109,7 @@ export const NodePaletteDialog: React.FC<NodePaletteDialogProps> = ({
                 key={item.type}
                 type="button"
                 onClick={() => {
+                  setRecent(prev=>[item.type,...prev.filter(t=>t!==item.type)].slice(0,12));
                   onSelectNode(item.type);
                   setQuery('');
                 }}

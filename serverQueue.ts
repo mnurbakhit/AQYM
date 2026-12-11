@@ -210,13 +210,13 @@ export async function completeExecutionJob(jobId: string, executionId: string, w
   return result.rowCount === 1;
 }
 
-export async function failExecutionJob(jobId: string, workerId: string, fencingToken: string): Promise<boolean> {
+export async function failExecutionJob(jobId: string, workerId: string, fencingToken: string, executionId?: string): Promise<boolean> {
   if (!hasSqlConfig()) return false;
   const result = await getPool().query(
     `UPDATE a2u_execution_jobs SET status = 'failed', leased_until = NULL, worker_id = NULL,
-       last_error = 'Execution failed; review history before replay.', completed_at = NOW(), updated_at = NOW()
+       last_error = 'Execution failed; review history before replay.', execution_id = COALESCE($4, execution_id), completed_at = NOW(), updated_at = NOW()
      WHERE id = $1 AND worker_id = $2 AND fencing_token = $3::bigint
-       AND status = 'running' AND leased_until > NOW()`, [jobId, workerId, fencingToken]
+       AND status = 'running' AND leased_until > NOW()`, [jobId, workerId, fencingToken, executionId ?? null]
   );
   return result.rowCount === 1;
 }

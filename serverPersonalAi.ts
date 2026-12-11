@@ -24,21 +24,34 @@ export function beginPersonalAiOAuth(userId:string,sessionToken:string,now=Date.
   url.search=new URLSearchParams({callback_url:callback.href,code_challenge:hash(verifier),code_challenge_method:'S256',key_label:'A2U Personal AI'}).toString();
   return {url:url.href,cookie:encryptSecret(JSON.stringify({state,verifier,userId,sessionHash:hash(sessionToken),expires:now+300000}),AAD)};
 }
-export async function boundedProviderJson(url:string,init:RequestInit,maxBytes=1048576){
+export async function boundedProviderJson(url:string,init:RequestInit,maxBytes=1048576,timeoutMs=25000){
   let res:Response;
-  try{res=await fetch(url,{...init,redirect:'error',signal:AbortSignal.timeout(25000)});}catch{throw new PersonalAiError(502);}
-  if(!res.ok){await res.body?.cancel().catch(()=>{});throw new PersonalAiError(res.status);}
+  try{res=await fetch(url,{...init,redirect:'error',signal:AbortSignal.timeout(timeoutMs)});}catch(e){const name=(e as Error)?.name;throw new PersonalAiError(name==='TimeoutError'||name==='AbortError'?504:502,'network');}
+  // Never expose raw upstream error text (it can echo credentials or prompts).
+  if(!res.ok){await res.body?.cancel().catch(()=>{});throw new PersonalAiError(res.status,'upstream');}
   if(!res.body)throw new PersonalAiError(502);
   const reader=res.body.getReader();let size=0;const chunks:Buffer[]=[];
   try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>maxBytes){await reader.cancel();throw new PersonalAiError(502);}chunks.push(Buffer.from(value));}}
+  catch(e){if(e instanceof PersonalAiError)throw e;throw new PersonalAiError((e as Error)?.name==='TimeoutError'?504:502,'network');}
   finally{reader.releaseLock();}
   try{return JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw new PersonalAiError(502);}
 }
 export class PersonalAiError extends Error{
   status:number;
-  constructor(status:number){
-    super(status===429?'Your personal AI provider quota or capacity is exhausted. Check your own provider account.':status===401||status===403?'Your personal AI connection is invalid or revoked. Reconnect in Credentials.':status===402?'Your personal provider account cannot serve this request without credits. No paid fallback was attempted.':'Personal AI provider unavailable. Try again or reconnect your own account.');
-    this.status=status>=400&&status<=599?status:502;
+  reason:string;
+  constructor(status:number,reason='upstream'){
+    const safe=Number.isInteger(status)&&status>=400&&status<=599?status:502;
+    const message=reason==='invalid_json'?'OpenRouter returned incomplete or invalid JSON. Try a smaller workflow description.':
+      reason==='network'?(safe===504?'Personal AI request timed out. Retry with a shorter prompt.':'Cannot reach the personal AI provider. Check VPS DNS, outbound HTTPS and TLS.'):
+      safe===429?'Your personal AI provider quota or capacity is exhausted (HTTP 429).':
+      safe===401||safe===403?'Your personal AI connection is missing, invalid or revoked. Reconnect in Credentials.':
+      safe===402?'Your personal provider account cannot serve this request without credits. No paid fallback was attempted.':
+      safe===400?'Personal AI rejected the request (HTTP 400). Try a smaller workflow description.':
+      safe===404?'No compatible free AI endpoint is currently available (HTTP 404). Try again later.':
+      safe===503?'Personal AI provider is temporarily unavailable (HTTP 503).':
+      safe===504?'Personal AI provider timed out (HTTP 504).':
+      'Personal AI provider unavailable (HTTP '+safe+'). Try again or check your own account.';
+    super(message);this.name='PersonalAiError';this.status=safe;this.reason=reason;
   }
 }
 export async function finishPersonalAiOAuth(cookie:string,state:string,code:string,userId:string,sessionToken:string,now=Date.now()){
@@ -59,21 +72,36 @@ export function personalFreeCredential(credentials:Credential[]=[]):Credential|u
 }
 /** Free mode NEVER accepts a caller-selected paid model, endpoint, preset or provider key. */
 export function personalFreePayload(prompt:string,systemInstruction?:string,jsonMode=false){
-  return {model:PERSONAL_FREE_MODEL,messages:[...(systemInstruction?[{role:'system',content:systemInstruction}]:[]),{role:'user',content:prompt}],stream:false,max_tokens:2048,
+  return {model:PERSONAL_FREE_MODEL,messages:[...(systemInstruction?[{role:'system',content:systemInstruction}]:[]),{role:'user',content:prompt}],stream:false,max_tokens:jsonMode?4096:2048,
     provider:{allow_fallbacks:true,max_price:{prompt:0,completion:0,request:0,image:0,audio:0}},
     ...(jsonMode?{response_format:{type:'json_object'}}:{})};
 }
+function parseObject(text:string):string{
+ const clean=text.trim().replace(/^\x60\x60\x60(?:json)?\s*/i,'').replace(/\s*\x60\x60\x60$/,'');
+ try{const parsed=JSON.parse(clean);if(!parsed||typeof parsed!=='object'||Array.isArray(parsed))throw Error();return JSON.stringify(parsed);}
+ catch{throw new PersonalAiError(502,'invalid_json');}
+}
 export async function callPersonalFreeModel(apiKey:string,prompt:string,systemInstruction?:string,jsonMode=false){
   if(!/^sk-or-[A-Za-z0-9_-]{20,256}$/.test(apiKey))throw new PersonalAiError(401);
-  if(Buffer.byteLength(prompt+(systemInstruction||''))>262144)throw Error('AI prompt too large');
-  const result=await boundedProviderJson('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},body:JSON.stringify(personalFreePayload(prompt,systemInstruction,jsonMode))});
-  if(result.error)throw new PersonalAiError(Number(result.error.code)||502);
-  const text=result.choices?.[0]?.message?.content;
-  if(typeof text!=='string')throw new PersonalAiError(502);
-  const pt=Number(result.usage?.prompt_tokens)||0,ot=Number(result.usage?.completion_tokens)||0;
-  return {text,usage:{promptTokens:pt,outputTokens:ot,totalTokens:Number(result.usage?.total_tokens)||pt+ot}};
+  if(Buffer.byteLength(prompt+(systemInstruction||''))>262144)throw new PersonalAiError(400);
+  const attempt=async(structured:boolean)=>{
+    const payload=personalFreePayload(prompt,systemInstruction,structured);
+    if(jsonMode&&!structured){payload.max_tokens=4096;payload.messages.push({role:'user',content:'Return exactly one valid JSON object, no markdown or explanation.'});}
+    const result=await boundedProviderJson('https://openrouter.ai/api/v1/chat/completions',{method:'POST',headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},body:JSON.stringify(payload)},1048576,45000);
+    if(result.error)throw new PersonalAiError(Number(result.error.code)||502);
+    const choice=result.choices?.[0];
+    const text=choice?.message?.content;
+    if(typeof text!=='string'||!text.trim())throw new PersonalAiError(502,jsonMode?'invalid_json':'upstream');
+    const pt=Number(result.usage?.prompt_tokens)||0,ot=Number(result.usage?.completion_tokens)||0;
+    if(jsonMode && choice.finish_reason==='length')throw new PersonalAiError(502,'invalid_json');
+    return {text:jsonMode?parseObject(text):text,usage:{promptTokens:pt,outputTokens:ot,totalTokens:Number(result.usage?.total_tokens)||pt+ot}};
+  };
+  // Some free providers reject response_format. Retry only a rejected 400/404
+  // using text JSON on the identical personal key and free-only price constraints.
+  // No retries on successful/truncated responses, auth, payment, quota, or network errors.
+  try{return await attempt(jsonMode);}
+  catch(e){if(jsonMode&&e instanceof PersonalAiError&&e.reason==='upstream'&&(e.status===400||e.status===404))return attempt(false);throw e;}
 }
-
 export const DIRECT_AI_ENDPOINTS:Readonly<Record<string,string>>=Object.freeze({
  openai:'https://api.openai.com/v1/chat/completions',deepseek:'https://api.deepseek.com/chat/completions',
  xai:'https://api.x.ai/v1/chat/completions',groq:'https://api.groq.com/openai/v1/chat/completions',

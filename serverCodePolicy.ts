@@ -2,6 +2,7 @@ import { hasSqlConfig } from './src/db/index.ts';
 import { acquireCodeLease, releaseCodeLease, getPlanCodeAccess, getCodeUsage, memberExecutionConfigured } from './serverCodeRuntime.ts';
 import { runnerConfigured, executeTrustedCode } from './serverRunner.ts';
 import { executePaidCode } from './serverPaidRunner.ts';
+import {localSandboxConfigured,executeLocalSandbox} from './serverLocalSandbox.ts';
 import { isInvoiceBalanceRecipe, calculateInvoiceBalance } from './serverInvoiceRecipe.ts';
 
 type Actor = { id: string; role: string; status: string };
@@ -22,7 +23,7 @@ export function codePermission(actor: Actor | null | undefined, settings: Settin
     if (!['member','admin'].includes(actor.role)||!granted)
       return deny('An active account with a valid daily JavaScript quota is required.');
     if (!(manual && invoiceRecipe) && !memberExecutionConfigured())
-      return deny('Dedicated JavaScript Runner is not configured. The built-in Invoice Aging Report manual test is available within your plan quota.',503);
+      return deny('Dedicated JavaScript Runner is not configured and no approved local sandbox is available. The built-in Invoice Aging Report manual test is available within your plan quota.',503);
   }
   return { allowed: true, reason: '', status: 200 };
 }
@@ -74,7 +75,7 @@ export async function executeWorkspaceCode(actor: Actor, settings: Settings, cod
   if (hasSqlConfig()) {
     const token = await acquireCodeLease(actor.id, memberExecutionConfigured() || invoiceRecipe, actor.role==='super_admin', invoiceRecipe);
     if (!token) throw new CodeRateLimitError();
-    try { signal?.throwIfAborted(); return invoiceRecipe ? calculateInvoiceBalance(items) : await (actor.role==='super_admin'?executeTrustedCode(code,items,signal):executePaidCode(code,items,signal)); }
+    try { signal?.throwIfAborted(); return invoiceRecipe ? calculateInvoiceBalance(items) : await (actor.role==='super_admin'?executeTrustedCode(code,items,signal):localSandboxConfigured()?executeLocalSandbox(code,items,signal):executePaidCode(code,items,signal)); }
     finally { await releaseCodeLease(actor.id, token).catch(()=>{}); }
   }
   if (process.env.NODE_ENV === 'production' || actor.role !== 'super_admin') throw new Error('PostgreSQL runtime required.');

@@ -61,8 +61,16 @@ write_app_env(){
 activate_env(){ install -m 600 "$1" "$ROOT/.env.runtime-new" && /bin/mv -f "$ROOT/.env.runtime-new" "$ENV_FILE" && cmp -s "$1" "$ENV_FILE"; }
 create_app(){
   local image="$1"
+  local -a sandbox_args=()
+  if [[ "$(env_value A2U_LOCAL_SANDBOX_ENABLED "$ENV_FILE")" == true && "$(env_value A2U_LOCAL_SANDBOX_APPROVED "$ENV_FILE")" == true ]]; then
+    local dir="$ROOT/sandbox-runtime"
+    [[ -d "$dir/socket" && ! -L "$dir/socket" && -f "$dir/runner.env" && ! -L "$dir/runner.env" ]] || die "Sandbox deployment missing"
+    [[ "$(stat -c '%a:%u' "$dir/runner.env")" == 600:0 ]] || die "Sandbox token file not private"
+    is_running a2u-local-sandbox || die "Local sandbox not running"
+    sandbox_args=(--env-file "$dir/runner.env" -v "$dir/socket:/run/a2u-sandbox:ro,z")
+  fi
   podman run -d --pull=never --name a2u-app --requires=a2u-postgres --network a2u-net --network-alias a2u-app --restart=unless-stopped \
-    --env-file "$ENV_FILE" --env NODE_ENV=production --env PORT=3100 --env NODE_OPTIONS=--max-old-space-size=768 \
+    --env-file "$ENV_FILE" "${sandbox_args[@]}" --env NODE_ENV=production --env PORT=3100 --env NODE_OPTIONS=--max-old-space-size=768 \
     --env A2U_STRICT_SECURITY_HEADERS=true --env A2U_DISABLE_INLINE_SCHEDULER=true --env A2U_DISABLE_INLINE_WORKER=true \
     --env A2U_REQUIRE_POSTGRES=true --env A2U_ENABLE_LIVE_PAYMENT_AUTOMATION=false \
     --cap-drop ALL --security-opt no-new-privileges --pids-limit 128 \
@@ -70,4 +78,5 @@ create_app(){
     --health-cmd 'wget -qO- http://127.0.0.1:3100/api/ready >/dev/null 2>&1 || exit 1' \
     --health-interval 20s --health-timeout 5s --health-retries 4 --health-start-period 25s "$image" >/dev/null
 }
-verify_app(){ wait_for 45 api_ready || return 1; if runner_enabled; then wait_for 10 runner_integration || return 1; fi; }
+local_sandbox_ready(){ podman exec a2u-app node --experimental-transform-types --input-type=module -e 'import {localSandboxHealthy} from "./serverLocalSandbox.ts"; if(!await localSandboxHealthy())process.exit(1)'; }
+verify_app(){ wait_for 45 api_ready || return 1; if runner_enabled; then wait_for 10 runner_integration || return 1; fi; if [[ "$(env_value A2U_LOCAL_SANDBOX_ENABLED "$ENV_FILE")" == true && "$(env_value A2U_LOCAL_SANDBOX_APPROVED "$ENV_FILE")" == true ]]; then wait_for 10 local_sandbox_ready || return 1; fi; }

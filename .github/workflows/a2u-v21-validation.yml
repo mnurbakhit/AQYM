@@ -1,7 +1,7 @@
-name: A2U v2.4.3 plan JS runtime validation
+name: A2U v2.4.4 secure sandbox and AI validation
 on:
   push:
-    branches: [feature/a2u-v24-paid-js-runtime, feature/a2u-v241-workflow-execution-fix, feature/a2u-v242-personal-ai, feature/a2u-v243-plan-js-runtime]
+    branches: [feature/a2u-v24-paid-js-runtime, feature/a2u-v241-workflow-execution-fix, feature/a2u-v242-personal-ai, feature/a2u-v243-plan-js-runtime, feature/a2u-v244-secure-sandbox]
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,7 +17,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
       - run: node --experimental-transform-types --test tests/runner-bridge.test.mjs tests/workspace-identity.test.mjs tests/code-policy.test.mjs tests/paid-code-entitlement.test.mjs tests/paid-payment-events.test.mjs tests/invoice-recipe.test.mjs tests/free-recipe-quota.test.mjs tests/personal-ai.test.mjs tests/plan-code-quota.test.mjs
-      - run: for f in deploy/scripts/*.sh deploy/runtime/*.sh; do bash -n "$f"; done
+      - run: for f in deploy/scripts/*.sh deploy/runtime/*.sh deploy/local-sandbox/*.sh; do bash -n "$f"; done
       - run: bash tests/runtime-shell.test.sh
       - run: node --check execution-runner/server.mjs && node --check execution-runner/execute.mjs
   wasm:
@@ -168,3 +168,71 @@ jobs:
         run: |
           sudo git config --global --add safe.directory "$PWD"
           sudo env GITHUB_ACTIONS=true A2U_PODMAN_TEST=disposable A2U_TEST_SOURCE_SCHEMA=${{ matrix.source_schema }} bash tests/runtime-podman.integration.sh
+
+  local-sandbox:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: a2u_test
+          POSTGRES_USER: a2u_test
+          POSTGRES_PASSWORD: disposable_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U a2u_test -d a2u_test"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://a2u_test:disposable_test_password@127.0.0.1:5432/a2u_test
+      A2U_TEST_DATABASE: disposable
+      A2U_DISABLE_INLINE_SCHEDULER: 'true'
+      A2U_DISABLE_INLINE_WORKER: 'true'
+      A2U_REQUIRE_POSTGRES: 'true'
+      A2U_ENCRYPTION_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+      SESSION_SECRET: 'test-only-secret-never-use-in-production-0123456789'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: python3 tests/local-sandbox-network.test.py
+      - name: Build from restrictive deployment checkout
+        run: |
+          set -euo pipefail
+          d=$(mktemp -d)
+          trap 'rm -rf "$d"' EXIT
+          (umask 077; cp local-sandbox/Containerfile local-sandbox/broker.py local-sandbox/worker.c "$d/")
+          chmod 0600 "$d/broker.py" "$d/worker.c"
+          test "$(stat -c %a "$d/broker.py")" = 600
+          docker build -f "$d/Containerfile" -t a2u-local-sandbox-ci "$d"
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 1001:1001 --entrypoint /bin/sh a2u-local-sandbox-ci -ec 'test -r /runner/broker.py && test -x /runner/worker && test ! -w /runner/broker.py && test ! -w /runner/worker'
+      - name: Real isolated worker, kernel and Unix socket tests
+        run: |
+          set -euo pipefail
+          d=/run/a2u-sandbox
+          test ! -e "$d"
+          trap 'docker rm -f a2u-local-sandbox-ci >/dev/null 2>&1 || true; sudo rm -rf "$d"' EXIT
+          sudo install -d -o 1001 -g 1001 -m 700 "$d"
+          token=disposable-local-sandbox-token-ci-only-0123456789
+          docker run -d --name a2u-local-sandbox-ci --network none --ipc private --user 1001:1001 --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 16 --cpus 1 --ulimit core=0:0 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m -e A2U_LOCAL_SANDBOX_TOKEN="$token" -v "$d:/socket:rw" a2u-local-sandbox-ci
+          if ! sudo python3 tests/local-sandbox-smoke.py "$d/runner.sock" "$token"; then docker logs a2u-local-sandbox-ci; exit 1; fi
+          pid=$(docker inspect --format '{{.State.Pid}}' a2u-local-sandbox-ci)
+          test "$(docker inspect --format '{{.HostConfig.NetworkMode}}' a2u-local-sandbox-ci)" = none
+          test "$(sudo readlink /proc/1/ns/net)" != "$(sudo readlink "/proc/$pid/ns/net")"
+          # A real container with a normal bridge interface must fail before serving.
+          if docker run --rm --network bridge --ipc private --user 1001:1001 --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 16 --cpus 1 --ulimit core=0:0 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m -e A2U_LOCAL_SANDBOX_TOKEN="$token" a2u-local-sandbox-ci; then
+            echo 'Sandbox unexpectedly accepted network bridge'; exit 1
+          fi
+          A2U_LOCAL_SANDBOX_ENABLED=true A2U_LOCAL_SANDBOX_APPROVED=true A2U_LOCAL_SANDBOX_TOKEN="$token" node --experimental-transform-types --test tests/local-sandbox-postgres.integration.test.ts
+          # A real app-to-broker HTTP request must fail if isolation approval is removed.
+          docker stop a2u-local-sandbox-ci >/dev/null
+          docker logs a2u-local-sandbox-ci
+          # Missing CPU quota must refuse startup before serving any user code.
+          if docker run --rm --network none --ipc private --user 1001:1001 --read-only --cap-drop ALL --security-opt no-new-privileges --pids-limit 16 --ulimit core=0:0 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m -e A2U_LOCAL_SANDBOX_TOKEN="$token" a2u-local-sandbox-ci; then
+            echo 'Sandbox unexpectedly accepted unbounded CPU'; exit 1
+          fi

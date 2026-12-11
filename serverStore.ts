@@ -3,7 +3,7 @@ import { instantiateWorkflow } from './src/utils/workflowIdentity.ts';
 import { loadServerEnvironment } from './serverEnvironment.ts';
 import { runnerConfigured } from './serverRunner.ts';
 import { executeWorkspaceCode } from './serverCodePolicy.ts';
-import {runFreeTierAiWithFallback} from './serverFreeAiPool.ts';
+import {runFreeTierAiWithFallback,getFreeAiPoolSnapshot,FreeAiPoolExhaustedError} from './serverFreeAiPool.ts';
 import {personalFreeCredential,credentialMatchesProvider,callPersonalDirectModel,PersonalAiError} from './serverPersonalAi.ts';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -1568,7 +1568,11 @@ export async function runPersonalAiRequest(userId:string,req:PersonalAiRequest){
    const owned=credential?[credential]:ws.credentials;
    if(!personalFreeCredential(owned))throw new PersonalAiError(401);
    const quota=await checkAiQuota(userId);
-   const result=await runAccountAiRequest(userId,()=>runFreeTierAiWithFallback({userId,prompt:req.prompt,systemInstruction:req.systemInstruction,responseMimeType:req.jsonMode?'application/json':'text/plain',planQuotaAllowed:quota.allowed,userCredentials:owned}),r=>r.usage.totalTokens);
+   // Reject known exhausted/missing account routes before reserving another attempt.
+   if(!quota.allowed)throw new AccountAiQuotaError(quota.reason);
+   const initial=getFreeAiPoolSnapshot(userId,true,owned);
+   if(initial.allExhausted)throw new FreeAiPoolExhaustedError('Your personal free AI route is cooling down or has reached its local cap.',initial);
+   const result=await runAccountAiRequest(userId,()=>runFreeTierAiWithFallback({userId,prompt:req.prompt,systemInstruction:req.systemInstruction,responseMimeType:req.jsonMode?'application/json':'text/plain',planQuotaAllowed:true,userCredentials:owned}),r=>r.usage.totalTokens);
    return result;
  }
  if(!credential)throw new PersonalAiError(401);

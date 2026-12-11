@@ -46,6 +46,9 @@ echo "Building reviewed candidate (private log: $backup/build.log)"
 podman build -f "$build/deploy/Containerfile" -t "$newimage" "$build" > "$backup/build.log" 2>&1
 write_app_env "$backup/previous.env" "$backup/candidate.env" "$newtag" "$candidate"
 write_app_env "$backup/previous.env" "$backup/rollback.env" "$oldtag" "$oldsha"
+# Prior images may not support the local sandbox. Fail closed on rollback.
+sed -i -E '/^A2U_LOCAL_SANDBOX_(ENABLED|APPROVED)=/d' "$backup/rollback.env"
+printf '\nA2U_LOCAL_SANDBOX_ENABLED=false\nA2U_LOCAL_SANDBOX_APPROVED=false\n' >> "$backup/rollback.env"
 # EXIT handles explicit validation failures as well as command errors.
 changed=false
 success=false

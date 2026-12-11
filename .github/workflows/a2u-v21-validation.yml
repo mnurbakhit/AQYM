@@ -16,7 +16,7 @@ jobs:
           node-version: '24'
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
-      - run: node --experimental-transform-types --test tests/runner-bridge.test.mjs tests/workspace-identity.test.mjs tests/code-policy.test.mjs tests/paid-code-entitlement.test.mjs tests/paid-payment-events.test.mjs tests/invoice-recipe.test.mjs tests/free-recipe-quota.test.mjs tests/personal-ai.test.mjs tests/plan-code-quota.test.mjs tests/canvas-navigation.test.mjs tests/editor-history.test.mjs tests/execution-history.test.mjs
+      - run: node --experimental-transform-types --test tests/runner-bridge.test.mjs tests/workspace-identity.test.mjs tests/code-policy.test.mjs tests/paid-code-entitlement.test.mjs tests/paid-payment-events.test.mjs tests/invoice-recipe.test.mjs tests/free-recipe-quota.test.mjs tests/personal-ai.test.mjs tests/plan-code-quota.test.mjs tests/canvas-navigation.test.mjs tests/editor-history.test.mjs tests/execution-history.test.mjs tests/runtime-heartbeat.test.mjs
       - run: for f in deploy/scripts/*.sh deploy/runtime/*.sh deploy/local-sandbox/*.sh; do bash -n "$f"; done
       - run: bash -n tests/runtime-podman.integration.sh && bash tests/runtime-shell.test.sh
       - run: node --check execution-runner/server.mjs && node --check execution-runner/execute.mjs

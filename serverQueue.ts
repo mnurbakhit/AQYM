@@ -223,7 +223,8 @@ export async function failExecutionJob(jobId: string, workerId: string, fencingT
 
 export async function claimDueSchedules(
   workerId: string,
-  limit = 20
+  limit = 20,
+  admission?: (userId:string) => Promise<{allowed:boolean;minIntervalMs:number}>
 ): Promise<ClaimedSchedule[]> {
   if (!hasSqlConfig()) return [];
   await ensureMigrationsApplied();
@@ -268,7 +269,17 @@ export async function claimDueSchedules(
     for (const row of dueRes.rows) {
       const outstanding = await client.query(`SELECT 1 FROM a2u_execution_jobs WHERE workspace_user_id=$1 AND workflow_id=$2 AND mode='schedule' AND status IN ('queued','running') LIMIT 1`, [row.workspace_user_id,row.workflow_id]);
       if (outstanding.rowCount) continue;
-      const intervalMs = Math.max(10_000, Number(row.interval_ms || 60_000));
+      const policy = admission ? await admission(row.workspace_user_id) : {allowed:true,minIntervalMs:10000};
+      const intervalMs = Math.max(10_000, Number(row.interval_ms || 60_000), policy.minIntervalMs);
+      if (!policy.allowed) {
+        await client.query("UPDATE a2u_schedules SET next_run_at=NOW()+($2*INTERVAL '1 millisecond') WHERE id=$1",[row.id,Math.max(intervalMs,60000)]);
+        continue;
+      }
+      const eligible = await client.query("SELECT 1 FROM a2u_schedules WHERE id=$1 AND (last_run_at IS NULL OR last_run_at+($2*INTERVAL '1 millisecond')<=NOW())",[row.id,intervalMs]);
+      if (!eligible.rowCount) {
+        await client.query("UPDATE a2u_schedules SET next_run_at=last_run_at+($2*INTERVAL '1 millisecond') WHERE id=$1",[row.id,intervalMs]);
+        continue;
+      }
       const scheduledAtMs = new Date(row.next_run_at).getTime();
       const windowSlot = Math.floor(scheduledAtMs / intervalMs);
       const idempotencyKey = `sched:${row.id}:${windowSlot}`;

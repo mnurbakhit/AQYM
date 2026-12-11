@@ -3,7 +3,7 @@ import { AlertCircle, CheckCircle2, Clock, Play, Sparkles, Trash2 } from 'lucide
 import { ExecutionRecord } from '../types/workflow';
 import { DataPaneViewer } from './DataPaneViewer';
 import {ExecutionQueuePanel} from './ExecutionQueuePanel';
-import {newestExecutions,executionTimestamp} from '../utils/executionHistory';
+import {newestExecutions,executionTimestamp,laterSuccessfulNodeRun,isJavaScriptRuntimePolicyError} from '../utils/executionHistory';
 
 interface ExecutionsViewProps {
   executions: ExecutionRecord[];
@@ -55,6 +55,12 @@ export const ExecutionsView: React.FC<ExecutionsViewProps> = ({
     if (!activeNodeResult) return [];
     return selectedHandle&&activeNodeResult.outputByHandle[selectedHandle] ? activeNodeResult.outputByHandle[selectedHandle] : Object.values(activeNodeResult.outputByHandle).flat();
   }, [activeNodeResult,selectedHandle]);
+  const laterSuccess=useMemo(()=>selectedExec&&activeNodeResult?.status==='error'?laterSuccessfulNodeRun(scoped,selectedExec,activeNodeResult.nodeId):undefined,[scoped,selectedExec,activeNodeResult]);
+  const runtimePolicyError=isJavaScriptRuntimePolicyError(activeNodeResult?.error);
+  const showLaterSuccess=()=>{
+    if(!laterSuccess||!activeNodeResult)return;
+    setFailedOnly(false);setSelectedExecId(laterSuccess.id);setSelectedNodeId(activeNodeResult.nodeId);setSelectedHandle(null);
+  };
   const steps=selectedExec?.executionOrder.filter(id=>selectedExec.nodeResults[id])??[];
   const stepIndex=activeNodeResult?steps.indexOf(activeNodeResult.nodeId):-1;
   const moveStep=(offset:number)=>{const id=steps[stepIndex+offset];if(id){setSelectedNodeId(id);setSelectedHandle(null);}};
@@ -236,10 +242,17 @@ export const ExecutionsView: React.FC<ExecutionsViewProps> = ({
             {activeNodeResult&&Object.keys(activeNodeResult.outputByHandle).length>1&&<label className="px-4 py-2 text-xs flex items-center gap-2">Output handle<select aria-label="Output handle" value={selectedHandle&&activeNodeResult.outputByHandle[selectedHandle]?selectedHandle:''} onChange={e=>setSelectedHandle(e.target.value||null)} className="rounded border p-1 bg-transparent"><option value="">All handles</option>{Object.keys(activeNodeResult.outputByHandle).map(h=><option key={h} value={h}>{h} ({activeNodeResult.outputByHandle[h].length})</option>)}</select></label>}
             {activeNodeResult?.error ? (
               <div className="p-4 space-y-3">
-                <div className="p-3.5 rounded-lg border border-red-500/40 bg-red-500/10 text-xs font-mono text-red-600 dark:text-red-400 break-words">
-                  {activeNodeResult.error}
+                <div data-testid="recorded-execution-error" className="p-3.5 rounded-lg border border-red-500/40 bg-red-500/10 text-xs text-red-600 dark:text-red-400 break-words">
+                  <p className="font-semibold mb-1">Recorded error · {executionTimestamp(selectedExec?.startedAt??'')}</p>
+                  <p className="font-mono">{activeNodeResult.error}</p>
                 </div>
-                {selectedExec && onFixExecutionError && (
+                {laterSuccess&&<div data-testid="later-success-notice" className="rounded-lg border border-slate-200 dark:border-[#262D3D] p-3 text-xs">
+                  <p className="font-medium text-emerald-600 dark:text-emerald-400">This node succeeded in a later recorded run.</p>
+                  <p className="mt-1 text-slate-500">{executionTimestamp(laterSuccess.startedAt)} · {laterSuccess.mode}. This does not certify current runner health.</p>
+                  <button type="button" onClick={showLaterSuccess} className="mt-2 border rounded px-2 py-1">View later successful run</button>
+                </div>}
+                {runtimePolicyError&&<p className="text-xs text-slate-500">This is a recorded server permission or runner configuration error, not necessarily a JavaScript source error. Check the latest run and current runtime settings before editing code.</p>}
+                {selectedExec && onFixExecutionError && !runtimePolicyError && !laterSuccess && (
                   <button
                     onClick={() =>
                       onFixExecutionError(selectedExec.workflowId, activeNodeResult.nodeId)

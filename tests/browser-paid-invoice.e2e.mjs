@@ -39,9 +39,12 @@ try{
   await page.locator('[data-testid="canvas-node"][data-node-type="code"]').first().dblclick();
   const plain=page.getByRole('textbox',{name:'JavaScript source'});
   const original=await plain.inputValue();
-  await page.getByRole('button',{name:'Open Monaco',exact:true}).click();
+  const editorMode=page.getByRole('combobox',{name:'JavaScript editor mode'});
+  assert.equal(await editorMode.inputValue(),'default');
+  assert.equal(await page.getByTestId('monaco-js-editor').count(),0);
+  await editorMode.selectOption('monaco');
   await page.getByTestId('monaco-js-editor').locator('.monaco-editor').waitFor({timeout:20000});
-  await page.getByRole('button',{name:'Plain editor',exact:true}).click();
+  await editorMode.selectOption('default');
   assert.equal(await plain.inputValue(),original);
   await page.getByRole('button',{name:'Close inspector'}).click();
   console.log('Browser editor search, graph copy/paste, undo/redo, local Monaco load and code retention: PASS');

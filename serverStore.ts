@@ -4562,7 +4562,12 @@ export async function processQueuedExecutionJob(
     if (!await extendJobLease(job.id, workerId, job.fencingToken, 90)) return { status: 'failed' };
     const workflow = (await repoGetWorkflowForUser(job.workspaceUserId, job.workflowId)) as ServerWorkflow | null;
     const owner = await getStoredUserById(job.workspaceUserId);
-    if (!workflow || !workflow.active || !owner || isSuspended(owner)) throw new Error('Workflow unavailable');
+    if (!workflow || !workflow.active || !owner || owner.status !== 'active') throw new Error('Workflow unavailable');
+    if (job.mode === 'schedule') {
+      const settings = await getPlatformSettings();
+      if (settings.maintenanceMode || !settings.realtimeSchedulerEnabled) throw new Error('Scheduled execution disabled.');
+      if (!job.triggerNodeId || !workflow.nodes.some(n => n.id === job.triggerNodeId && n.type === 'schedule' && !n.disabled)) throw new Error('Scheduled trigger unavailable.');
+    }
     if (process.env.A2U_BACKGROUND_TRUSTED_ONLY === 'true' && owner.role !== 'super_admin') throw new Error('Background execution is restricted to Super Admin in trusted staging.');
     controller.signal.throwIfAborted();
     // Do not race a detached execution promise against a timeout. Cancellation is

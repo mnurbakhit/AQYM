@@ -51,3 +51,13 @@ test('denial reason distinguishes missing plan, runner and global disable',()=>{
  assert.equal(codePermission(member,settings,true,false,true).allowed,false);
  assert.equal(codePermission(member,{...settings,codeNodeEnabled:false},true,true,true).allowed,false);
 });
+
+test('scheduled fixed recipe authorization does not relax custom code or manual policy',()=>{
+ configure();process.env.A2U_PAID_JS_ENABLED='false';
+ assert.equal(codePermission(member,settings,false,true,true,true).allowed,true);
+ assert.equal(codePermission(member,settings,false,true,false,true).allowed,false);
+ assert.equal(codePermission(member,settings,false,false,true,true).allowed,false);
+ assert.equal(codePermission(member,{...settings,maintenanceMode:true},false,true,true,true).allowed,false);
+ assert.equal(codePermission(member,{...settings,codeNodeEnabled:false},false,true,true,true).allowed,false);
+ assert.equal(codePermission(member,{...settings,manualRunsEnabled:false},true,true,true,true).allowed,false);
+});

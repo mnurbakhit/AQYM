@@ -35,5 +35,11 @@ test('maintenance blocks dispatch; independent scheduler and worker persist one 
   assert.equal(rows.rowCount,1);assert.equal(rows.rows[0].status,'completed');
   const record=await pool.query('SELECT status,workspace_user_id FROM a2u_executions WHERE id=$1',[rows.rows[0].execution_id]);
   assert.equal(record.rows[0].status,'success');assert.equal(record.rows[0].workspace_user_id,r.user.id);
+  // Free plan must not enqueue again immediately even if the stored interval is 15s.
+  await pool.query("UPDATE a2u_schedules SET interval_ms=15000,next_run_at=NOW() WHERE workflow_id=$1",[id]);
+  assert.equal(await runSchedulerTickNow(()=>null,'ci-plan-floor'),0);
+  const floor=await pool.query('SELECT EXTRACT(EPOCH FROM (next_run_at-last_run_at))::int AS seconds FROM a2u_schedules WHERE workflow_id=$1',[id]);
+  assert.ok(floor.rows[0].seconds>=300);
+
  }finally{await closePool()}
 });

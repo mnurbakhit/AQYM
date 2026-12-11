@@ -30,6 +30,7 @@ import {
   WorkflowNode,
 } from '../types/workflow';
 import { getCategoryAccent, NodeIcon } from './NodeIcon';
+import {minimapBounds,centerCanvas,canvasViewport,findCanvasNodes} from '../utils/canvasNavigation';
 
 interface WorkflowCanvasProps {
   workflow: Workflow;
@@ -153,6 +154,16 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
 
   const [pan, setPan] = useState({ x: 60, y: 80 });
   const [zoom, setZoom] = useState(1);
+  const [nodeQuery,setNodeQuery]=useState('');
+  const [showMinimap,setShowMinimap]=useState(true);
+  const [viewport,setViewport]=useState({width:0,height:0});
+  useEffect(()=>{
+    const el=containerRef.current;if(!el)return;
+    const measure=()=>setViewport({width:el.clientWidth,height:el.clientHeight});
+    measure();const observer=new ResizeObserver(measure);observer.observe(el);
+    return ()=>observer.disconnect();
+  },[]);
+  useEffect(()=>setNodeQuery(''),[workflow.id]);
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
   const [interactionMode, setInteractionMode] = useState<'pan' | 'select'>('pan');
 
@@ -536,6 +547,19 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
   const dotStep = 22 * zoom;
 
   const selectedIdsList = Array.from(activeSelectedSet);
+  const searchResults=useMemo(()=>findCanvasNodes(workflow.nodes,nodeQuery),[workflow.nodes,nodeQuery]);
+  const miniBounds=useMemo(()=>minimapBounds([
+    ...workflow.nodes.map(n=>({x:n.position.x,y:n.position.y,width:n.type==='sticky_note'?Number(n.parameters.width||260):NODE_WIDTH,height:n.type==='sticky_note'?Number(n.parameters.height||130):NODE_HEIGHT})),
+    ...(workflow.groups??[]).map(g=>({x:g.position.x,y:g.position.y,width:g.size.width,height:g.size.height}))
+  ]),[workflow.nodes,workflow.groups]);
+  const viewRect=canvasViewport(pan,viewport,zoom);
+  const focusNode=(node:WorkflowNode)=>{
+    setMultiSelectedIds([]);setSelectedGroupId(null);onSelectNode(node.id);
+    const w=node.type==='sticky_note'?Number(node.parameters.width||260):NODE_WIDTH;
+    const h=node.type==='sticky_note'?Number(node.parameters.height||130):NODE_HEIGHT;
+    setPan(centerCanvas({x:node.position.x+w/2,y:node.position.y+h/2},viewport,zoom));
+    setNodeQuery('');
+  };
 
   return (
     <div
@@ -595,6 +619,16 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
         backgroundPosition: `${pan.x}px ${pan.y}px`,
       }}
     >
+      {/* Local node search: does not change workflow content or request server data. */}
+      <div className="absolute left-4 top-4 z-30 w-52 max-w-[40%]" onMouseDown={e=>e.stopPropagation()} onWheel={e=>e.stopPropagation()}>
+        <input aria-label="Find workflow node" placeholder="Find node…" value={nodeQuery}
+          onChange={e=>setNodeQuery(e.target.value)}
+          onKeyDown={e=>{if(e.key==='Escape')setNodeQuery('');if(e.key==='Enter'&&searchResults[0])focusNode(searchResults[0]);}}
+          className="w-full rounded-lg border border-slate-200 dark:border-[#2B3345] bg-white dark:bg-[#171C27] px-3 py-2 text-xs shadow-sm"/>
+        {nodeQuery.trim()&&<div className="mt-1 rounded-lg border border-slate-200 dark:border-[#2B3345] bg-white dark:bg-[#171C27] shadow-lg max-h-56 overflow-auto">
+          {searchResults.length===0?<p className="p-3 text-xs text-slate-500">No matching nodes</p>:searchResults.map(n=><button key={n.id} type="button" onClick={()=>focusNode(n)} className="block w-full px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-xs"><span className="block truncate font-medium">{n.name}</span><span className="text-slate-500">{n.type}</span></button>)}
+        </div>}
+      </div>
       {/* Multi-Select Floating Action Bar */}
       {selectedIdsList.length > 1 && (
         <div
@@ -1365,10 +1399,15 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
         </button>
       </div>
 
-      {/* Bottom-Right Compact SVG Minimap */}
-      {standardNodes.length > 0 && (
-        <div className="hidden md:block absolute bottom-4 right-4 z-20 w-44 h-28 rounded-lg bg-white/90 dark:bg-[#141821]/90 border border-slate-200 dark:border-[#262D3D] p-1.5 pointer-events-none">
-          <svg viewBox="0 0 1600 800" className="w-full h-full">
+      {/* Interactive minimap; world coordinates include negative and distant nodes. */}
+      <div className="hidden md:block absolute bottom-4 right-4 z-20" onMouseDown={e=>e.stopPropagation()} onWheel={e=>e.stopPropagation()}>
+        <div className="flex justify-end mb-1"><button type="button" aria-expanded={showMinimap} onClick={()=>setShowMinimap(v=>!v)} className="rounded border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] px-2 py-1 text-xs">{showMinimap?'Hide map':'Show map'}</button></div>
+      {showMinimap && (workflow.nodes.length>0 || groups.length>0) && (
+        <div className="w-52 h-32 rounded-lg bg-white/90 dark:bg-[#141821]/90 border border-slate-200 dark:border-[#262D3D] p-1.5">
+          <svg aria-label="Workflow minimap. Click to navigate or use arrow keys." role="group" tabIndex={0}
+            viewBox={`${miniBounds.x} ${miniBounds.y} ${miniBounds.width} ${miniBounds.height}`} className="w-full h-full cursor-crosshair"
+            onClick={e=>{const svg=e.currentTarget;const matrix=svg.getScreenCTM();if(!matrix)return;const p=svg.createSVGPoint();p.x=e.clientX;p.y=e.clientY;const world=p.matrixTransform(matrix.inverse());setPan(centerCanvas(world,viewport,zoom));}}
+            onKeyDown={e=>{const delta:Record<string,[number,number]>={ArrowLeft:[80,0],ArrowRight:[-80,0],ArrowUp:[0,80],ArrowDown:[0,-80]};const d=delta[e.key];if(d){e.preventDefault();setPan(p=>({x:p.x+d[0],y:p.y+d[1]}));}}}>
             {groups.map((g) => (
               <rect
                 key={`mini_g_${g.id}`}
@@ -1401,13 +1440,13 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                 />
               );
             })}
-            {standardNodes.map((n) => (
+            {workflow.nodes.map((n) => (
               <rect
                 key={`mini_n_${n.id}`}
                 x={n.position.x}
                 y={n.position.y}
-                width={NODE_WIDTH}
-                height={NODE_HEIGHT}
+                width={n.type==='sticky_note'?Number(n.parameters.width||260):NODE_WIDTH}
+                height={n.type==='sticky_note'?Number(n.parameters.height||130):NODE_HEIGHT}
                 rx={18}
                 fill={
                   activeSelectedSet.has(n.id)
@@ -1418,9 +1457,11 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                 }
               />
             ))}
+            <rect x={viewRect.x} y={viewRect.y} width={viewRect.width} height={viewRect.height} fill="#EA4B2B" fillOpacity={0.05} stroke="#EA4B2B" strokeWidth={1.5} vectorEffect="non-scaling-stroke" pointerEvents="none"/>
           </svg>
         </div>
       )}
+      </div>
 
       {/* RIGHT-CLICK CONTEXT MENU */}
       {contextMenu && (

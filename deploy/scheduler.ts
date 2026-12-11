@@ -6,6 +6,7 @@
  */
 import 'dotenv/config';
 import crypto from 'node:crypto';
+import {writeRuntimePulse} from '../serverRuntimeHeartbeat.ts';
 import { GoogleGenAI } from '@google/genai';
 import {
   flushPersistenceStore,
@@ -50,10 +51,12 @@ async function runLoop() {
     try {
       activeTickPromise = runSchedulerTickNow(getGeminiClient, SCHEDULER_ID);
       const enqueued = await activeTickPromise;
+      await writeRuntimePulse('scheduler','ok');
       if (enqueued > 0) {
         log('INFO', 'Enqueued scheduled workflow jobs', { enqueued });
       }
     } catch (err) {
+      await writeRuntimePulse('scheduler','error').catch(()=>{});
       log('ERROR', 'Scheduler tick failed', {
         error: err instanceof Error ? err.message : String(err),
       });

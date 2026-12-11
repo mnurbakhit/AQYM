@@ -34,6 +34,7 @@ podman exec a2u-postgres psql -X -U a2u_db_admin -d a2u -Atqc "$query" > "$work/
 echo 'BACKUP_PHASE sandbox_credential'
 # Include only the dedicated root-private sandbox token file; never archive live sockets.
 if [[ -e "$ROOT/sandbox-runtime/runner.env" ]]; then
+  stat -c 'Sandbox backup credential: mode=%a uid=%u type=%F' "$ROOT/sandbox-runtime/runner.env"
   [[ -f "$ROOT/sandbox-runtime/runner.env" && ! -L "$ROOT/sandbox-runtime/runner.env" && "$(stat -c '%a:%u' "$ROOT/sandbox-runtime/runner.env")" == 600:0 ]] || die "Sandbox credential file not private"
   install -m 600 "$ROOT/sandbox-runtime/runner.env" "$work/sandbox.env.backup"
 fi

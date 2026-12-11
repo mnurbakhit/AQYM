@@ -110,13 +110,18 @@ if [[ "$source_schema" == 7 ]]; then
   podman build -f local-sandbox/Containerfile -t localhost/a2u-local-sandbox:ci local-sandbox > "$work/local-build.log" 2>&1
   install -d -m 700 "$ROOT/sandbox-runtime"
   install -d -m 700 -o 1001 -g 1001 "$ROOT/sandbox-runtime/socket"
+  install -m 600 -o 0 -g 0 /dev/null "$ROOT/sandbox-runtime/runner.env"
   printf 'A2U_LOCAL_SANDBOX_TOKEN=%s\n' "$(openssl rand -hex 32)" > "$ROOT/sandbox-runtime/runner.env"
+  [[ "$(stat -c '%a:%u' "$ROOT/sandbox-runtime/runner.env")" == 600:0 ]]
   podman run -d --name a2u-local-sandbox --network none --pid private --ipc private --user 1001:1001 --read-only --read-only-tmpfs=false --cap-drop ALL --security-opt no-new-privileges --pids-limit 16 --cpus 1 --ulimit core=0:0 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m --env-file "$ROOT/sandbox-runtime/runner.env" -v "$ROOT/sandbox-runtime/socket:/socket:rw,z" localhost/a2u-local-sandbox:ci >/dev/null
   python3 - "$ROOT/sandbox-runtime/socket/runner.sock" "$ROOT/sandbox-runtime/runner.env" <<'PY'
 import sys,runpy
 sys.argv[2]=open(sys.argv[2]).read().strip().split("=",1)[1]
 runpy.run_path("tests/local-sandbox-smoke.py",run_name="__main__")
 PY
+  # Validate file metadata after Podman/probe, without exposing token.
+  stat -c 'Sandbox fixture after probe: mode=%a uid=%u' "$ROOT/sandbox-runtime/runner.env"
+  [[ "$(stat -c '%a:%u' "$ROOT/sandbox-runtime/runner.env")" == 600:0 ]]
   A2U_ACTIVATE_LOCAL_SANDBOX=1 bash deploy/runtime/upgrade.sh --candidate "$candidate" --apply "$mode"
   [[ "$(env_value A2U_LOCAL_SANDBOX_ENABLED "$ENV_FILE")" == true ]]
   local_sandbox_ready

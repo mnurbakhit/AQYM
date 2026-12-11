@@ -1897,6 +1897,11 @@ async function startServer() {
         limits: quota.limits,
         plan: quota.plan,
         codePermission: await resolveCodePermission(user, await getPlatformSettings(), true),
+        backgroundRuntime: {
+          inlineSchedulerEnabled: process.env.A2U_DISABLE_INLINE_SCHEDULER !== 'true',
+          inlineWorkerEnabled: process.env.A2U_DISABLE_INLINE_WORKER !== 'true',
+          externalRuntimeVerified: false,
+        },
         serverTime: new Date().toISOString(),
       });
     })

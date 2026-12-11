@@ -3,6 +3,7 @@ import { AlertCircle, CheckCircle2, Clock, Play, Sparkles, Trash2 } from 'lucide
 import { ExecutionRecord } from '../types/workflow';
 import { DataPaneViewer } from './DataPaneViewer';
 import {ExecutionQueuePanel} from './ExecutionQueuePanel';
+import {newestExecutions,executionTimestamp} from '../utils/executionHistory';
 
 interface ExecutionsViewProps {
   executions: ExecutionRecord[];
@@ -25,12 +26,11 @@ export const ExecutionsView: React.FC<ExecutionsViewProps> = ({
   onFixExecutionError,
 }) => {
   const scoped = useMemo(() => {
-    if (!filterWorkflowId) return executions;
-    return executions.filter((ex) => ex.workflowId === filterWorkflowId);
+    return newestExecutions(executions,filterWorkflowId);
   }, [executions, filterWorkflowId]);
 
   const [selectedExecId, setSelectedExecId] = useState<string | null>(
-    scoped[0]?.id ?? null
+    null
   );
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [failedOnly,setFailedOnly]=useState(false);
@@ -68,9 +68,10 @@ export const ExecutionsView: React.FC<ExecutionsViewProps> = ({
             Execution History
           </h1>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-            {scoped.length} recorded {scoped.length === 1 ? 'run' : 'runs'}
+            {scoped.length} recorded {scoped.length === 1 ? 'run' : 'runs'} · Newest first · UTC
           </p>
         </div>
+        <button type="button" className="border rounded px-2 py-1 text-xs" onClick={()=>{setSelectedExecId(null);setSelectedNodeId(null);setSelectedHandle(null);setFailedOnly(false);}}>Latest run</button>
         <label className="flex items-center gap-1.5 text-xs"><input type="checkbox" checked={failedOnly} onChange={e=>{setFailedOnly(e.target.checked);setSelectedNodeId(null);setSelectedHandle(null);}}/> Failed only</label>
         {scoped.length > 0 && (
           <button
@@ -135,7 +136,7 @@ export const ExecutionsView: React.FC<ExecutionsViewProps> = ({
                     <span>
                       {exec.status === 'success' ? 'Succeeded' : 'Failed'} · {exec.mode}
                     </span>
-                    <span>{new Date(exec.startedAt).toLocaleTimeString()}</span>
+                    <time dateTime={exec.startedAt}>{executionTimestamp(exec.startedAt)}</time>
                   </div>
                 </button>
               );
@@ -146,7 +147,7 @@ export const ExecutionsView: React.FC<ExecutionsViewProps> = ({
           <div className="lg:col-span-3 overflow-y-auto bg-slate-50/50 dark:bg-[#11151E] p-3 space-y-2">
             <div className="flex items-center justify-between px-1 pb-1">
               <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Executed Nodes
+                Recorded nodes
               </span>
               {selectedExec && onOpenWorkflow && (
                 <button
@@ -158,6 +159,7 @@ export const ExecutionsView: React.FC<ExecutionsViewProps> = ({
               )}
             </div>
 
+            {selectedExec&&<p className="px-1 text-xs text-slate-500">Recorded {executionTimestamp(selectedExec.startedAt)} · {selectedExec.mode}. Past errors are preserved; they are not current runtime status.</p>}
             {selectedExec&&<div className="flex flex-wrap items-center gap-2 px-1 py-2 text-xs">
               <button type="button" className="border rounded px-2 py-1 disabled:opacity-40" disabled={stepIndex<=0} onClick={()=>moveStep(-1)}>Previous</button>
               <span>{stepIndex+1}/{steps.length} steps</span>

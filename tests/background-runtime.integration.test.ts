@@ -23,6 +23,12 @@ test('maintenance blocks dispatch; independent scheduler and worker persist one 
   await updatePlatformSettings('ci-admin@example.invalid',{maintenanceMode:false});
   assert.equal(await runSchedulerTickNow(()=>null,'ci-scheduler'),1);
   assert.equal(await runSchedulerTickNow(()=>null,'ci-scheduler-2'),0);
+  // Force another due interval while the first job is still outstanding.
+  await pool.query('UPDATE a2u_schedules SET next_run_at=NOW() WHERE workflow_id=$1',[id]);
+  const parallel=await Promise.all([runSchedulerTickNow(()=>null,'ci-parallel-a'),runSchedulerTickNow(()=>null,'ci-parallel-b')]);
+  assert.deepEqual(parallel,[0,0]);
+  const pending=await pool.query("SELECT count(*)::int AS count FROM a2u_execution_jobs WHERE workflow_id=$1 AND status IN ('queued','running')",[id]);
+  assert.equal(pending.rows[0].count,1);
   assert.equal(await processExecutionQueueBatch('ci-worker',()=>null),1);
   assert.equal(await processExecutionQueueBatch('ci-worker-2',()=>null),0);
   const rows=await pool.query('SELECT status,execution_id FROM a2u_execution_jobs WHERE workflow_id=$1',[id]);

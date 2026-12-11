@@ -1972,11 +1972,11 @@ export async function executeWorkflow({
     workflowId: workflow.id,
     workflowName: workflow.name,
     mode,
-    status: overallError ? 'error' : 'success',
+    status: overallError || signal?.aborted ? 'error' : 'success',
     startedAt,
     durationMs: Date.now() - startedMs,
     nodeResults,
     executionOrder,
-    errorMessage: overallError,
+    errorMessage: signal?.aborted ? 'Execution cancelled; completed external effects are not reversed.' : overallError,
   };
 }

@@ -11,6 +11,13 @@ write_app_env "$tmp/source" "$tmp/new" git-0123456789ab "$sha"
 [[ "$(env_value A2U_ALLOW_TRUSTED_MEMBER_JS "$tmp/new")" == false ]]
 [[ "$(env_value A2U_TRUSTED_JS_ISOLATION_ATTESTED "$tmp/new")" == false ]]
 [[ "$(env_value SESSION_SECRET "$tmp/new")" == unchanged-test-value ]]
+mkdir -p "$ROOT/backups"
+cp "$tmp/new" "$tmp/activation"
+sandbox_candidate_env "$tmp/activation"
+[[ "$(env_value A2U_LOCAL_SANDBOX_ENABLED "$tmp/activation")" == true ]]
+[[ "$(env_value A2U_LOCAL_SANDBOX_APPROVED "$tmp/activation")" == true ]]
+[[ "$(env_value SESSION_SECRET "$tmp/activation")" == unchanged-test-value ]]
+[[ -z "$(env_value A2U_LOCAL_SANDBOX_ENABLED "$tmp/new")" ]]
 printf 'previous' > "$ENV_FILE"
 activate_env "$tmp/new"
 cmp -s "$tmp/new" "$ENV_FILE"

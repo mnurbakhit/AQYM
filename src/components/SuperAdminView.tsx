@@ -1,3 +1,4 @@
+import {RuntimeOverviewCard} from './RuntimeOverviewCard';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
@@ -620,6 +621,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
           </div>
         </div>
 
+        <RuntimeOverviewCard key={authToken} token={authToken}/>
         {(error || notice) && (
           <div
             className={`p-3 rounded-lg border text-xs flex items-center justify-between ${
@@ -964,7 +966,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                   {
                     key: 'aiWorkflowBuilderEnabled' as const,
                     title: 'Create Workflow with AI Studio',
-                    desc: 'Enable natural-language AI workflow generation from user or shared LLM providers.',
+                    desc: 'Enable natural-language AI workflow generation from a personal LLM provider.',
                   },
                   {
                     key: 'twoFactorAuthEnabled' as const,
@@ -984,7 +986,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                   {
                     key: 'codeNodeEnabled' as const,
                     title: 'JavaScript Code Sandbox Module',
-                    desc: 'Enable JavaScript globally. Super Admin uses trusted staging; verified paid customers require a separately approved dedicated runner.',
+                    desc: 'Enable JavaScript globally. Super Admin uses trusted staging; all member plans require an approved isolated runtime.',
                   },
                   {
                     key: 'manualRunsEnabled' as const,

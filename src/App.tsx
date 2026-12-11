@@ -198,6 +198,7 @@ export default function App() {
   const syncBlocked = useRef(false);
   const pendingWorkspaceSync = useRef(false);
   const sessionController = useRef<AbortController | null>(null);
+  const manualRun = useRef<AbortController|null>(null);
   const sessionTokenRef = useRef<string | null>(null);
   const authAttemptRef = useRef(0);
 
@@ -428,6 +429,7 @@ export default function App() {
     options?: { restored?: boolean }
   ) => {
     const attempt = ++authAttemptRef.current;
+    manualRun.current?.abort();manualRun.current=null;
     sessionController.current?.abort();
     sessionTokenRef.current = null;
     setAuthToken(null);
@@ -521,6 +523,7 @@ export default function App() {
     } catch {
       // Ignore storage errors
     }
+    manualRun.current?.abort();manualRun.current=null;
     sessionController.current?.abort();
     sessionController.current = null;
     sessionTokenRef.current = null;
@@ -903,8 +906,13 @@ export default function App() {
     workflowOverride?: Workflow
   ) => {
     const targetWf = workflowOverride ?? activeWorkflow;
-    if (!targetWf || isExecuting || !authToken) return;
-    const signal = sessionController.current?.signal;
+    if (!targetWf || manualRun.current || !authToken) return;
+    const controller=new AbortController();
+    manualRun.current=controller;
+    const sessionSignal=sessionController.current?.signal;
+    const signal=sessionSignal?AbortSignal.any([controller.signal,sessionSignal]):controller.signal;
+    setIsExecuting(true);
+    try {
     if (platformSettings?.manualRunsEnabled === false) {
       setRunNotice({ type: 'error', text: 'Manual workflow runs are disabled.' });
       return;
@@ -1006,14 +1014,12 @@ export default function App() {
       },
     });
 
-    if (signal?.aborted) return;
+    if (sessionSignal?.aborted||sessionTokenRef.current!==authToken) return;
     const attributedRecord: ExecutionRecord = {
       ...record,
       triggeredByName: currentUser?.name || targetWf.createdByName || 'Workspace User',
     };
 
-    setActiveRunningNodeId(null);
-    setIsExecuting(false);
     setExecutions((prev) => [attributedRecord, ...prev]);
 
     collectedLogs.unshift({
@@ -1045,6 +1051,23 @@ export default function App() {
         text: record.errorMessage || 'Workflow execution failed',
       });
     }
+    } catch(e) {
+      if(sessionTokenRef.current===authToken&&!sessionSignal?.aborted)setRunNotice({type:'error',text:controller.signal.aborted?'Execution cancelled. Completed effects are not reversed.':'Execution interrupted; check history before retrying.'});
+    } finally {
+      if(manualRun.current===controller){
+        if(controller.signal.aborted&&sessionTokenRef.current===authToken&&!sessionSignal?.aborted)setRunNotice({type:'error',text:'Execution cancelled. Completed effects are not reversed; admitted attempts may count.'});
+        manualRun.current=null;setIsExecuting(false);setActiveRunningNodeId(null);
+      }
+    }
+  };
+
+  const retryRecordedRun=(workflowId:string,nodeId?:string)=>{
+    const wf=workflows.find(w=>w.id===workflowId);
+    if(!wf||manualRun.current||!authToken)return;
+    if(nodeId&&!wf.nodes.some(n=>n.id===nodeId)){setRunNotice({type:'error',text:'The recorded node no longer exists in the current workflow.'});return;}
+    if(!window.confirm('Run the current saved workflow again? Earlier steps and external side effects may repeat. A new quota attempt is used.'))return;
+    setActiveWorkflowId(workflowId);setSection('editor');setEditorSubTab('canvas');
+    void runWorkflowExecution(nodeId,undefined,wf);
   };
 
   const workflowIssues = useMemo(() => {
@@ -1794,6 +1817,7 @@ export default function App() {
                   )}
                   {isExecuting ? t('editor.running') : t('editor.test_workflow')}
                 </button>
+                {isExecuting&&<button data-testid="workflow-cancel" type="button" onClick={()=>manualRun.current?.abort()} className="rounded-lg border border-red-400 px-3 py-1.5 text-xs text-red-600">Cancel run</button>}
               </div>
             </header>
 
@@ -1931,6 +1955,8 @@ export default function App() {
               <ExecutionsView
                 executions={executions}
                 filterWorkflowId={activeWorkflow.id}
+                onRetry={retryRecordedRun}
+                retryDisabled={isExecuting}
                 onClearExecutions={() =>
                   setExecutions((prev) =>
                     prev.filter((ex) => ex.workflowId !== activeWorkflow.id)
@@ -2039,6 +2065,8 @@ export default function App() {
         {section === 'executions' && (
           <ExecutionsView
             executions={executions}
+            onRetry={retryRecordedRun}
+            retryDisabled={isExecuting}
             onClearExecutions={() => setExecutions([])}
             onOpenWorkflow={(wfId) => {
               setActiveWorkflowId(wfId);

@@ -28,7 +28,12 @@ install -m 600 "$ENV_FILE" "$work/env.backup"
 install -m 600 "$ROOT/.a2u-db-admin.env" "$work/db-admin.env.backup"
 query="SELECT (SELECT count(*) FROM a2u_users),(SELECT count(*) FROM a2u_workflows),(SELECT count(*) FROM a2u_credentials),(SELECT max(version) FROM a2u_schema_migrations)"
 podman exec a2u-postgres psql -X -U a2u_db_admin -d a2u -Atqc "$query" > "$work/counts"
-(cd "$work"; sha256sum postgres.dump app-data.tar.gz env.backup db-admin.env.backup counts > SHA256SUMS)
+# Include only the dedicated root-private sandbox token file; never archive live sockets.
+if [[ -e "$ROOT/sandbox-runtime/runner.env" ]]; then
+  [[ -f "$ROOT/sandbox-runtime/runner.env" && ! -L "$ROOT/sandbox-runtime/runner.env" && "$(stat -c '%a:%u' "$ROOT/sandbox-runtime/runner.env")" == 600:0 ]] || die "Sandbox credential file not private"
+  install -m 600 "$ROOT/sandbox-runtime/runner.env" "$work/sandbox.env.backup"
+fi
+(cd "$work"; sha256sum postgres.dump app-data.tar.gz env.backup db-admin.env.backup counts > SHA256SUMS; if [[ -f sandbox.env.backup ]]; then sha256sum sandbox.env.backup >> SHA256SUMS; fi)
 restic backup --host a2u --tag a2u-offline --json "$work" > "$restore/backup.json"
 snapshot="$(python3 - "$restore/backup.json" <<'PY'
 import json,sys

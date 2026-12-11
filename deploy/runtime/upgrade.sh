@@ -45,6 +45,12 @@ git -C "$repo" archive "$candidate" | tar -xf - -C "$build"
 echo "Building reviewed candidate (private log: $backup/build.log)"
 podman build -f "$build/deploy/Containerfile" -t "$newimage" "$build" > "$backup/build.log" 2>&1
 write_app_env "$backup/previous.env" "$backup/candidate.env" "$newtag" "$candidate"
+# Explicit operator activation is applied to candidate only, never to the running old app.
+if [[ "${A2U_ACTIVATE_LOCAL_SANDBOX:-}" == 1 ]]; then
+  [[ "$mode" == --approve-schema-v7-image-only ]] || die "Sandbox activation requires schema 7"
+  sandbox_start || die "Sandbox preflight required"
+  sandbox_candidate_env "$backup/candidate.env"
+fi
 write_app_env "$backup/previous.env" "$backup/rollback.env" "$oldtag" "$oldsha"
 # Prior images may not support the local sandbox. Fail closed on rollback.
 sed -i -E '/^A2U_LOCAL_SANDBOX_(ENABLED|APPROVED)=/d' "$backup/rollback.env"

@@ -24,6 +24,25 @@ api_ready(){ curl -fsS --max-time 4 http://127.0.0.1:3100/api/ready | python3 -c
 runner_ready(){ podman exec a2u-runner node -e 'fetch("http://127.0.0.1:3200/health",{headers:{Authorization:"Bearer "+process.env.A2U_ISOLATED_JS_RUNNER_TOKEN},signal:AbortSignal.timeout(2000)}).then(async r=>{if(!r.ok||!(await r.json()).ok)process.exit(1)}).catch(()=>process.exit(1))'; }
 runner_integration(){ podman exec a2u-app node -e 'fetch(process.env.A2U_ISOLATED_JS_RUNNER_URL,{method:"POST",headers:{Authorization:"Bearer "+process.env.A2U_ISOLATED_JS_RUNNER_TOKEN,"Content-Type":"application/json"},body:JSON.stringify({code:"return items;",items:[{json:{ready:true}}]}),signal:AbortSignal.timeout(5000)}).then(async r=>{if(!r.ok||(await r.json()).items?.[0]?.json?.ready!==true)process.exit(1)}).catch(()=>process.exit(1))'; }
 runner_enabled(){ [[ "$(env_value A2U_JS_RUNNER_ENABLED "$ENV_FILE")" == true ]]; }
+sandbox_enabled(){ [[ "$(env_value A2U_LOCAL_SANDBOX_ENABLED "$ENV_FILE")" == true && "$(env_value A2U_LOCAL_SANDBOX_APPROVED "$ENV_FILE")" == true ]]; }
+sandbox_start(){
+  [[ "$(podman inspect --format '{{.HostConfig.NetworkMode}}' a2u-local-sandbox)" == none ]] || return 1
+  start_named a2u-local-sandbox
+  local pid hostns sandboxns
+  pid=$(podman inspect --format '{{.State.Pid}}' a2u-local-sandbox) || return 1
+  [[ "$pid" =~ ^[1-9][0-9]*$ ]] || return 1
+  hostns=$(readlink /proc/1/ns/net) || return 1
+  sandboxns=$(readlink "/proc/$pid/ns/net") || return 1
+  [[ "$hostns" != "$sandboxns" ]]
+}
+sandbox_candidate_env(){
+  local file="$1" tmp
+  tmp=$(mktemp "$ROOT/backups/sandbox-env.XXXXXXXX")
+  sed -E '/^(A2U_LOCAL_SANDBOX_ENABLED|A2U_LOCAL_SANDBOX_APPROVED|A2U_LOCAL_SANDBOX_TOKEN|A2U_PERSONAL_AI_ORIGIN)=/d' "$file" > "$tmp"
+  printf '\nA2U_LOCAL_SANDBOX_ENABLED=true\nA2U_LOCAL_SANDBOX_APPROVED=true\nA2U_PERSONAL_AI_ORIGIN=https://a2u.hurd.academy\n' >> "$tmp"
+  chmod 600 "$tmp"
+  mv -f "$tmp" "$file"
+}
 schema_version(){ podman exec a2u-postgres psql -X -U a2u_db_admin -d a2u -Atqc 'SELECT COALESCE(max(version),0) FROM a2u_schema_migrations'; }
 require_no_background(){
   for n in a2u-worker a2u-scheduler; do if is_running "$n"; then die "$n must be stopped and drained"; fi; done
@@ -66,7 +85,7 @@ create_app(){
     local dir="$ROOT/sandbox-runtime"
     [[ -d "$dir/socket" && ! -L "$dir/socket" && -f "$dir/runner.env" && ! -L "$dir/runner.env" ]] || die "Sandbox deployment missing"
     [[ "$(stat -c '%a:%u' "$dir/runner.env")" == 600:0 ]] || die "Sandbox token file not private"
-    is_running a2u-local-sandbox || die "Local sandbox not running"
+    sandbox_start || die "Local sandbox missing or not isolated"
     sandbox_args=(--env-file "$dir/runner.env" -v "$dir/socket:/run/a2u-sandbox:ro,z")
   fi
   podman run -d --pull=never --name a2u-app --requires=a2u-postgres --network a2u-net --network-alias a2u-app --restart=unless-stopped \

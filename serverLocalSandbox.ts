@@ -2,10 +2,15 @@ import fs from 'node:fs';
 import http from 'node:http';
 const socketPath='/run/a2u-sandbox/runner.sock';
 function token(){return process.env.A2U_LOCAL_SANDBOX_TOKEN||'';}
-export function localSandboxConfigured():boolean {
- if(process.env.A2U_LOCAL_SANDBOX_ENABLED!=='true'||process.env.A2U_LOCAL_SANDBOX_APPROVED!=='true'||token().length<32||token()===process.env.A2U_ISOLATED_JS_RUNNER_TOKEN||token()===process.env.A2U_PAID_JS_RUNNER_TOKEN)return false;
- try{return fs.lstatSync(socketPath).isSocket();}catch{return false;}
+export function localSandboxStatus(){
+ const enabled=process.env.A2U_LOCAL_SANDBOX_ENABLED==='true',approved=process.env.A2U_LOCAL_SANDBOX_APPROVED==='true';
+ const credentialReady=token().length>=32&&token()!==process.env.A2U_ISOLATED_JS_RUNNER_TOKEN&&token()!==process.env.A2U_PAID_JS_RUNNER_TOKEN;
+ let socketReady=false;
+ try{socketReady=fs.lstatSync(socketPath).isSocket();}catch{}
+ const reason=!enabled?'disabled':!approved?'approval_required':!credentialReady?'credential_missing_or_invalid':!socketReady?'socket_missing':'configured';
+ return {enabled,approved,credentialReady,socketReady,configured:reason==='configured',reason};
 }
+export function localSandboxConfigured():boolean {return localSandboxStatus().configured;}
 async function request(path:string,body?:string,signal?:AbortSignal):Promise<any>{
  if(!localSandboxConfigured())throw Error('Local sandbox unavailable');
  const timeout=AbortSignal.timeout(5500);

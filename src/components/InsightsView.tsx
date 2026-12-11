@@ -460,6 +460,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
   };
 
   const quotaMeters = [
+    ...(javascriptUsage?.dailyLimit!==undefined?[{label:'Daily JavaScript Attempts',used:javascriptUsage.usedToday??0,limit:javascriptUsage.dailyLimit,unit:'attempts'}]:[]),
     {
       label: 'Workflows Created',
       used: workflows.length,
@@ -1254,7 +1255,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                     {activePlanDef ? `Current Account Usage vs ${activePlanDef.name} Limits` : 'Current Account Usage · Unlimited'}
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    {activePlanDef ? 'Limits apply to manual runs, schedules, webhooks, and AI requests.' : 'Super Admin access includes unlimited workflows, publishing, runs, and AI usage.'}
+                    {activePlanDef ? 'Limits apply to manual runs, schedules, webhooks, and AI requests.' : 'Super Admin workflow limits are unrestricted; AI and runtime policy still apply.'}
                   </p>
                 </div>
                 <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
@@ -1283,6 +1284,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                           / {formatQuota(m.limit)} {m.limit > 0 ? m.unit : ''}
                         </span>
                       </div>
+                      {m.limit>0&&<p className="text-[11px] text-slate-500">{Math.max(0,m.limit-m.used).toLocaleString()} remaining</p>}
                       <div className="h-1.5 rounded-full bg-slate-200 dark:bg-[#1C2230] overflow-hidden">
                         <div
                           className={`h-full rounded-full ${getQuotaBarColor(pct)}`}
@@ -1295,6 +1297,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
               </div>
             </div>
 
+            <p className="text-xs text-slate-500">Daily A2U counters reset at 00:00 UTC; monthly tokens on the first UTC day. Provider quotas are separate; JavaScript attempts include failed admitted attempts.</p>
             {/* 4 Usage Limits Plan Cards */}
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
               {(!isSuperAdmin ? availablePlans : []).map((plan) => {

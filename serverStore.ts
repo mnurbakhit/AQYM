@@ -4580,7 +4580,7 @@ export async function processQueuedExecutionJob(
     });
     controller.signal.throwIfAborted();
     if (record.status === 'error') {
-      await failExecutionJob(job.id, workerId, job.fencingToken);
+      await failExecutionJob(job.id, workerId, job.fencingToken, record.id);
       return { status: 'failed', executionId: record.id };
     }
     const completed = await completeExecutionJob(job.id, record.id, workerId, job.fencingToken);

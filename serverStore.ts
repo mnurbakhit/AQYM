@@ -3759,7 +3759,8 @@ async function executeServerNode(
   byName: Record<string, ServerDataItem[]>,
   getAiClient: () => GoogleGenAI | null,
   webhookPayload?: unknown,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  scheduled = false
 ): Promise<Record<string, ServerDataItem[]>> {
   const params = node.parameters || {};
   if (node.disabled) return { main: inputItems };
@@ -3888,7 +3889,7 @@ async function executeServerNode(
     case 'code': {
       const owner = await getStoredUserById(userId);
       if (!owner) throw new UnauthorizedResourceError();
-      const output = await executeWorkspaceCode(owner, settings, String(params.jsCode || 'return items;'), inputItems, signal);
+      const output = await executeWorkspaceCode(owner, settings, String(params.jsCode || 'return items;'), inputItems, signal, false, scheduled);
       return { main: output.map(r =>
         r && typeof r === 'object' && 'json' in r && r.json && typeof r.json === 'object' && !Array.isArray(r.json)
           ? { json: r.json as Record<string,unknown> }
@@ -4456,7 +4457,8 @@ export async function runPublishedWorkflowOnServer(args: {
         byName,
         getAiClient,
         TRIGGER_TYPES.has(node.type) ? webhookPayload : undefined,
-        signal
+        signal,
+        mode === 'schedule'
       );
       signal?.throwIfAborted();
       const nDur = Date.now() - nStart;

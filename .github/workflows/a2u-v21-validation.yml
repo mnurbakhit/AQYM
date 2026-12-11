@@ -1,7 +1,7 @@
-name: A2U v2.4.7 professional editor validation
+name: A2U runtime and professional editor validation
 on:
   push:
-    branches: [feature/a2u-v24-paid-js-runtime, feature/a2u-v241-workflow-execution-fix, feature/a2u-v242-personal-ai, feature/a2u-v243-plan-js-runtime, feature/a2u-v244-secure-sandbox, feature/a2u-v245-production-stability, feature/a2u-v246-execution-queue, feature/a2u-v247-professional-editor]
+    branches: [feature/a2u-v24-paid-js-runtime, feature/a2u-v241-workflow-execution-fix, feature/a2u-v242-personal-ai, feature/a2u-v243-plan-js-runtime, feature/a2u-v244-secure-sandbox, feature/a2u-v245-production-stability, feature/a2u-v246-execution-queue, feature/a2u-v247-professional-editor, feature/a2u-v248-persistent-runtime]
   workflow_dispatch:
 permissions:
   contents: read

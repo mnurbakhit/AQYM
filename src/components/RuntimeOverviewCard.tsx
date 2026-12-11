@@ -1,5 +1,6 @@
 import {useEffect,useState} from 'react';
-type Overview={release:string|null;uptimeSeconds:number;scope:string;checkedAt:string;sandbox:{enabled:boolean;approved:boolean;configured:boolean;healthy:boolean;reason:string};postgres:{configured:boolean;queueReadable:boolean};queue:{queued:number;running:number;completed:number;failed:number;activeSchedules:number}|null;process:{rssBytes:number;heapUsedBytes:number;heapTotalBytes:number;loadAverage1m:number;visibleCpuCount:number};disk:{totalBytes:number;availableBytes:number}|null;backup:{status:string}};
+type Overview={background?:{inlineSchedulerEnabled:boolean;inlineWorkerEnabled:boolean;trustedOnly:boolean;externalHealthVerified:boolean;nextDue:string|null;lastEnqueued:string|null;lastCompleted:string|null};release:string|null;uptimeSeconds:number;scope:string;checkedAt:string;sandbox:{enabled:boolean;approved:boolean;configured:boolean;healthy:boolean;reason:string};postgres:{configured:boolean;queueReadable:boolean};queue:{queued:number;running:number;completed:number;failed:number;activeSchedules:number}|null;process:{rssBytes:number;heapUsedBytes:number;heapTotalBytes:number;loadAverage1m:number;visibleCpuCount:number};disk:{totalBytes:number;availableBytes:number}|null;backup:{status:string}};
+const time=(v:string|null|undefined)=>v?new Date(v).toLocaleString():'No recorded activity';
 const mib=(v:number)=>Math.round(v/1048576).toLocaleString()+' MiB';
 export function RuntimeOverviewCard({token}:{token:string}){
  const [data,setData]=useState<Overview|null>(null),[error,setError]=useState('');
@@ -20,6 +21,16 @@ export function RuntimeOverviewCard({token}:{token:string}){
    ['Queue pending / running',data.queue?data.queue.queued+' / '+data.queue.running:'Unknown'],
    ['Queue completed / failed',data.queue?data.queue.completed+' / '+data.queue.failed:'Unknown']
   ].map(([label,value])=><div key={label} className="rounded-lg border border-slate-200 dark:border-[#262D3D] p-2"><div className="text-slate-500">{label}</div><div className="font-semibold break-words">{value}</div></div>)}</div>
+  {data.background&&<div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">{[
+   ['Inline scheduler',data.background.inlineSchedulerEnabled?'Configured on':'Disabled'],
+   ['Inline worker',data.background.inlineWorkerEnabled?'Configured on':'Disabled'],
+   ['Dedicated runtime','Health not verified'],
+   ['Trusted-only setting',data.background.trustedOnly?'Enabled':'Not set'],
+   ['Active schedules',String(data.queue?.activeSchedules??'Unknown')],
+   ['Next stored due time',time(data.background.nextDue)],
+   ['Last enqueue',time(data.background.lastEnqueued)],
+   ['Last completed scheduled job',time(data.background.lastCompleted)]
+  ].map(([label,value])=><div key={label} className="rounded-lg border border-slate-200 dark:border-[#262D3D] p-2"><div className="text-slate-500">{label}</div><div className="font-semibold break-words">{value}</div></div>)}</div>}
   <p className="text-[11px] text-slate-500">{data.scope}. Backup verification: use host release logs; not inferred from API health. Background queue may be disabled.</p></>:<p className="text-xs text-slate-500">Checking runtime…</p>}
  </section>;
 }

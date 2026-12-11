@@ -229,6 +229,23 @@ export async function claimDueSchedules(
   if (!hasSqlConfig()) return [];
   await ensureMigrationsApplied();
   const pool = getPool();
+  // Resolve bounded account policies before acquiring a transaction connection.
+  // Missing/stale candidate policies fail closed for this tick; the worker rechecks quota.
+  const policies = new Map<string,{allowed:boolean;minIntervalMs:number}>();
+  if (admission) {
+    const candidates = await pool.query<{workspace_user_id:string}>(`
+      SELECT s.workspace_user_id FROM a2u_schedules s
+      JOIN a2u_workflows w ON w.id=s.workflow_id AND w.workspace_user_id=s.workspace_user_id
+      JOIN a2u_users u ON u.id=s.workspace_user_id
+      WHERE s.active AND w.active AND u.status='active'
+        AND (NOT $2::boolean OR u.role='super_admin')
+        AND s.next_run_at<=NOW() AND (s.locked_until IS NULL OR s.locked_until<NOW())
+        AND NOT EXISTS (SELECT 1 FROM a2u_execution_jobs j WHERE j.workspace_user_id=s.workspace_user_id AND j.workflow_id=s.workflow_id AND j.mode='schedule' AND j.status IN ('queued','running'))
+      ORDER BY s.next_run_at LIMIT $1`,[Math.max(1,Math.min(100,Math.round(limit))),process.env.A2U_BACKGROUND_TRUSTED_ONLY==='true']);
+    for (const id of new Set(candidates.rows.map(row=>row.workspace_user_id))) {
+      policies.set(id,await admission(id));
+    }
+  }
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -269,7 +286,8 @@ export async function claimDueSchedules(
     for (const row of dueRes.rows) {
       const outstanding = await client.query(`SELECT 1 FROM a2u_execution_jobs WHERE workspace_user_id=$1 AND workflow_id=$2 AND mode='schedule' AND status IN ('queued','running') LIMIT 1`, [row.workspace_user_id,row.workflow_id]);
       if (outstanding.rowCount) continue;
-      const policy = admission ? await admission(row.workspace_user_id) : {allowed:true,minIntervalMs:10000};
+      const policy = admission ? policies.get(row.workspace_user_id) : {allowed:true,minIntervalMs:10000};
+      if (!policy || !Number.isFinite(policy.minIntervalMs)) continue;
       const intervalMs = Math.max(10_000, Number(row.interval_ms || 60_000), policy.minIntervalMs);
       if (!policy.allowed) {
         await client.query("UPDATE a2u_schedules SET next_run_at=NOW()+($2*INTERVAL '1 millisecond') WHERE id=$1",[row.id,Math.max(intervalMs,60000)]);

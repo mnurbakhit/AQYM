@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react';
-type Overview={background?:{inlineSchedulerEnabled:boolean;inlineWorkerEnabled:boolean;trustedOnly:boolean;externalHealthVerified:boolean;nextDue:string|null;lastEnqueued:string|null;lastCompleted:string|null};release:string|null;uptimeSeconds:number;scope:string;checkedAt:string;sandbox:{enabled:boolean;approved:boolean;configured:boolean;healthy:boolean;reason:string};postgres:{configured:boolean;queueReadable:boolean};queue:{queued:number;running:number;completed:number;failed:number;activeSchedules:number}|null;process:{rssBytes:number;heapUsedBytes:number;heapTotalBytes:number;loadAverage1m:number;visibleCpuCount:number};disk:{totalBytes:number;availableBytes:number}|null;backup:{status:string}};
+type Overview={background?:{scheduler?:{fresh:boolean;lastAt:string|null};worker?:{fresh:boolean;lastAt:string|null};inlineSchedulerEnabled:boolean;inlineWorkerEnabled:boolean;trustedOnly:boolean;externalHealthVerified:boolean;nextDue:string|null;lastEnqueued:string|null;lastCompleted:string|null};release:string|null;uptimeSeconds:number;scope:string;checkedAt:string;sandbox:{enabled:boolean;approved:boolean;configured:boolean;healthy:boolean;reason:string};postgres:{configured:boolean;queueReadable:boolean};queue:{queued:number;running:number;completed:number;failed:number;activeSchedules:number}|null;process:{rssBytes:number;heapUsedBytes:number;heapTotalBytes:number;loadAverage1m:number;visibleCpuCount:number};disk:{totalBytes:number;availableBytes:number}|null;backup:{status:string}};
 const time=(v:string|null|undefined)=>v?new Date(v).toLocaleString():'No recorded activity';
 const mib=(v:number)=>Math.round(v/1048576).toLocaleString()+' MiB';
 export function RuntimeOverviewCard({token}:{token:string}){
@@ -24,7 +24,9 @@ export function RuntimeOverviewCard({token}:{token:string}){
   {data.background&&<div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">{[
    ['Inline scheduler',data.background.inlineSchedulerEnabled?'Configured on':'Disabled'],
    ['Inline worker',data.background.inlineWorkerEnabled?'Configured on':'Disabled'],
-   ['Dedicated runtime','Health not verified'],
+   ['Dedicated runtime',data.background.externalHealthVerified?'Recent successful polls':'Health not verified'],
+   ['Scheduler last poll',time(data.background.scheduler?.lastAt)],
+   ['Worker last poll',time(data.background.worker?.lastAt)],
    ['Trusted-only setting',data.background.trustedOnly?'Enabled':'Not set'],
    ['Active schedules',String(data.queue?.activeSchedules??'Unknown')],
    ['Next stored due time',time(data.background.nextDue)],

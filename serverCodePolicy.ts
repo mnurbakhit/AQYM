@@ -2,7 +2,7 @@ import { hasSqlConfig } from './src/db/index.ts';
 import { acquireCodeLease, releaseCodeLease, getPlanCodeAccess, getCodeUsage, memberExecutionConfigured } from './serverCodeRuntime.ts';
 import { runnerConfigured, executeTrustedCode } from './serverRunner.ts';
 import { executePaidCode } from './serverPaidRunner.ts';
-import {localSandboxConfigured,executeLocalSandbox} from './serverLocalSandbox.ts';
+import {localSandboxConfigured,localSandboxStatus,executeLocalSandbox} from './serverLocalSandbox.ts';
 import { isInvoiceBalanceRecipe, calculateInvoiceBalance } from './serverInvoiceRecipe.ts';
 
 type Actor = { id: string; role: string; status: string };
@@ -23,7 +23,7 @@ export function codePermission(actor: Actor | null | undefined, settings: Settin
     if (!['member','admin'].includes(actor.role)||!granted)
       return deny('An active account with a valid daily JavaScript quota is required.');
     if (!(manual && invoiceRecipe) && !memberExecutionConfigured())
-      return deny('Dedicated JavaScript Runner is not configured and no approved local sandbox is available. The built-in Invoice Aging Report manual test is available within your plan quota.',503);
+      return deny('Dedicated JavaScript Runner is not configured. Local sandbox: '+localSandboxStatus().reason+'. Ask the operator to run the v2.4.5 deployment preflight. The built-in Invoice Aging Report manual test is available within your plan quota.',503);
   }
   return { allowed: true, reason: '', status: 200 };
 }

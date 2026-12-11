@@ -231,6 +231,8 @@ export async function claimDueSchedules(
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
+    // Serialize schedule admission across scheduler processes and multiple triggers.
+    await client.query('SELECT pg_advisory_xact_lock(842910423)');
     const safeLimit = Math.max(1, Math.min(100, Math.round(limit)));
     const dueRes = await client.query<{
       id: string;
@@ -264,6 +266,8 @@ export async function claimDueSchedules(
 
     const claimed: ClaimedSchedule[] = [];
     for (const row of dueRes.rows) {
+      const outstanding = await client.query(`SELECT 1 FROM a2u_execution_jobs WHERE workspace_user_id=$1 AND workflow_id=$2 AND mode='schedule' AND status IN ('queued','running') LIMIT 1`, [row.workspace_user_id,row.workflow_id]);
+      if (outstanding.rowCount) continue;
       const intervalMs = Math.max(10_000, Number(row.interval_ms || 60_000));
       const scheduledAtMs = new Date(row.next_run_at).getTime();
       const windowSlot = Math.floor(scheduledAtMs / intervalMs);

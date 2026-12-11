@@ -7,6 +7,7 @@
  */
 import 'dotenv/config';
 import crypto from 'node:crypto';
+import {writeRuntimePulse} from '../serverRuntimeHeartbeat.ts';
 import { GoogleGenAI } from '@google/genai';
 import {
   flushPersistenceStore,
@@ -61,10 +62,12 @@ async function runLoop() {
         timeoutMs: JOB_TIMEOUT_MS,
       });
       processed = await activeBatchPromise;
+      await writeRuntimePulse('worker','ok');
       if (processed > 0) {
         log('INFO', 'Processed execution job batch', { processed });
       }
     } catch (err) {
+      await writeRuntimePulse('worker','error').catch(()=>{});
       log('ERROR', 'Execution queue batch error', {
         error: err instanceof Error ? err.message : String(err),
       });

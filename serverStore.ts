@@ -4743,8 +4743,13 @@ export async function runSchedulerTickNow(
 
 export function startRealtimeBackgroundScheduler(getAiClient: () => GoogleGenAI | null): void {
   const inlineWorkerId = `app_${process.pid}_${crypto.randomBytes(2).toString('hex')}`;
+  let tickRunning = false;
   setInterval(() => {
-    void runSchedulerTickNow(getAiClient, inlineWorkerId).catch(() => undefined);
+    if (tickRunning) return;
+    tickRunning = true;
+    void runSchedulerTickNow(getAiClient, inlineWorkerId)
+      .catch(() => console.error('[A2U Scheduler] Tick failed; inspect runtime health.'))
+      .finally(() => { tickRunning = false; });
   }, 5000).unref();
 }
 

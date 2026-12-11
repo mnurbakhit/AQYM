@@ -18,7 +18,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: node --experimental-transform-types --test tests/runner-bridge.test.mjs tests/workspace-identity.test.mjs tests/code-policy.test.mjs tests/paid-code-entitlement.test.mjs tests/paid-payment-events.test.mjs tests/invoice-recipe.test.mjs tests/free-recipe-quota.test.mjs tests/personal-ai.test.mjs tests/plan-code-quota.test.mjs
       - run: for f in deploy/scripts/*.sh deploy/runtime/*.sh deploy/local-sandbox/*.sh; do bash -n "$f"; done
-      - run: bash tests/runtime-shell.test.sh
+      - run: bash -n tests/runtime-podman.integration.sh && bash tests/runtime-shell.test.sh
       - run: node --check execution-runner/server.mjs && node --check execution-runner/execute.mjs
   wasm:
     runs-on: ubuntu-latest

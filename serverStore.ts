@@ -4695,7 +4695,10 @@ export async function runSchedulerTickNow(
 
   if (isPostgresActive()) {
     await loadServerEnvironment();
-    const enqueuedCount = (await claimDueSchedules(workerId, 25)).length;
+    const enqueuedCount = (await claimDueSchedules(workerId, 25, async userId => {
+      const quota = await checkExecutionQuota(userId);
+      return {allowed:quota.allowed,minIntervalMs:Math.max(10000,quota.limits.minScheduleIntervalSeconds*1000)};
+    })).length;
 
     await dispatchVerifiedPayments(getAiClient);
 

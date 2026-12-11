@@ -1954,6 +1954,7 @@ export default function App() {
             ) : (
               <ExecutionsView
                 executions={executions}
+            queueToken={authToken}
                 filterWorkflowId={activeWorkflow.id}
                 onRetry={retryRecordedRun}
                 retryDisabled={isExecuting}
@@ -2065,6 +2066,7 @@ export default function App() {
         {section === 'executions' && (
           <ExecutionsView
             executions={executions}
+            queueToken={authToken}
             onRetry={retryRecordedRun}
             retryDisabled={isExecuting}
             onClearExecutions={() => setExecutions([])}

@@ -131,7 +131,7 @@ import {
 import { dispatchSupportInboxEmail, sendTestSupportEmail } from './serverSupportMailer.ts';
 import { getEncryptionStatus } from './serverCrypto.ts';
 import { safeOutboundFetch, SsrfBlockedError } from './serverSsrf.ts';
-import { getQueueStats } from './serverQueue.ts';
+import { getQueueStats,listWorkspaceQueue,cancelWorkspaceQueuedJob } from './serverQueue.ts';
 import {
   checkPostgresHealth,
   repoDeleteWebhookEvents,
@@ -1823,6 +1823,26 @@ async function startServer() {
       res.json({ usage, limits, freeAiPool });
     })
   );
+
+  app.get('/api/workspace/queue',requireAuth,apiHandler(async(req,res)=>{
+    if(!isPostgresActive()){res.status(503).json({error:'Persistent queue unavailable.'});return;}
+    const actor=(req as AuthenticatedRequest).authUser!;
+    const workflowId=req.query.workflowId;
+    if(workflowId!==undefined&&(typeof workflowId!=='string'||!workflowId||workflowId.length>200)){
+      res.status(400).json({error:'Invalid workflow filter.'});return;
+    }
+    res.json({jobs:await listWorkspaceQueue(actor.id,typeof workflowId==='string'?workflowId:undefined),limit:100});
+  }));
+  app.post('/api/workspace/queue/:jobId/cancel',requireAuth,apiHandler(async(req,res)=>{
+    if(!isPostgresActive()){res.status(503).json({error:'Persistent queue unavailable.'});return;}
+    const actor=(req as AuthenticatedRequest).authUser!;
+    const id=req.params.jobId;
+    if(typeof id!=='string'||!/^job_[A-Za-z0-9_-]{1,160}$/.test(id)){res.status(404).json({error:'Queue job not found.'});return;}
+    const result=await cancelWorkspaceQueuedJob(actor.id,id);
+    if(result==='not_found'){res.status(404).json({error:'Queue job not found.'});return;}
+    if(result==='not_cancellable'){res.status(409).json({error:'Job already dispatched or finished. Inspect history before replay.'});return;}
+    res.json({status:'cancelled'});
+  }));
 
   app.post(
     '/api/workspace/usage/execution',

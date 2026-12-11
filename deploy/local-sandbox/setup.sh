@@ -15,7 +15,9 @@ name="a2u-local-probe-$(basename "$work" | cut -d. -f2)"
 cleanup(){ podman rm -f "$name" >/dev/null 2>&1 || true; rm -rf -- "$work"; }
 trap cleanup EXIT
 install -d -m 700 -o 1001 -g 1001 "$work/socket"
+install -m 600 -o 0 -g 0 /dev/null "$work/runner.env"
 printf 'A2U_LOCAL_SANDBOX_TOKEN=%s\n' "$(openssl rand -hex 32)" > "$work/runner.env"
+[[ "$(stat -c '%a:%u' "$work/runner.env")" == 600:0 ]]
 run_sandbox(){
  local n="$1" d="$2";shift 2
  podman run -d --pull=never --name "$n" --network none --pid private --ipc private --user 1001:1001 \
@@ -52,11 +54,14 @@ dir=/opt/a2u/sandbox-runtime
 [[ ! -e "$dir" ]] && ! podman container exists a2u-local-sandbox || { echo "Existing sandbox; review manually";exit 1; }
 install -d -m 700 "$dir"
 install -d -m 700 -o 1001 -g 1001 "$dir/socket"
+install -m 600 -o 0 -g 0 /dev/null "$dir/runner.env"
 printf 'A2U_LOCAL_SANDBOX_TOKEN=%s\n' "$(openssl rand -hex 32)" > "$dir/runner.env"
+[[ "$(stat -c '%a:%u' "$dir/runner.env")" == 600:0 ]]
 run_sandbox a2u-local-sandbox "$dir" --restart=unless-stopped
 if ! probe "$dir" || ! verify_namespace a2u-local-sandbox;then
  podman stop a2u-local-sandbox >/dev/null || true
  echo "Installed sandbox failed self-test; kept offline for review";exit 1
 fi
+[[ "$(stat -c '%a:%u' "$dir/runner.env")" == 600:0 ]] || { podman stop a2u-local-sandbox >/dev/null || true; echo "Sandbox credential metadata changed; do not activate"; exit 1; }
 echo "Sandbox installed and probed. App and .env have NOT been changed."
 echo "After security review, enable A2U_LOCAL_SANDBOX_ENABLED=true and A2U_LOCAL_SANDBOX_APPROVED=true before schema-v7 image upgrade."

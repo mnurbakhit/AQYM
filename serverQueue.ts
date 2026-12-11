@@ -246,8 +246,14 @@ export async function claimDueSchedules(
        JOIN a2u_users u ON u.id = s.workspace_user_id
        WHERE s.active = TRUE
          AND w.active = TRUE
-         AND u.status <> 'suspended'
+         AND u.status = 'active'
          AND (NOT $2::boolean OR u.role = 'super_admin')
+         AND NOT EXISTS (
+           SELECT 1 FROM a2u_execution_jobs j
+           WHERE j.workspace_user_id = s.workspace_user_id
+             AND j.workflow_id = s.workflow_id AND j.mode = 'schedule'
+             AND j.status IN ('queued','running')
+         )
          AND s.next_run_at <= NOW()
          AND (s.locked_until IS NULL OR s.locked_until < NOW())
        ORDER BY s.next_run_at ASC

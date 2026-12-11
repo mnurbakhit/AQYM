@@ -12,8 +12,16 @@ tag="$(env_value A2U_IMAGE_TAG "$ENV_FILE")"
 image="localhost/a2u-platform:$tag"
 podman image exists "$image" || die "Missing app image"
 for role in worker scheduler; do
+  sandbox_args=()
+  if [[ "$role" == worker ]] && sandbox_enabled; then
+    dir="$ROOT/sandbox-runtime"
+    [[ -d "$dir/socket" && ! -L "$dir/socket" && -f "$dir/runner.env" && ! -L "$dir/runner.env" ]] || die "Sandbox deployment missing"
+    [[ "$(stat -c '%a:%u' "$dir/runner.env")" == 600:0 ]] || die "Sandbox token file not private"
+    sandbox_start || die "Local sandbox missing or not isolated"
+    sandbox_args=(--env-file "$dir/runner.env" -v "$dir/socket:/run/a2u-sandbox:ro,z")
+  fi
   podman create --pull=never --name "a2u-$role" --network a2u-net --restart=no \
-    --env-file "$ENV_FILE" --env NODE_ENV=production --env NODE_OPTIONS=--max-old-space-size=384 \
+    --env-file "$ENV_FILE" "${sandbox_args[@]}" --env NODE_ENV=production --env NODE_OPTIONS=--max-old-space-size=384 \
     --env A2U_REQUIRE_POSTGRES=true --env A2U_DISABLE_INLINE_WORKER=true --env A2U_DISABLE_INLINE_SCHEDULER=true \
     --env A2U_ENABLE_LIVE_PAYMENT_AUTOMATION=false --env A2U_ALLOW_TRUSTED_MEMBER_JS=false --env A2U_BACKGROUND_TRUSTED_ONLY=true \
     --cap-drop ALL --security-opt no-new-privileges --pids-limit 128 \

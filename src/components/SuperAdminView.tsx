@@ -966,7 +966,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                   {
                     key: 'aiWorkflowBuilderEnabled' as const,
                     title: 'Create Workflow with AI Studio',
-                    desc: 'Enable natural-language AI workflow generation from the user's personal LLM provider.',
+                    desc: 'Enable natural-language AI workflow generation from a personal LLM provider.',
                   },
                   {
                     key: 'twoFactorAuthEnabled' as const,

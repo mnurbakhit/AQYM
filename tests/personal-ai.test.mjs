@@ -47,3 +47,12 @@ test('structured request fallback stays on same free key; no retries on quota, n
   let n=0;globalThis.fetch=async()=>{n++;return new Response(JSON.stringify({choices:[{message:{content:'not JSON'}}]}))};await assert.rejects(callPersonalFreeModel(keyA,'build','JSON',true),/invalid JSON/);assert.equal(n,1);
  }finally{globalThis.fetch=original;}
 });
+
+test('connection test uses only personal key and exposes no secret or guessed free count',async()=>{
+ const {inspectPersonalOpenRouter}=await import('../serverPersonalAi.ts');
+ const original=globalThis.fetch;
+ try{
+ globalThis.fetch=async(u,init)=>{assert.equal(u,'https://openrouter.ai/api/v1/key');assert.equal(init.method,'GET');assert.equal(init.headers.Authorization,'Bearer '+keyA);return new Response(JSON.stringify({data:{is_free_tier:true,limit:null,limit_remaining:null,usage_daily:0,label:keyA,creator_user_id:'private'}}));};
+ const out=await inspectPersonalOpenRouter(cred(keyA));assert.equal(out.connected,true);assert.equal(out.freeRequestsRemaining,null);assert.ok(!JSON.stringify(out).includes(keyA));assert.ok(!JSON.stringify(out).includes('private'));
+ }finally{globalThis.fetch=original}
+});

@@ -1,6 +1,7 @@
 import { googleConfigured, beginGoogleOAuth, finishGoogleOAuth } from './serverGoogleOAuth.ts';
 import { runnerConfigured } from './serverRunner.ts';
-import {localSandboxConfigured,localSandboxHealthy} from './serverLocalSandbox.ts';
+import {localSandboxConfigured,localSandboxHealthy,localSandboxStatus} from './serverLocalSandbox.ts';
+import {getRuntimeOverview} from './serverRuntimeOverview.ts';
 import { resolveCodePermission, executeWorkspaceCode, CodeRateLimitError } from './serverCodePolicy.ts';
 import { revokePaidCodeOrder, listPaidCodeOrders, memberExecutionConfigured } from './serverCodeRuntime.ts';
 import express from 'express';
@@ -140,7 +141,7 @@ import {
 } from './serverPostgres.ts';
 
 import type { UsagePlanId } from './src/data/usagePlans.ts';
-import {beginPersonalAiOAuth,finishPersonalAiOAuth,personalAiOrigin,PERSONAL_AI_CALLBACK,PersonalAiError,personalFreeCredential} from './serverPersonalAi.ts';
+import {beginPersonalAiOAuth,finishPersonalAiOAuth,personalAiOrigin,PERSONAL_AI_CALLBACK,PersonalAiError,personalFreeCredential,inspectPersonalOpenRouter} from './serverPersonalAi.ts';
 
 dotenv.config();
 
@@ -504,9 +505,13 @@ async function startServer() {
     }
   }));
 
+  app.get('/api/admin/runtime-overview',requireAuth,requireSuperAdmin,apiHandler(async(_req,res)=>{
+    res.set('Cache-Control','no-store');
+    res.json(await getRuntimeOverview());
+  }));
   app.get('/api/admin/runner', requireAuth, requireSuperAdmin, apiHandler(async (_req,res) => {
     const local=localSandboxConfigured();
-    res.json({configured:runnerConfigured(),mode:local?'local-seccomp-v1':'trusted-staging',paidExecutionConfigured:memberExecutionConfigured(),memberExecutionConfigured:memberExecutionConfigured(),localSandboxConfigured:local,localSandboxHealthy:local&&await localSandboxHealthy(),publicExecution:false,
+    res.json({configured:runnerConfigured(),mode:local?'local-seccomp-v1':'trusted-staging',paidExecutionConfigured:memberExecutionConfigured(),memberExecutionConfigured:memberExecutionConfigured(),localSandboxConfigured:local,localSandboxHealthy:local&&await localSandboxHealthy(),localSandboxStatus:localSandboxStatus(),publicExecution:false,
       enabled:(await getPlatformSettings()).codeNodeEnabled === true});
   }));
 
@@ -635,6 +640,25 @@ async function startServer() {
     const actor=(req as AuthenticatedRequest).authUser!;
     const ws=await getOrCreateWorkspace(actor.id,true);
     res.json({connected:Boolean(personalFreeCredential(ws.credentials)),oauthConfigured:Boolean(personalAiOrigin()),shared:false});
+  }));
+  // Bound provider diagnostic calls across accounts and prevent same-account bursts.
+  const personalChecks=new Map<string,number>();
+  let activePersonalChecks=0;
+  app.post('/api/ai/personal/check',requireAuth,apiHandler(async(req,res)=>{
+    res.set('Cache-Control','no-store');
+    const actor=(req as AuthenticatedRequest).authUser!;
+    const now=Date.now();
+    for(const [id,until] of personalChecks)if(until<=now)personalChecks.delete(id);
+    if(activePersonalChecks>=4||personalChecks.size>=2048||personalChecks.has(actor.id)){res.status(429).json({error:'Connection check limited. Try again in 30 seconds.'});return;}
+    personalChecks.set(actor.id,now+30000);activePersonalChecks++;
+    try{
+      const ws=await getOrCreateWorkspace(actor.id,true),credential=personalFreeCredential(ws.credentials);
+      if(!credential)throw new PersonalAiError(401);
+      res.json(await inspectPersonalOpenRouter(credential));
+    }catch(e){
+      const {status,message}=extractGeminiError(e,'Personal AI connection check failed');
+      res.status(status).json({error:message});
+    }finally{activePersonalChecks--;}
   }));
   app.post('/api/ai/openrouter/start',requireAuth,apiHandler(async(req,res)=>{
     const auth=req as AuthenticatedRequest;

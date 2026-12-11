@@ -7,6 +7,8 @@ interface ExecutionsViewProps {
   executions: ExecutionRecord[];
   filterWorkflowId?: string;
   onClearExecutions: () => void;
+  onRetry?: (workflowId:string,nodeId?:string)=>void;
+  retryDisabled?:boolean;
   onOpenWorkflow?: (workflowId: string) => void;
   onFixExecutionError?: (workflowId: string, nodeId?: string) => void;
 }
@@ -15,6 +17,7 @@ export const ExecutionsView: React.FC<ExecutionsViewProps> = ({
   executions,
   filterWorkflowId,
   onClearExecutions,
+  onRetry,retryDisabled,
   onOpenWorkflow,
   onFixExecutionError,
 }) => {
@@ -205,6 +208,11 @@ export const ExecutionsView: React.FC<ExecutionsViewProps> = ({
                 </span>
               )}
             </div>
+            {selectedExec&&onRetry&&<div className="px-4 py-2 flex flex-wrap gap-2 border-b border-slate-200 dark:border-[#262D3D]">
+              {selectedExec.status==='error'&&<button disabled={retryDisabled} onClick={()=>onRetry(selectedExec.workflowId)} className="text-xs border rounded px-2 py-1 disabled:opacity-50">Retry workflow</button>}
+              {activeNodeResult&&<button disabled={retryDisabled} onClick={()=>onRetry(selectedExec.workflowId,activeNodeResult.nodeId)} className="text-xs border rounded px-2 py-1 disabled:opacity-50">Test selected node</button>}
+            </div>}
+            {activeNodeResult&&<details className="px-4 py-2 border-b border-slate-200 dark:border-[#262D3D]"><summary className="text-xs cursor-pointer">Recorded input ({activeNodeResult.inputItems.length} items)</summary><pre className="max-h-48 overflow-auto text-xs whitespace-pre-wrap break-words mt-2">{JSON.stringify(activeNodeResult.inputItems,null,2)}</pre></details>}
             {activeNodeResult?.error ? (
               <div className="p-4 space-y-3">
                 <div className="p-3.5 rounded-lg border border-red-500/40 bg-red-500/10 text-xs font-mono text-red-600 dark:text-red-400 break-words">

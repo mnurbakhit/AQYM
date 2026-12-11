@@ -63,3 +63,10 @@ assert.equal((await call('/api/ai/gemini',denied.token,'POST',{prompt:'test',pro
 const invalidCallback=await fetch(base+'/api/ai/openrouter/callback?state=bad&code=bad',{redirect:'manual'});
 assert.equal(invalidCallback.status,303);assert.equal(invalidCallback.headers.get('location'),'/?personal_ai=failed');
 console.log('HTTP personal AI auth boundary, missing credential, disabled shared endpoint and invalid OAuth callback: PASS');
+
+assert.equal((await call('/api/admin/runtime-overview',denied.token)).status,403);
+const runtime=await call('/api/admin/runtime-overview',admin.token);
+assert.equal(runtime.status,200);assert.equal(typeof runtime.data.sandbox.reason,'string');assert.ok(!JSON.stringify(runtime.data).includes('TOKEN'));
+assert.equal((await call('/api/ai/personal/check',null,'POST',{})).status,401);
+assert.equal((await call('/api/ai/personal/check',denied.token,'POST',{})).status,401);
+console.log('Runtime overview authorization and personal connection diagnostic: PASS');

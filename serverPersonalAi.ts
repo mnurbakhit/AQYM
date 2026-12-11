@@ -145,3 +145,13 @@ export async function callPersonalDirectModel(provider:string,credential:Credent
  if(typeof text!=='string')throw new PersonalAiError(502);
  return {text,usage:{promptTokens:pt,outputTokens:ot,totalTokens:total||pt+ot}};
 }
+
+/** Non-inference connection check. Provider monetary limits are NOT request quota. */
+export async function inspectPersonalOpenRouter(credential:Credential){
+ if(!personalFreeCredential([credential]))throw new PersonalAiError(401);
+ const response=await boundedProviderJson('https://openrouter.ai/api/v1/key',{method:'GET',headers:{Authorization:'Bearer '+credential.value.trim()}},65536,10000);
+ const d=response?.data;
+ if(!d||typeof d!=='object'||typeof d.is_free_tier!=='boolean')throw new PersonalAiError(502);
+ const numberOrNull=(v:unknown)=>typeof v==='number'&&Number.isFinite(v)&&v>=0?v:null;
+ return {connected:true,isFreeTier:d.is_free_tier,spendLimitUsd:numberOrNull(d.limit),spendRemainingUsd:numberOrNull(d.limit_remaining),spendTodayUsd:numberOrNull(d.usage_daily),freeRequestsRemaining:null,checkedAt:new Date().toISOString()};
+}

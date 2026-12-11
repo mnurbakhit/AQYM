@@ -1054,13 +1054,17 @@ export default function App() {
     } catch(e) {
       if(sessionTokenRef.current===authToken&&!sessionSignal?.aborted)setRunNotice({type:'error',text:controller.signal.aborted?'Execution cancelled. Completed effects are not reversed.':'Execution interrupted; check history before retrying.'});
     } finally {
-      if(manualRun.current===controller){manualRun.current=null;setIsExecuting(false);setActiveRunningNodeId(null);}
+      if(manualRun.current===controller){
+        if(controller.signal.aborted&&sessionTokenRef.current===authToken&&!sessionSignal?.aborted)setRunNotice({type:'error',text:'Execution cancelled. Completed effects are not reversed; admitted attempts may count.'});
+        manualRun.current=null;setIsExecuting(false);setActiveRunningNodeId(null);
+      }
     }
   };
 
   const retryRecordedRun=(workflowId:string,nodeId?:string)=>{
     const wf=workflows.find(w=>w.id===workflowId);
     if(!wf||manualRun.current||!authToken)return;
+    if(nodeId&&!wf.nodes.some(n=>n.id===nodeId)){setRunNotice({type:'error',text:'The recorded node no longer exists in the current workflow.'});return;}
     if(!window.confirm('Run the current saved workflow again? Earlier steps and external side effects may repeat. A new quota attempt is used.'))return;
     setActiveWorkflowId(workflowId);setSection('editor');setEditorSubTab('canvas');
     void runWorkflowExecution(nodeId,undefined,wf);

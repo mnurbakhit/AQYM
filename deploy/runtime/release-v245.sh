@@ -16,6 +16,14 @@ if ! podman container exists a2u-local-sandbox; then
 else
   # Reuse only the existing known, root-owned network-none sandbox; no destructive replacement.
   [[ -d "$ROOT/sandbox-runtime/socket" && ! -L "$ROOT/sandbox-runtime/socket" && -f "$ROOT/sandbox-runtime/runner.env" && ! -L "$ROOT/sandbox-runtime/runner.env" && "$(stat -c '%a:%u' "$ROOT/sandbox-runtime/runner.env")" == 600:0 ]] || die "Existing sandbox layout needs review"
+  existing_image=$(podman inspect --format '{{.Image}}' a2u-local-sandbox | sed 's/^sha256://')
+  reviewed=false
+  for tag in git-100676daa487 "git-$(printf %.12s "$candidate")"; do
+    if podman image exists "localhost/a2u-local-sandbox:$tag"; then
+      if [[ "$existing_image" == "$(podman image inspect --format '{{.Id}}' "localhost/a2u-local-sandbox:$tag" | sed 's/^sha256://')" ]]; then reviewed=true; fi
+    fi
+  done
+  [[ "$reviewed" == true ]] || die "Existing sandbox image not recognized; review before reuse"
   sandbox_start || die "Existing sandbox not isolated"
   python3 - "$ROOT/sandbox-runtime/socket/runner.sock" "$ROOT/sandbox-runtime/runner.env" <<'PY'
 import sys,runpy

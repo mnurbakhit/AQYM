@@ -13,7 +13,7 @@ case "$source_schema" in
   *) exit 2;;
 esac
 [[ ! -e /opt/a2u ]] || { echo "Refusing existing /opt/a2u"; exit 1; }
-for n in a2u-postgres a2u-app a2u-runner a2u-worker a2u-scheduler ci-unrelated-sentinel; do
+for n in a2u-postgres a2u-app a2u-runner a2u-local-sandbox a2u-worker a2u-scheduler ci-unrelated-sentinel; do
   if podman container exists "$n"; then echo "Refusing existing container";exit 1;fi
 done
 for v in a2u-postgres-data a2u-app-data a2u-app-logs; do
@@ -30,7 +30,7 @@ cleanup(){
     podman ps -a --format '{{.Names}} {{.Status}}' || true
     curl -sS --max-time 3 http://127.0.0.1:3100/api/ready || true
   fi
-  for n in a2u-app a2u-runner a2u-worker a2u-scheduler a2u-postgres ci-unrelated-sentinel; do podman rm -f "$n" >/dev/null 2>&1 || true;done
+  for n in a2u-app a2u-runner a2u-local-sandbox a2u-worker a2u-scheduler a2u-postgres ci-unrelated-sentinel; do podman rm -f "$n" >/dev/null 2>&1 || true;done
   for v in a2u-postgres-data a2u-app-data a2u-app-logs; do podman volume rm "$v" >/dev/null 2>&1 || true;done
   podman network rm a2u-net >/dev/null 2>&1 || true
   rm -rf -- "$work" /opt/a2u
@@ -98,7 +98,24 @@ stat -c 'fixture: %n mode=%a owner=%u' "$ENV_FILE" /opt/a2u/.a2u-db-admin.env
 echo "Old schema $source_schema ready; starting reviewed upgrade rehearsal."
 # Require the migration to use the intended DB namespace, not CNI DNS.
 # The actual v6-to-v7 migration must still succeed and retain the old account.
-bash deploy/runtime/upgrade.sh --candidate "$candidate" --apply "$mode"
+if [[ "$source_schema" == 7 ]]; then
+  # Real app container must reach the approved networkless sandbox after image switch.
+  podman build -f local-sandbox/Containerfile -t localhost/a2u-local-sandbox:ci local-sandbox > "$work/local-build.log" 2>&1
+  install -d -m 700 "$ROOT/sandbox-runtime"
+  install -d -m 700 -o 1001 -g 1001 "$ROOT/sandbox-runtime/socket"
+  printf 'A2U_LOCAL_SANDBOX_TOKEN=%s\n' "$(openssl rand -hex 32)" > "$ROOT/sandbox-runtime/runner.env"
+  podman run -d --name a2u-local-sandbox --network none --pid private --ipc private --user 1001:1001 --read-only --read-only-tmpfs=false --cap-drop ALL --security-opt no-new-privileges --pids-limit 16 --cpus 1 --ulimit core=0:0 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m --env-file "$ROOT/sandbox-runtime/runner.env" -v "$ROOT/sandbox-runtime/socket:/socket:rw,z" localhost/a2u-local-sandbox:ci >/dev/null
+  python3 - "$ROOT/sandbox-runtime/socket/runner.sock" "$ROOT/sandbox-runtime/runner.env" <<'PY'
+import sys,runpy
+sys.argv[2]=open(sys.argv[2]).read().strip().split("=",1)[1]
+runpy.run_path("tests/local-sandbox-smoke.py",run_name="__main__")
+PY
+  A2U_ACTIVATE_LOCAL_SANDBOX=1 bash deploy/runtime/upgrade.sh --candidate "$candidate" --apply "$mode"
+  [[ "$(env_value A2U_LOCAL_SANDBOX_ENABLED "$ENV_FILE")" == true ]]
+  local_sandbox_ready
+else
+  bash deploy/runtime/upgrade.sh --candidate "$candidate" --apply "$mode"
+fi
 release_dir="$(cat /opt/a2u/backups/v24-last-release)"
 if [[ "$source_schema" == 6 ]]; then
   grep -q 'Dedicated A2U schema ready' "$release_dir/migration.log"
@@ -138,23 +155,30 @@ def call(path,data=None,token=None):
 code="return items.map(({ json }) => ({ json: { invoice: json.invoice, daysOverdue: json.daysOverdue, balance: Number(json.total) - Number(json.paid) } }));"
 payload={"code":code,"items":[{"json":{"invoice":"INV-20","daysOverdue":18,"total":300,"paid":100}}]}
 status,p=call("/api/code/permission",token=token)
-assert status==200 and not p["allowed"] and "Dedicated JavaScript Runner" in p["reason"]
+assert status==200 and p["allowed"]
 status,p=call("/api/code/execute",payload,token)
 assert status==200 and p["items"]==[{"json":{"invoice":"INV-20","daysOverdue":18,"balance":200}}]
-assert call("/api/code/execute",{**payload,"code":code+" "},token)[0]==503
+assert call("/api/code/execute",{**payload,"code":code+" "},token)[0]==200
 assert call("/api/code/execute",payload)[0]==401
 status,free=call("/api/auth/register",{"name":"Free Fixture","email":"ci-free@example.invalid","password":"TestPassword-1234!","preferredLocale":"en"})
 assert status==201
 status,p=call("/api/code/execute",payload,free["token"])
 assert status==200 and p["items"]==[{"json":{"invoice":"INV-20","daysOverdue":18,"balance":200}}]
 status,p=call("/api/code/permission",token=free["token"])
-assert status==200 and p["allowed"] is False and p["planId"]=="free" and p["dailyLimit"]==100 and p["usedToday"]==1
-assert call("/api/code/execute",{**payload,"code":code+" ","role":"super_admin","userId":"forged"},free["token"])[0]==503
-print("Paid and Free manual invoice HTTP result 200; custom code and anonymous denied: PASS")
+assert status==200 and p["allowed"] is True and p["planId"]=="free" and p["dailyLimit"]==100 and p["usedToday"]==1
+status,p=call("/api/code/execute",{"code":"return items.map(i=>({json:{heartbeat:'ok',value:i.json.total*2}}));","items":[{"json":{"total":7}}],"role":"super_admin","userId":"forged"},free["token"])
+assert status==200 and p["items"]==[{"json":{"heartbeat":"ok","value":14}}]
+assert call("/api/code/permission",token=free["token"])[1]["usedToday"]==2
+assert call("/api/code/permission",token=token)[1]["usedToday"]==2
+assert call("/api/code/execute",{"code":"while(true){}","items":[]},free["token"])[0]==422
+assert call("/api/code/permission",token=free["token"])[1]["usedToday"]==3
+print("Real container HTTP: Free custom heartbeat, isolated attempt count, timeout, invoice and anonymous denial: PASS")
 PY
 fi
 bash deploy/runtime/lifecycle.sh stop
+if [[ "$source_schema" == 7 ]]; then ! is_running a2u-local-sandbox; fi
 bash deploy/runtime/lifecycle.sh start
+if [[ "$source_schema" == 7 ]]; then is_running a2u-local-sandbox; local_sandbox_ready; fi
 verify_fixture
 echo "Named Podman stop/start and runner readiness: PASS"
 bash deploy/runtime/rollback.sh --last-image
@@ -162,6 +186,8 @@ bash deploy/runtime/rollback.sh --last-image
 verify_fixture
 verify_app
 [[ "$(env_value A2U_SOURCE_COMMIT "$ENV_FILE")" == "$base" ]]
+[[ "$(env_value A2U_LOCAL_SANDBOX_ENABLED "$ENV_FILE")" == false ]]
+[[ "$(env_value A2U_LOCAL_SANDBOX_APPROVED "$ENV_FILE")" == false ]]
 echo "Old image rollback on retained schema 7: PASS"
 restic snapshots --json | python3 -c 'import json,sys;assert len(json.load(sys.stdin))>=2'
 echo "Verified encrypted backup, disposable restore, upgrade and image rollback: PASS"

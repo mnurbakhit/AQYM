@@ -9,12 +9,10 @@ for u in a2u-runtime.service a2u-runtime-check.service a2u-runtime-check.timer; 
   cmp -s "$RUNTIME_DIR/$u" "/etc/systemd/system/$u" || die "Installed unit differs: $u"
 done
 bash -n "$RUNTIME_DIR/common.sh"; bash -n "$RUNTIME_DIR/lifecycle.sh"
-systemctl stop a2u-runtime-check.timer
-systemctl stop a2u-runtime-check.service
-lock_runtime
-backup=$(mktemp -d "$ROOT/backups/manager-v245.XXXXXXXX")
-install -m 700 "$ROOT/runtime-service/common.sh" "$ROOT/runtime-service/lifecycle.sh" "$backup/"
 changed=false
+backup=
+timer_active=false
+if systemctl is-active --quiet a2u-runtime-check.timer; then timer_active=true; fi
 finish(){
   rc=$?
   trap - EXIT
@@ -22,10 +20,15 @@ finish(){
     install -m 700 "$backup/common.sh" "$backup/lifecycle.sh" "$ROOT/runtime-service/"
   fi
   exec 8>&-
-  systemctl start a2u-runtime-check.timer || exit 1
+  if [[ "$timer_active" == true ]]; then systemctl start a2u-runtime-check.timer || exit 1; fi
   exit "$rc"
 }
 trap finish EXIT
+systemctl stop a2u-runtime-check.timer
+systemctl stop a2u-runtime-check.service
+lock_runtime
+backup=$(mktemp -d "$ROOT/backups/manager-v245.XXXXXXXX")
+install -m 700 "$ROOT/runtime-service/common.sh" "$ROOT/runtime-service/lifecycle.sh" "$backup/"
 changed=true
 for f in common.sh lifecycle.sh; do
   install -m 700 "$RUNTIME_DIR/$f" "$ROOT/runtime-service/$f.new"

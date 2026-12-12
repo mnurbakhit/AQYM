@@ -1153,7 +1153,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                 e.stopPropagation();
                 onOpenInspector(node.id);
               }}
-              className={`group absolute flex flex-col rounded-lg bg-white dark:bg-[#101318] border transition-colors cursor-pointer ${
+              className={`a2u-studio-node group absolute flex flex-col rounded-lg bg-white dark:bg-[#101318] border transition-colors cursor-pointer ${
                 node.disabled ? 'opacity-55' : ''
               } ${
                 isRunning
@@ -1341,7 +1341,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
       {/* Bottom-Left Canvas Controls (Pan/Select Mode + Zoom + Fit + Tidy) */}
       <div
         onMouseDown={(e) => e.stopPropagation()}
-        className="absolute bottom-4 left-4 z-20 flex items-center gap-1 p-1 rounded-lg bg-white/95 dark:bg-[#141821]/95 border border-slate-200 dark:border-[#262D3D] shadow-sm"
+        className="a2u-studio-controls absolute bottom-4 left-4 z-20 flex items-center gap-1 p-1 rounded-lg bg-white/95 dark:bg-[#141821]/95 border border-slate-200 dark:border-[#262D3D] shadow-sm"
       >
         <button
           onClick={() => setInteractionMode('pan')}
@@ -1350,6 +1350,8 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
               ? 'bg-[#2563EB]/15 text-[#2563EB] dark:text-[#60A5FA]'
               : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
           }`}
+          aria-pressed={interactionMode === 'pan'}
+          aria-label="Pan mode"
           title="Pan mode (Hold Shift to marquee select)"
         >
           <Hand className="w-3.5 h-3.5" />
@@ -1361,6 +1363,8 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
               ? 'bg-[#2563EB]/15 text-[#2563EB] dark:text-[#60A5FA]'
               : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
           }`}
+          aria-pressed={interactionMode === 'select'}
+          aria-label="Box select mode"
           title="Box select mode (Marquee to group flows)"
         >
           <BoxSelect className="w-3.5 h-3.5" />
@@ -1369,6 +1373,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
         <button
           onClick={() => setZoom((z) => Math.min(1.8, Number((z + 0.1).toFixed(2))))}
           className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+          aria-label="Zoom in"
           title="Zoom in"
         >
           <Plus className="w-3.5 h-3.5" />
@@ -1379,6 +1384,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
         <button
           onClick={() => setZoom((z) => Math.max(0.35, Number((z - 0.1).toFixed(2))))}
           className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+          aria-label="Zoom out"
           title="Zoom out"
         >
           <Minus className="w-3.5 h-3.5" />

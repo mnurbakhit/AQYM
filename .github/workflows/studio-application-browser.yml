@@ -60,7 +60,8 @@ jobs:
           import assert from 'node:assert/strict';
           const browser=await chromium.launch();
           try {
-            const page=await browser.newPage({locale:'en-US'});
+            const page=await browser.newPage({locale:'mn-MN'});
+            await page.addInitScript(()=>localStorage.setItem('a2u_locale_v1','mn'));
             const origin='http://127.0.0.1:4174';
             await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
             const errors=[];
@@ -69,15 +70,19 @@ jobs:
               const navigation=await page.goto(origin);
               assert.equal(navigation.status(),200);
               await page.getByTestId('home-signin').click();
-              const form=page.locator('form').filter({has:page.getByPlaceholder('you@company.com')});
+              const modal=page.getByTestId('auth-modal');
+              await modal.waitFor();
+              const form=modal.getByTestId('auth-form');
               await form.waitFor();
-              const registerTab=page.getByRole('button',{name:/register|sign up|create account/i}).filter({hasNot:page.locator('svg')});
-              await registerTab.first().click();
-            await page.getByPlaceholder('Alex Rivera').fill('Browser Fixture');
-            await page.getByPlaceholder('you@company.com').fill('browser-fixture@example.invalid');
-            await page.getByPlaceholder('Minimum 6 characters').fill('DisposableTest-1234!');
+              assert.equal(await modal.getByTestId('auth-login-tab').getAttribute('aria-pressed'),'true');
+              const registerTab=modal.getByTestId('auth-register-tab');
+              await registerTab.click();
+              assert.equal(await registerTab.getAttribute('aria-pressed'),'true');
+            await form.getByTestId('auth-name').fill('Browser Fixture');
+            await form.getByTestId('auth-email').fill('browser-fixture@example.invalid');
+            await form.getByTestId('auth-password').fill('DisposableTest-1234!');
             const registered=page.waitForResponse(r=>r.url().endsWith('/api/auth/register')&&r.request().method()==='POST');
-            await form.locator('button[type=submit]').click();
+            await form.getByTestId('auth-submit').click();
             assert.equal((await registered).status(),201);
             const shell=page.getByTestId('workspace-shell');
             await shell.waitFor({timeout:30000});
@@ -91,7 +96,7 @@ jobs:
             assert.equal(denied.status(),401);
             await anonymous.close();
             } catch(e) {
-              console.error('Browser diagnostics:',JSON.stringify({path:new URL(page.url()).pathname,pageErrors:errors,homeSignin:await page.getByTestId('home-signin').count(),workspace:await page.getByTestId('workspace-shell').count()}));
+              console.error('Browser diagnostics:',JSON.stringify({path:new URL(page.url()).pathname,pageErrors:errors,homeSignin:await page.getByTestId('home-signin').count(),workspace:await page.getByTestId('workspace-shell').count(),authModal:await page.getByTestId('auth-modal').count(),registerTab:await page.getByTestId('auth-register-tab').count()}));
               throw e;
             }
           } finally {await browser.close();}

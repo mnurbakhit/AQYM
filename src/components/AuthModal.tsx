@@ -349,6 +349,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       onClick={onClose}
     >
       <div
+        data-testid="auth-modal"
         className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
@@ -520,6 +521,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D]">
                 <button
                   type="button"
+                  data-testid="auth-login-tab"
+                  aria-pressed={mode === 'login'}
                   onClick={() => {
                     setMode('login');
                     setError(null);
@@ -535,6 +538,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </button>
                 <button
                   type="button"
+                  data-testid="auth-register-tab"
+                  aria-pressed={mode === 'register'}
                   onClick={() => {
                     setMode('register');
                     setError(null);
@@ -551,7 +556,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </div>
             </div>
 
-            <form onSubmit={handleSubmit} className="p-6 space-y-4">
+            <form data-testid="auth-form" onSubmit={handleSubmit} className="p-6 space-y-4">
               {mode === 'register' && hasSuperAdmin === false && (
                 <div className="p-3 rounded-lg border border-amber-500/30 bg-amber-500/10 flex items-start gap-2.5">
                   <ShieldCheck className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
@@ -580,7 +585,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                       minLength={2}
                       value={name}
                       onChange={(e) => setName(e.target.value)}
-                      placeholder="Alex Rivera"
+                      data-testid="auth-name"
+                    placeholder="Alex Rivera"
                       className="w-full pl-9 pr-3 py-2 text-xs rounded-lg bg-slate-50 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#2563EB]"
                     />
                   </div>
@@ -598,6 +604,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
+                    data-testid="auth-email"
                     placeholder="you@company.com"
                     className="w-full pl-9 pr-3 py-2 text-xs rounded-lg bg-slate-50 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#2563EB]"
                   />
@@ -661,6 +668,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     minLength={6}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
+                    data-testid="auth-password"
                     placeholder="Minimum 6 characters"
                     className="w-full pl-9 pr-3 py-2 text-xs rounded-lg bg-slate-50 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#2563EB]"
                   />
@@ -688,6 +696,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
               <button
                 type="submit"
+                data-testid="auth-submit"
                 disabled={loading || (mode === 'register' && hasSuperAdmin === true && !registrationEnabled)}
                 className="w-full py-2.5 px-4 rounded-lg text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 inline-flex items-center justify-center gap-2 transition-colors cursor-pointer"
               >

@@ -307,9 +307,9 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
   }, [activeCategory]);
 
   return (
-    <div className="min-h-screen w-full overflow-y-auto bg-[#F7F8FA] dark:bg-[#090B0E] text-slate-900 dark:text-slate-100">
+    <div data-testid="signature-public" className="a2u-signature-public min-h-screen w-full overflow-y-auto bg-[#F7F8FA] dark:bg-[#090B0E] text-slate-900 dark:text-slate-100">
       {/* Architectural Top Bar: Clean 3-Zone Contract */}
-      <header className="fixed top-0 inset-x-0 z-40 border-b border-slate-200/90 dark:border-[#1B202C] bg-[#F7F8FA]/92 dark:bg-[#090B0E]/92 backdrop-blur-md">
+      <header className="a2u-signature-header fixed top-0 inset-x-0 z-40 border-b border-slate-200/90 dark:border-[#1B202C] bg-[#F7F8FA]/92 dark:bg-[#090B0E]/92 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
           <button
             type="button"

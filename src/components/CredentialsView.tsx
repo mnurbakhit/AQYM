@@ -87,6 +87,8 @@ export const CredentialsView: React.FC<CredentialsViewProps> = ({
   const [value, setValue] = useState('');
   const [editing, setEditing] = useState<Credential>();
   const [search, setSearch] = useState('');
+  const [providerSearch, setProviderSearch] = useState('');
+  const visibleProviders = PROVIDER_PRESETS.filter(p => `${p.label} ${p.id}`.toLowerCase().includes(providerSearch.trim().toLowerCase()));
   const visible = credentials.filter((credential) => `${credential.name} ${credential.provider ?? ''} ${credential.type}`.toLowerCase().includes(search.trim().toLowerCase()));
 
   const activePreset = PROVIDER_PRESETS.find((p) => p.id === selectedPreset) || PROVIDER_PRESETS[0];
@@ -137,7 +139,7 @@ export const CredentialsView: React.FC<CredentialsViewProps> = ({
 
   return (
     <div className="flex-1 overflow-y-auto p-6 md:p-8">
-      <div className="max-w-5xl mx-auto space-y-8">
+      <div className="max-w-6xl mx-auto space-y-6">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
             Credentials & Platform Connections
@@ -156,13 +158,15 @@ export const CredentialsView: React.FC<CredentialsViewProps> = ({
           <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
             Select Platform or AI Provider
           </span>
-          <div className="flex flex-wrap gap-1.5">
-            {PROVIDER_PRESETS.map((preset) => (
+          <input type="search" aria-label="Search integration providers" placeholder="Find an integration…" value={providerSearch} onChange={e => setProviderSearch(e.target.value)} className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm" />
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+            {visibleProviders.map((preset) => (
               <button
                 key={preset.id}
                 type="button"
+                aria-pressed={selectedPreset === preset.id}
                 onClick={() => handleSelectPreset(preset)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                className={`px-3 py-3 rounded-lg text-xs text-left font-medium transition-colors cursor-pointer ${
                   selectedPreset === preset.id
                     ? 'bg-[#2563EB] text-white'
                     : 'bg-white dark:bg-[#141821] border border-slate-200 dark:border-[#262D3D] text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600'
@@ -174,6 +178,7 @@ export const CredentialsView: React.FC<CredentialsViewProps> = ({
           </div>
         </div>
 
+        {visibleProviders.length === 0 && <p role="status" className="text-sm text-slate-500">No matching integrations. Try another search.</p>}
         {/* Add Credential Form */}
         <form
           id="connection-form"
@@ -189,6 +194,13 @@ export const CredentialsView: React.FC<CredentialsViewProps> = ({
             </p>
           </div>
 
+          {selectedPreset === 'telegram' && <section aria-label="Telegram setup" className="rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50 dark:bg-blue-950/30 p-4 space-y-2 text-sm">
+            <h3 className="font-semibold">Connect a Telegram bot</h3>
+            <p>1. Open BotFather and create a bot using /newbot.</p>
+            <p>2. Paste the bot token into Secret Value and save the credential.</p>
+            <p>3. Select this credential in a Telegram node and choose Verify bot connection.</p>
+            <a href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer" className="inline-block font-semibold text-blue-700 dark:text-blue-300 underline">Open BotFather</a>
+          </section>}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">

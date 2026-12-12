@@ -24,6 +24,18 @@ interface ProviderPreset {
   hint: string;
 }
 
+const SOCIAL_SETUP: Record<string, { url: string; requirement: string }> = {
+  bluesky: { url: 'https://bsky.app/settings/app-passwords', requirement: 'Create an app password; do not use your account password.' },
+  telegram: { url: 'https://t.me/BotFather', requirement: 'Create a bot and obtain its token.' },
+  youtube: { url: 'https://console.cloud.google.com/', requirement: 'Enable YouTube Data API and obtain OAuth user consent for writes.' },
+  instagram: { url: 'https://developers.facebook.com/', requirement: 'Configure a professional account and approved publishing permissions.' },
+  facebook: { url: 'https://developers.facebook.com/', requirement: 'Obtain a Page access token with publishing permissions.' },
+  threads: { url: 'https://developers.facebook.com/', requirement: 'Configure Threads OAuth and publishing permissions.' },
+  tiktok: { url: 'https://developers.tiktok.com/', requirement: 'Configure Content Posting API and required approval.' },
+  linkedin: { url: 'https://www.linkedin.com/developers/', requirement: 'Enable the relevant product and member or organization permissions.' },
+  x_twitter: { url: 'https://developer.x.com/', requirement: 'Obtain user-context authorization for publishing and check API access.' },
+};
+
 const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: 'gemini', label: 'Google Gemini', defaultName: 'Google Gemini API Key', type: 'api_key_header', headerName: 'x-goog-api-key', hint: 'Paste your own Google AI Studio Gemini API key.' },
   { id: 'openai', label: 'OpenAI', defaultName: 'OpenAI API Key', type: 'bearer_token', hint: 'Paste your OpenAI sk-... secret key.' },
@@ -88,7 +100,8 @@ export const CredentialsView: React.FC<CredentialsViewProps> = ({
   const [editing, setEditing] = useState<Credential>();
   const [search, setSearch] = useState('');
   const [providerSearch, setProviderSearch] = useState('');
-  const visibleProviders = PROVIDER_PRESETS.filter(p => `${p.label} ${p.id}`.toLowerCase().includes(providerSearch.trim().toLowerCase()));
+  const [socialOnly, setSocialOnly] = useState(false);
+  const visibleProviders = PROVIDER_PRESETS.filter(p => (!socialOnly || Object.prototype.hasOwnProperty.call(SOCIAL_SETUP, p.id)) && `${p.label} ${p.id}`.toLowerCase().includes(providerSearch.trim().toLowerCase()));
   const visible = credentials.filter((credential) => `${credential.name} ${credential.provider ?? ''} ${credential.type}`.toLowerCase().includes(search.trim().toLowerCase()));
 
   const activePreset = PROVIDER_PRESETS.find((p) => p.id === selectedPreset) || PROVIDER_PRESETS[0];
@@ -119,6 +132,7 @@ export const CredentialsView: React.FC<CredentialsViewProps> = ({
     const enteredSecret = value.trim();
     const hasExistingSecret = Boolean(editing?.hasValue || editing?.value);
     if (!name.trim() || (!enteredSecret && !hasExistingSecret)) return;
+    if (type === 'basic_auth' && !username.trim()) return;
     onSaveCredential({
       id: editing?.id ?? `cred_${crypto.randomUUID()}`,
       name: name.trim(),
@@ -159,6 +173,7 @@ export const CredentialsView: React.FC<CredentialsViewProps> = ({
             Select Platform or AI Provider
           </span>
           <input type="search" aria-label="Search integration providers" placeholder="Find an integration…" value={providerSearch} onChange={e => setProviderSearch(e.target.value)} className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm" />
+          <button type="button" aria-pressed={socialOnly} onClick={() => setSocialOnly(v => !v)} className="rounded-lg border px-3 py-2 text-xs font-semibold">{socialOnly ? "Show all providers" : "Social & Publishing"}</button>
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
             {visibleProviders.map((preset) => (
               <button
@@ -194,6 +209,12 @@ export const CredentialsView: React.FC<CredentialsViewProps> = ({
             </p>
           </div>
 
+          {Object.prototype.hasOwnProperty.call(SOCIAL_SETUP, selectedPreset) && selectedPreset !== 'telegram' && <section className="rounded-xl border border-blue-200 dark:border-blue-900 p-4 space-y-2 text-sm">
+            <h3 className="font-semibold">Account setup</h3>
+            <p>{SOCIAL_SETUP[selectedPreset].requirement}</p>
+            <a href={SOCIAL_SETUP[selectedPreset].url} target="_blank" rel="noopener noreferrer" className="underline">Open provider setup</a>
+            <p className="text-xs text-slate-500">Saving a token does not verify access or publishing approval.</p>
+          </section>}
           {selectedPreset === 'telegram' && <section aria-label="Telegram setup" className="rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50 dark:bg-blue-950/30 p-4 space-y-2 text-sm">
             <h3 className="font-semibold">Connect a Telegram bot</h3>
             <p>1. Open BotFather and create a bot using /newbot.</p>
@@ -251,6 +272,7 @@ export const CredentialsView: React.FC<CredentialsViewProps> = ({
                 </label>
                 <input
                   type="text"
+                  required
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   className="w-full px-3 py-2 text-xs font-mono bg-slate-50 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-900 dark:text-slate-100"

@@ -60,3 +60,31 @@
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(148, 163, 184, 0.45);
 }
+
+/* A2U workspace: preserve brand assets, improve keyboard and theme clarity. */
+[data-testid="workspace-shell"] {
+  --a2u-focus: #a13d24;
+  color-scheme: light;
+}
+.dark [data-testid="workspace-shell"] {
+  --a2u-focus: #ffad91;
+  color-scheme: dark;
+}
+[data-testid="workspace-shell"] :is(button, a, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--a2u-focus);
+  outline-offset: 2px;
+}
+[data-testid="workspace-shell"] > aside > div:first-child {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+[data-testid="workspace-shell"] > aside > div:last-child { flex-shrink: 0; }
+[data-testid="workspace-shell"] nav button[aria-current="page"] {
+  box-shadow: inset 3px 0 0 currentColor;
+  font-weight: 700;
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-testid="workspace-shell"] > aside,
+  [data-testid="workspace-shell"] nav button { transition: none; }
+}

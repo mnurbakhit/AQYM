@@ -55,3 +55,54 @@ podman run
 flock -n 8
 exec 8>&-
 echo 'Runtime shell environment, lock isolation and explicit invocation checks: PASS'
+
+
+# Exercise the actual refresh script against an isolated legacy manager.
+# Stub systemd and layout checks; never access the host's services or /opt/a2u.
+for failure in none install health; do
+  fixture="$test_dir/manager-$failure"
+  mkdir -p "$fixture/candidate" "$fixture/runtime-service" "$fixture/units" "$fixture/bin" "$fixture/backups"
+  cp deploy/runtime/refresh-manager.sh "$fixture/candidate/"
+  sed -i 's|/etc/systemd/system/|"$ROOT"/units/|g' "$fixture/candidate/refresh-manager.sh"
+  cat > "$fixture/candidate/common.sh" <<'MOCK'
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+RUNTIME_DIR="$ROOT/candidate"
+die(){ exit 1; }
+require_layout(){ :; }
+lock_runtime(){ exec 8>"$ROOT/backups/.runtime.lock"; flock -n 8; }
+MOCK
+  printf '#!/bin/bash\n# new lifecycle\n' > "$fixture/candidate/lifecycle.sh"
+  printf '#!/bin/bash\n# new background\n' > "$fixture/candidate/background.sh"
+  printf '#!/bin/bash\n# old common\n' > "$fixture/runtime-service/common.sh"
+  printf '#!/bin/bash\n# old lifecycle\n' > "$fixture/runtime-service/lifecycle.sh"
+  cp "$fixture/runtime-service/common.sh" "$fixture/old-common"
+  cp "$fixture/runtime-service/lifecycle.sh" "$fixture/old-lifecycle"
+  for unit in a2u-runtime.service a2u-runtime-check.service a2u-runtime-check.timer; do
+    touch "$fixture/candidate/$unit" "$fixture/units/$unit"
+  done
+  cat > "$fixture/bin/systemctl" <<'MOCK'
+#!/bin/bash
+if [[ "$*" == "start a2u-runtime-check.service" && "$FAILURE" == health ]]; then exit 1; fi
+exit 0
+MOCK
+  cat > "$fixture/bin/install" <<'MOCK'
+#!/bin/bash
+if [[ "$FAILURE" == install && "${*: -1}" == */background.sh.new ]]; then exit 1; fi
+exec /usr/bin/install "$@"
+MOCK
+  chmod 700 "$fixture/bin/"*
+  if FAILURE="$failure" PATH="$fixture/bin:$PATH" bash "$fixture/candidate/refresh-manager.sh" --apply; then
+    [[ "$failure" == none ]]
+    for f in common.sh lifecycle.sh background.sh; do
+      cmp "$fixture/candidate/$f" "$fixture/runtime-service/$f"
+    done
+  else
+    [[ "$failure" != none ]]
+    cmp "$fixture/old-common" "$fixture/runtime-service/common.sh"
+    cmp "$fixture/old-lifecycle" "$fixture/runtime-service/lifecycle.sh"
+    [[ ! -e "$fixture/runtime-service/background.sh" ]]
+  fi
+  (flock -n 8) 8>"$fixture/backups/.runtime.lock"
+done
+echo 'Manager refresh success and injected install/health rollback: PASS'

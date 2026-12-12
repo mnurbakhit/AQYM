@@ -118,6 +118,12 @@ chown 0:0 "$ENV_FILE" /opt/a2u/.a2u-db-admin.env
 chmod 600 "$ENV_FILE" /opt/a2u/.a2u-db-admin.env
 stat -c 'fixture: %n mode=%a owner=%u' "$ENV_FILE" /opt/a2u/.a2u-db-admin.env
 phase=upgrade_rehearsal
+# Keep a future queued job outside the claim window across upgrade and rollback.
+podman exec a2u-postgres psql -X -v ON_ERROR_STOP=1 -U a2u_db_admin -d a2u -c "INSERT INTO a2u_execution_jobs (id,workspace_user_id,workflow_id,mode,status,run_after) SELECT 'ci-retained-queue',id,'wf_user_enrichment','manual','queued',now()+interval '30 days' FROM a2u_users WHERE email='podman-fixture@example.invalid'" >/dev/null
+verify_queue(){
+  [[ "$(podman exec a2u-postgres psql -X -U a2u_db_admin -d a2u -Atqc "SELECT status || ':' || attempts FROM a2u_execution_jobs WHERE id='ci-retained-queue'")" == queued:0 ]]
+}
+verify_queue
 echo "Old schema $source_schema ready; starting reviewed upgrade rehearsal."
 # Require the migration to use the intended DB namespace, not CNI DNS.
 # The actual v6-to-v7 migration must still succeed and retain the old account.
@@ -138,13 +144,21 @@ PY
   # Validate file metadata after Podman/probe, without exposing token.
   stat -c 'Sandbox fixture after probe: mode=%a uid=%u' "$ROOT/sandbox-runtime/runner.env"
   [[ "$(stat -c '%a:%u' "$ROOT/sandbox-runtime/runner.env")" == 600:0 ]]
-  A2U_ACTIVATE_LOCAL_SANDBOX=1 bash deploy/runtime/upgrade.sh --candidate "$candidate" --apply "$mode"
+  A2U_MIGRATE_PUBLIC_ORIGIN=https://new.example.invalid A2U_ACTIVATE_LOCAL_SANDBOX=1 bash deploy/runtime/upgrade.sh --candidate "$candidate" --apply "$mode"
   [[ "$(env_value A2U_LOCAL_SANDBOX_ENABLED "$ENV_FILE")" == true ]]
   local_sandbox_ready
 else
-  bash deploy/runtime/upgrade.sh --candidate "$candidate" --apply "$mode"
+  A2U_MIGRATE_PUBLIC_ORIGIN=https://new.example.invalid bash deploy/runtime/upgrade.sh --candidate "$candidate" --apply "$mode"
 fi
 release_dir="$(cat /opt/a2u/backups/v24-last-release)"
+verify_origin(){
+  for key in A2U_SITE_ORIGIN APP_URL A2U_PERSONAL_AI_ORIGIN; do
+    [[ "$(env_value "$key" "$ENV_FILE")" == https://new.example.invalid ]]
+    [[ "$(podman exec a2u-app printenv "$key")" == https://new.example.invalid ]]
+  done
+}
+verify_origin
+verify_queue
 if [[ "$source_schema" == 6 ]]; then
   grep -q 'Dedicated A2U schema ready' "$release_dir/migration.log"
 else
@@ -204,6 +218,9 @@ print("Real container HTTP: Free custom heartbeat, isolated attempt count, timeo
 PY
 fi
 bash deploy/runtime/lifecycle.sh stop
+[[ "$(podman inspect a2u-runner --format '{{.State.ExitCode}}')" == 0 ]]
+if [[ "$source_schema" == 7 ]]; then [[ "$(podman inspect a2u-local-sandbox --format '{{.State.ExitCode}}')" == 0 ]]; fi
+echo "Runner and sandbox graceful stop: PASS"
 if [[ "$source_schema" == 7 ]]; then ! is_running a2u-local-sandbox; fi
 bash deploy/runtime/lifecycle.sh start
 if [[ "$source_schema" == 7 ]]; then is_running a2u-local-sandbox; local_sandbox_ready; fi
@@ -217,6 +234,9 @@ verify_app
 [[ "$(env_value A2U_SOURCE_COMMIT "$ENV_FILE")" == "$base" ]]
 [[ "$(env_value A2U_LOCAL_SANDBOX_ENABLED "$ENV_FILE")" == false ]]
 [[ "$(env_value A2U_LOCAL_SANDBOX_APPROVED "$ENV_FILE")" == false ]]
+verify_origin
+verify_queue
+echo "Explicit origin and queued job retained across upgrade and rollback: PASS"
 echo "Old image rollback on retained schema 7: PASS"
 restic snapshots --json | python3 -c 'import json,sys;assert len(json.load(sys.stdin))>=2'
 echo "Verified encrypted backup, disposable restore, upgrade and image rollback: PASS"

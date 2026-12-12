@@ -1,4 +1,5 @@
 """Single-job Unix socket broker. No app, DB or provider credentials."""
+import signal
 import ctypes, hmac, http.server, ipaddress, json, os, pathlib, resource, socket, socketserver, subprocess, tempfile
 MAX = 1024 * 1024
 SOCK = "/socket/runner.sock"
@@ -189,4 +190,16 @@ if __name__=="__main__":
     with Server(SOCK,Handler) as server:
         os.chmod(SOCK,0o600)
         print("A2U local seccomp sandbox preflight passed",flush=True)
-        server.serve_forever()
+        stopping = False
+        def request_stop(signum, frame):
+            global stopping
+            stopping = True
+        signal.signal(signal.SIGTERM, request_stop)
+        signal.signal(signal.SIGINT, request_stop)
+        server.timeout = 0.25
+        try:
+            while not stopping:
+                server.handle_request()
+        finally:
+            if pathlib.Path(SOCK).is_socket():
+                os.unlink(SOCK)

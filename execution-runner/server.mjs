@@ -23,6 +23,7 @@ const MAX = 1024 * 1024;
 const CODE_MAX = 32768;
 const TIMEOUT = 2500;
 let active = 0;
+let stopping = false;
 function json(res, status, body) {
   if (res.destroyed || res.headersSent) return;
   res.writeHead(status, {'content-type':'application/json','cache-control':'no-store'});
@@ -70,6 +71,7 @@ const handle = async (req,res) => {
   if (!authorized(req)) { req.resume(); return json(res,401,{error:'Unauthorized'}); }
   if (req.method === 'GET' && req.url === '/health') return json(res,200,{ok:true,mode,active});
   if (req.method !== 'POST' || req.url !== '/execute') { req.resume(); return json(res,404,{error:'Not found'}); }
+  if (stopping) { req.resume(); return json(res,503,{error:'Runner stopping'}); }
   if (active >= 2) { req.resume(); return json(res,429,{error:'Runner busy'}); }
   active++;
   let handedOff = false;
@@ -96,3 +98,14 @@ server.requestTimeout = 5000;
 server.headersTimeout = 3000;
 server.maxConnections = 32;
 server.listen(Number(process.env.PORT || 3200), process.env.RUNNER_HOST || '127.0.0.1');
+
+// PID 1 must explicitly handle termination. Existing bounded jobs may finish.
+function shutdown() {
+  if (stopping) return;
+  stopping = true;
+  server.close(() => process.exit(0));
+  server.closeIdleConnections();
+  setTimeout(() => { server.closeAllConnections(); process.exit(1); }, 10000).unref();
+}
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);

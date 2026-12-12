@@ -54,7 +54,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        schema: [6, 7]
+        schema: [6, 7, production7]
     steps:
       - uses: actions/checkout@v4
         with:

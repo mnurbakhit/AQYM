@@ -1634,8 +1634,8 @@ export default function App() {
       <div className="flex-1 flex min-h-0 overflow-hidden">
         <aside
           className={`${
-            sidebarCollapsed ? 'w-14' : 'w-[216px]'
-          } shrink-0 bg-white dark:bg-[#0D1016] border-r border-slate-200 dark:border-[#1B202C] flex flex-col justify-between transition-[width] duration-150`}
+            sidebarCollapsed ? 'w-14' : 'w-[232px]'
+          } a2u-studio-rail shrink-0 bg-white dark:bg-[#0D1016] border-r border-slate-200 dark:border-[#1B202C] flex flex-col justify-between transition-[width] duration-150`}
         >
           <div>
             {authToken && (
@@ -1650,6 +1650,7 @@ export default function App() {
 
             {/* Nav Links */}
             <nav aria-label="Workspace navigation" className="p-2 space-y-1">
+              {!sidebarCollapsed && <div className="px-3 py-2 text-[10px] font-semibold uppercase tracking-widest text-slate-500">Workspace</div>}
               {navItems.map((item) => {
                 const active = section === item.id;
                 return (
@@ -1700,7 +1701,7 @@ export default function App() {
         {section === 'editor' && activeWorkflow && (
           <>
             {/* Editor Contextual Header */}
-            <header className="min-h-13 py-2 flex-wrap px-3 md:px-5 border-b border-slate-200 dark:border-[#1B202C] bg-white/95 dark:bg-[#101318] flex items-center justify-between gap-3 shrink-0">
+            <header className="a2u-studio-toolbar min-h-13 py-2 flex-wrap px-3 md:px-5 border-b border-slate-200 dark:border-[#1B202C] bg-white/95 dark:bg-[#101318] flex items-center justify-between gap-3 shrink-0">
               {/* Left: Workflow Name + Publish State + Flow Type */}
               <div className="flex items-center gap-3 min-w-0 flex-1">
                 <input

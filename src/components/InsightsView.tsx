@@ -500,9 +500,9 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
 
   return (
     <div className="flex-1 overflow-y-auto p-6 md:p-8">
-      <div className="max-w-6xl mx-auto space-y-6">
+      <div className="max-w-[1440px] mx-auto space-y-6">
         {/* Header */}
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 rounded-2xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] p-5 md:p-6">
           <div>
             <div className="flex items-center gap-2 text-xs font-semibold text-[#2563EB] dark:text-[#60A5FA] mb-1">
               <BarChart3 className="w-4 h-4" />
@@ -559,7 +559,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
 
         {/* Sub-navigation + Interactive Filters */}
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-[#11151E] border border-slate-200 dark:border-[#262D3D] rounded-xl w-fit">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-slate-100 dark:bg-[#11151E] border border-slate-200 dark:border-[#262D3D] rounded-xl w-fit">
             {[
               { id: 'overview' as InsightsTab, label: 'Overview & Telemetry', icon: <BarChart3 className="w-3.5 h-3.5" /> },
               { id: 'creators' as InsightsTab, label: 'Creators & Usage Limits', icon: <Users className="w-3.5 h-3.5" /> },
@@ -644,7 +644,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
 
         {/* 4-Column KPI Strip */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="p-5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821]">
+          <div className="p-5 rounded-2xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] shadow-sm">
             <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
               <span>Executions (Filtered)</span>
               <Activity className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA]" />
@@ -657,7 +657,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
             </div>
           </div>
 
-          <div className="p-5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821]">
+          <div className="p-5 rounded-2xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] shadow-sm">
             <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
               <span>Success Rate</span>
               <CheckCircle2 className="w-4 h-4 text-emerald-500" />
@@ -670,7 +670,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
             </div>
           </div>
 
-          <div className="p-5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821]">
+          <div className="p-5 rounded-2xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] shadow-sm">
             <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
               <span>Avg / P95 Duration</span>
               <Clock className="w-4 h-4 text-sky-500" />
@@ -686,7 +686,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
             </div>
           </div>
 
-          <div className="p-5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821]">
+          <div className="p-5 rounded-2xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] shadow-sm">
             <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
               <span>{activePlanDef ? `${activePlanDef.name} Plan Quotas` : 'Unlimited Usage'}</span>
               <Gauge className="w-4 h-4 text-violet-500" />
@@ -719,7 +719,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
           <>
             {/* Dual Analytics Row: Latency Chart + Trigger Distribution */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-              <div className="lg:col-span-2 p-5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821]">
+              <div className="lg:col-span-2 p-5 rounded-2xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] shadow-sm">
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                   <div>
                     <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -837,7 +837,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
               </div>
 
               {/* Trigger Mode Breakdown & Failure Hotspots */}
-              <div className="p-5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] space-y-4">
+              <div className="p-5 rounded-2xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] shadow-sm space-y-4">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
                     <Layers className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA]" />
@@ -1248,7 +1248,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
         {activeTab === 'plans' && (
           <div className="space-y-6">
             {/* Active User Quota Meters */}
-            <div className="p-5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] space-y-4">
+            <div className="p-5 rounded-2xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] shadow-sm space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">

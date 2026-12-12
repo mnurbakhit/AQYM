@@ -106,3 +106,21 @@ MOCK
   (flock -n 8) 8>"$fixture/backups/.runtime.lock"
 done
 echo 'Manager refresh success and injected install/health rollback: PASS'
+
+# Domain migration preserves unrelated settings and original source.
+cp "$test_dir/new" "$test_dir/domain-candidate"
+cp "$test_dir/new" "$test_dir/domain-rollback"
+for candidate_file in "$test_dir/domain-candidate" "$test_dir/domain-rollback"; do
+  migrate_candidate_origin "$candidate_file" https://a2u-node.cloud
+  for key in A2U_SITE_ORIGIN APP_URL A2U_PERSONAL_AI_ORIGIN; do
+    [[ "$(env_value "$key" "$candidate_file")" == https://a2u-node.cloud ]]
+  done
+  [[ "$(env_value SESSION_SECRET "$candidate_file")" == unchanged-test-value ]]
+  [[ "$(stat -c %a "$candidate_file")" == 600 ]]
+  cp "$candidate_file" "$test_dir/domain-before"
+  if (migrate_candidate_origin "$candidate_file" http://bad.invalid); then exit 1; fi
+  cmp "$candidate_file" "$test_dir/domain-before"
+done
+[[ "$(env_value APP_URL "$test_dir/new")" == https://custom.example.invalid ]]
+if (migrate_candidate_origin "$ENV_FILE" https://a2u-node.cloud); then exit 1; fi
+echo 'Candidate and rollback domain migration: PASS'

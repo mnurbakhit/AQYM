@@ -62,7 +62,7 @@ jobs:
             await editor.press('Enter');
             assert.equal(await editor.inputValue(),'if (true) {\n  ');
             await editor.fill('<script>bad</script>');
-            assert.equal(await page.locator('pre').innerText(),'<script>bad</script>');
+            assert.equal(await page.locator('pre').textContent(),'<script>bad</script>\n');
             assert.equal(await page.locator('pre script').count(),0);
           } finally {await browser.close();}
           JS

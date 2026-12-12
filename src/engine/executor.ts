@@ -1621,6 +1621,7 @@ ${text}`;
         throw new Error('Select an Instagram Graph API Bearer Token credential.');
       }
       const action = String(params.action || 'list_media');
+      if (!['list_media', 'get_account', 'publish_media'].includes(action)) throw new Error('Unsupported Instagram action.');
       const igUserId = String(resolveExpression(String(params.igUserId || ''), inputItems[0] || { json: {} }, 0, nodeOutputsByName)).trim();
       if (!igUserId) throw new Error('Instagram Graph User ID is required.');
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -1658,8 +1659,8 @@ ${text}`;
         const caption = String(resolveExpression(String(params.caption || ''), item, i, nodeOutputsByName));
         if (!mediaUrl) throw new Error('Instagram Public HTTPS Media URL is required.');
         const parsedMediaUrl = new URL(mediaUrl);
-        if (parsedMediaUrl.protocol !== 'https:' && parsedMediaUrl.protocol !== 'http:') {
-          throw new Error('Instagram Media URL must use http:// or https://.');
+        if (parsedMediaUrl.protocol !== 'https:' || parsedMediaUrl.username || parsedMediaUrl.password) {
+          throw new Error('Instagram Media URL must use HTTPS without embedded credentials.');
         }
         const containerBody: Record<string, unknown> =
           mediaType === 'REELS'
@@ -1695,6 +1696,7 @@ ${text}`;
         throw new Error('Select a Facebook Page Access Token credential.');
       }
       const action = String(params.action || 'create_post');
+      if (!['list_posts', 'post_photo', 'create_post'].includes(action)) throw new Error('Unsupported Facebook action.');
       const pageId = String(resolveExpression(String(params.pageId || ''), inputItems[0] || { json: {} }, 0, nodeOutputsByName)).trim();
       if (!pageId) throw new Error('Facebook Page ID is required.');
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };

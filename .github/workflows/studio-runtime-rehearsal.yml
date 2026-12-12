@@ -1,0 +1,64 @@
+name: Studio runtime rehearsal
+on:
+  push:
+    branches: [feature/a2u-studio-inspector]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: a2u_test
+          POSTGRES_USER: a2u_test
+          POSTGRES_PASSWORD: disposable_test_password
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U a2u_test -d a2u_test" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://a2u_test:disposable_test_password@127.0.0.1:5432/a2u_test
+      A2U_TEST_DATABASE: disposable
+      A2U_DISABLE_INLINE_SCHEDULER: 'true'
+      A2U_DISABLE_INLINE_WORKER: 'true'
+      A2U_REQUIRE_POSTGRES: 'true'
+      A2U_FIREBASE_AUTH_ENABLED: 'false'
+      A2U_JS_RUNNER_ENABLED: 'false'
+      A2U_ENABLE_LIVE_PAYMENT_AUTOMATION: 'false'
+      A2U_ENCRYPTION_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+      SESSION_SECRET: test-only-secret-never-use-in-production-0123456789
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - run: bun install --frozen-lockfile
+      - run: |
+          for test in postgres workspace-postgres legacy-migration code-runtime background-runtime queue-management ai-account-usage personal-ai-postgres; do
+            node --experimental-transform-types --test "tests/$test.integration.test.ts"
+          done
+      - run: bash tests/runtime-shell.test.sh
+  podman-lifecycle:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        schema: [6, 7]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: sudo apt-get update -qq && sudo apt-get install -y podman restic
+      - name: Disposable upgrade, backup, restore and rollback
+        run: |
+          sudo git config --global --add safe.directory "$PWD"
+          sudo env GITHUB_ACTIONS=true A2U_PODMAN_TEST=disposable A2U_TEST_SOURCE_SCHEMA=${{ matrix.schema }} bash tests/runtime-podman.integration.sh

@@ -128,7 +128,7 @@ export default function App() {
     }
   });
   const [editorSubTab, setEditorSubTab] = useState<EditorSubTab>('canvas');
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => window.matchMedia('(max-width: 900px)').matches);
   const [showPublicHome, setShowPublicHome] = useState(false);
   const [billingAuth, setBillingAuth] = useState(false);
   const [authRestoring, setAuthRestoring] = useState(true);
@@ -1432,7 +1432,7 @@ export default function App() {
   }
 
   return (
-    <div data-testid="workspace-shell" data-user-id={currentUser.id} className="h-screen w-screen flex overflow-hidden bg-slate-50 dark:bg-[#0D1017] text-slate-900 dark:text-slate-100">
+    <div data-testid="workspace-shell" data-user-id={currentUser.id} className="h-dvh w-full flex overflow-hidden bg-slate-50 dark:bg-[#0D1017] text-slate-900 dark:text-slate-100">
       {/* Left Navigation Sidebar */}
       <aside
         className={`${
@@ -1490,6 +1490,8 @@ export default function App() {
             <button
               onClick={() => setSidebarCollapsed((c) => !c)}
               className="p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              aria-expanded={!sidebarCollapsed}
+              aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
               title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             >
               {sidebarCollapsed ? (
@@ -1511,7 +1513,7 @@ export default function App() {
           )}
 
           {/* Nav Links */}
-          <nav className="p-2.5 space-y-1">
+          <nav aria-label="Workspace navigation" className="p-2.5 space-y-1">
             {navItems.map((item) => {
               const active = section === item.id;
               return (
@@ -1519,7 +1521,8 @@ export default function App() {
                   key={item.id}
                   onClick={() => { setPaymentConnectionOrigin(undefined); setSection(item.id); }}
                   title={sidebarCollapsed ? item.label : undefined}
-                  aria-label={item.id === 'support' && item.badge ? `${item.label}, ${item.badge} new tickets` : undefined}
+                  aria-label={item.id === 'support' && item.badge ? `${item.label}, ${item.badge} new tickets` : item.label}
+                  aria-current={active ? 'page' : undefined}
                   className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                     active
                       ? 'bg-[#EA4B2B]/12 text-[#EA4B2B]'
@@ -1631,17 +1634,18 @@ export default function App() {
         {section === 'editor' && activeWorkflow && (
           <>
             {/* Editor Contextual Header */}
-            <header className="h-14 px-4 md:px-5 border-b border-slate-200 dark:border-[#242B3A] bg-white dark:bg-[#141821] flex items-center justify-between gap-3 shrink-0">
+            <header className="min-h-14 py-2 flex-wrap px-3 md:px-5 border-b border-slate-200 dark:border-[#242B3A] bg-white dark:bg-[#141821] flex items-center justify-between gap-3 shrink-0">
               {/* Left: Workflow Name + Publish State + Flow Type */}
               <div className="flex items-center gap-3 min-w-0 flex-1">
                 <input
                   type="text"
                   data-testid="workflow-name"
+                  aria-label="Workflow name"
                   value={activeWorkflow.name}
                   onChange={(e) =>
                     updateActiveWorkflow((wf) => ({ ...wf, name: e.target.value }))
                   }
-                  className="text-sm font-semibold text-slate-900 dark:text-slate-100 bg-transparent border-b border-transparent hover:border-slate-300 dark:hover:border-slate-700 focus:border-[#EA4B2B] focus:outline-none py-0.5 min-w-[140px] max-w-xs truncate"
+                  className="text-sm font-semibold text-slate-900 dark:text-slate-100 bg-transparent border-b border-transparent hover:border-slate-300 dark:hover:border-slate-700 focus:border-[#EA4B2B] focus:outline-none py-0.5 min-w-0 w-full max-w-xs truncate"
                 />
 
                 <div className="hidden sm:flex items-center gap-2 shrink-0 text-xs tabular-nums whitespace-nowrap">
@@ -1695,8 +1699,9 @@ export default function App() {
               </div>
 
               {/* Center: Canvas / Executions Sub-tabs */}
-              <div className="hidden md:flex items-center gap-1 p-1 bg-slate-100 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg shrink-0">
+              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg shrink-0">
                 <button
+                  aria-pressed={editorSubTab === 'canvas'}
                   onClick={() => setEditorSubTab('canvas')}
                   className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                     editorSubTab === 'canvas'
@@ -1708,6 +1713,7 @@ export default function App() {
                   <span>{t('editor.canvas')}</span>
                 </button>
                 <button
+                  aria-pressed={editorSubTab === 'executions'}
                   onClick={() => setEditorSubTab('executions')}
                   className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                     editorSubTab === 'executions'
@@ -1721,7 +1727,7 @@ export default function App() {
               </div>
 
               {/* Right: Issues AI Fix + Language + Logs + Save + Publish + Test */}
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center flex-wrap gap-2 min-w-0">
                 <div className="hidden xl:block">
                   <LanguageSelector
                     compact
@@ -1777,6 +1783,7 @@ export default function App() {
 
                 <button
                   data-testid="workflow-save"
+                  aria-label={dirty ? t('editor.save') : t('editor.saved')}
                   onClick={handleSaveWorkflow}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-[#283042] text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-600 transition-colors cursor-pointer whitespace-nowrap"
                 >

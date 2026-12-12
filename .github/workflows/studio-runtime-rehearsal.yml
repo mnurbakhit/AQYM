@@ -41,7 +41,10 @@ jobs:
           bun-version: '1.4.5'
       - run: bun install --frozen-lockfile
       - run: |
-          for test in postgres workspace-postgres legacy-migration code-runtime background-runtime queue-management ai-account-usage personal-ai-postgres; do
+          node --experimental-transform-types --test tests/postgres.integration.test.ts
+          node --experimental-transform-types --test tests/workspace-postgres.integration.test.ts
+          node --experimental-transform-types --test tests/legacy-migration.test.ts
+          for test in code-runtime background-runtime queue-management ai-account-usage personal-ai-postgres; do
             node --experimental-transform-types --test "tests/$test.integration.test.ts"
           done
       - run: bash tests/runtime-shell.test.sh

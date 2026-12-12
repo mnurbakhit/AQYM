@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   BookOpen,
@@ -102,6 +102,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
     { id: string; method: string; receivedAt: string; body: unknown }[]
   >([]);
   const [sendingTestHook, setSendingTestHook] = useState(false);
+  const telegramRequest = useRef(0);
   const [tgDetecting, setTgDetecting] = useState(false);
   const [tgBotInfo, setTgBotInfo] = useState<{
     username?: string;
@@ -172,9 +173,12 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
   };
 
   const handleDetectTelegramBot = async (discoverChats = false) => {
+    const request = ++telegramRequest.current;
+    const current = () => request === telegramRequest.current;
     const credId = String(node.parameters?.credentialId || '');
     const cred = credentials.find((c) => c.id === credId);
     if (!cred || (!cred.value?.trim() && !cred.hasValue)) {
+      setTgDetecting(false);
       setTgBotInfo({ chats: [], error: 'Select a Telegram Bot Token credential first.' });
       return;
     }
@@ -198,6 +202,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
           },
           { attachAuth: true }
         );
+      if (!current()) return;
       const username = meRes?.data?.result?.username;
       if (!username) throw new Error('Bot token verification failed.');
       setTgBotInfo({ username, chats: [] });
@@ -219,6 +224,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
           },
           { attachAuth: true }
         );
+      if (!current()) return;
       const updates = updRes?.data?.result || [];
 
       const seen = new Set<string>();
@@ -239,19 +245,23 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
       }
       setTgBotInfo({ username, chats });
     } catch (err) {
+      if (!current()) return;
       setTgBotInfo({
         chats: [],
         error: 'Telegram request failed. Verify the saved BotFather token. Chat discovery requires polling mode; use a specific chat ID if a webhook is configured.',
       });
     } finally {
-      setTgDetecting(false);
+      if (current()) setTgDetecting(false);
     }
   };
 
   useEffect(() => {
-    if (node.type !== 'telegram' || !node.parameters.credentialId) return;
-    void handleDetectTelegramBot(false);
-  }, [node.id, node.type, node.parameters.credentialId]);
+    ++telegramRequest.current;
+    setTgBotInfo(null);
+    setTgDetecting(false);
+    if (node.type === 'telegram' && node.parameters?.credentialId) void handleDetectTelegramBot(false);
+    return () => { ++telegramRequest.current; };
+  }, [node.id, node.type, node.parameters?.credentialId]);
 
   const inputItems: DataItem[] = useMemo(() => {
     if (result?.inputItems && result.inputItems.length > 0) {

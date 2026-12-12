@@ -116,7 +116,7 @@ export const NodePaletteDialog: React.FC<NodePaletteDialogProps> = ({
                   onSelectNode(item.type);
                   setQuery('');
                 }}
-                className="w-full text-left px-3 py-2.5 rounded-xl border border-slate-200 dark:border-[#2B3242] hover:border-slate-400 dark:hover:border-[#2B3242] hover:bg-slate-50 dark:hover:bg-[#1B202C] transition-colors flex items-start gap-3 group cursor-pointer"
+                className="a2u-library-card w-full text-left px-3 py-3 rounded-xl border border-slate-200 dark:border-[#2B3242] hover:border-slate-400 dark:hover:border-[#2B3242] hover:bg-slate-50 dark:hover:bg-[#1B202C] transition-colors flex items-start gap-3 group cursor-pointer"
               >
                 <div
                   className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border ${accent.bg} ${accent.text} ${accent.border}`}

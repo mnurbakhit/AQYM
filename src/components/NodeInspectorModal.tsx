@@ -92,6 +92,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
   const accent = getCategoryAccent(def?.category || 'network');
   const result = nodeResults[node.id];
 
+  const [mobilePane, setMobilePane] = useState<'input' | 'configure' | 'output'>('configure');
   const [centerTab, setCenterTab] = useState<'parameters' | 'settings'>('parameters');
   const [selectedOutputHandle, setSelectedOutputHandle] = useState<string>(
     def?.outputs[0]?.id || 'main'
@@ -111,6 +112,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
   useEffect(() => {
     setSelectedOutputHandle(def?.outputs[0]?.id || 'main');
     setCenterTab('parameters');
+    setMobilePane('configure');
   }, [node.id, def]);
 
   useEffect(() => {
@@ -316,9 +318,10 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[1440px] h-[91vh] rounded-2xl bg-slate-200/85 dark:bg-[#090C12] border border-slate-300 dark:border-[#22293A] shadow-2xl flex flex-col overflow-hidden"
+        role="dialog" aria-modal="true" aria-label="Node configuration studio"
+        className="w-full max-w-[1600px] h-[94dvh] rounded-2xl bg-slate-200/85 dark:bg-[#090C12] border border-slate-300 dark:border-[#22293A] shadow-2xl flex flex-col overflow-hidden"
       >
-        {/* Top n8n-style Workspace Return Strip */}
+        {/* Studio navigation */}
         <div className="px-4 py-2 border-b border-slate-200 dark:border-[#1E2433] flex items-center justify-between gap-4 bg-white/90 dark:bg-[#0E121B] shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
@@ -348,10 +351,13 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
           </div>
         </div>
 
-        {/* 3-Pane n8n NDV Body: Recessed Wings + Elevated Center Node Card */}
-        <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0 gap-2.5 p-2.5 md:p-3 overflow-hidden">
+        {/* Responsive configuration studio */}
+        <nav aria-label="Inspector panels" className="lg:hidden flex gap-2 px-3 py-2 bg-white dark:bg-[#10151F]">
+          {(['input', 'configure', 'output'] as const).map(pane => <button key={pane} type="button" aria-pressed={mobilePane === pane} onClick={() => setMobilePane(pane)} className={`flex-1 rounded-lg px-3 py-2 text-xs font-semibold capitalize ${mobilePane === pane ? 'bg-blue-600 text-white' : 'bg-slate-100 dark:bg-slate-800'}`}>{pane}</button>)}
+        </nav>
+        <div className="flex-1 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1fr)] min-h-0 gap-2.5 p-2.5 md:p-3 overflow-hidden">
           {/* LEFT WING: INPUT */}
-          <div className="lg:col-span-4 flex flex-col min-h-0 rounded-xl border border-slate-200 dark:border-[#1F2636] bg-white/90 dark:bg-[#0E121A] overflow-hidden">
+          <div className={`${mobilePane === 'input' ? 'flex' : 'hidden'} lg:flex flex-col min-w-0 min-h-0 rounded-xl border border-slate-200 dark:border-[#1F2636] bg-white/90 dark:bg-[#0E121A] overflow-hidden`}>
             <div className="px-4 py-2.5 border-b border-slate-200 dark:border-[#1F2636] flex items-center justify-between shrink-0">
               <span className="text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">
                 Input
@@ -370,7 +376,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
           </div>
 
           {/* CENTER ELEVATED CARD: PARAMETERS & SETTINGS */}
-          <div className="lg:col-span-4 flex flex-col min-h-0 rounded-xl border border-slate-300 dark:border-[#323C52] bg-white dark:bg-[#161B26] shadow-2xl overflow-hidden">
+          <div className={`${mobilePane === 'configure' ? 'flex' : 'hidden'} lg:flex flex-col min-w-0 min-h-0 rounded-xl border border-slate-300 dark:border-[#323C52] bg-white dark:bg-[#161B26] overflow-hidden`}>
             {/* Node Card Header */}
             <div className="px-4 pt-3 pb-0 border-b border-slate-200 dark:border-[#262E40] bg-slate-50/90 dark:bg-[#1A202D] shrink-0 space-y-2.5">
               <div className="flex items-center justify-between gap-2.5">
@@ -383,6 +389,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                   <div className="min-w-0 flex-1">
                     <input
                       type="text"
+                      aria-label="Node name"
                       value={node.name}
                       onChange={(e) => onUpdateNode({ ...node, name: e.target.value })}
                       className="w-full bg-transparent text-sm font-semibold text-slate-900 dark:text-slate-100 focus:outline-none border-b border-transparent focus:border-[#2563EB] py-0.5 truncate"
@@ -392,7 +399,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
 
                 <button
                   onClick={() => onRunUpToNode(node.id)}
-                  disabled={isExecuting}
+                  disabled={isExecuting || !manualRunsEnabled}
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
                   {isExecuting ? (
@@ -409,6 +416,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                 <div className="flex items-center gap-4">
                   <button
                     type="button"
+                    aria-pressed={centerTab === 'parameters'}
                     onClick={() => setCenterTab('parameters')}
                     className={`pb-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
                       centerTab === 'parameters'
@@ -420,6 +428,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                   </button>
                   <button
                     type="button"
+                    aria-pressed={centerTab === 'settings'}
                     onClick={() => setCenterTab('settings')}
                     className={`inline-flex items-center gap-1 pb-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
                       centerTab === 'settings'
@@ -2208,11 +2217,9 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                   </p>
                 </div>
               )}
-            </div>
-
-            {/* Parameters Footer: Scrollable Square-Sized Step-by-Step Documentation */}
-            <div className="border-t border-slate-200 dark:border-[#262E40] bg-slate-50/90 dark:bg-[#10151F] px-4 py-3 shrink-0">
-              <div className="w-56 h-56 xl:w-64 xl:h-64 mx-auto rounded-xl border border-slate-200 dark:border-[#2A3346] bg-white dark:bg-[#0D1017] p-3.5 overflow-y-auto shadow-inner space-y-2.5">
+            <details className="rounded-xl border border-slate-200 dark:border-[#262E40] p-3">
+              <summary className="cursor-pointer text-xs font-semibold">Setup guide &amp; documentation</summary>
+              <div className="mt-3 space-y-3">
                 <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#2563EB] dark:text-[#60A5FA]">
                   <BookOpen className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">{nodeDoc.title}</span>
@@ -2278,13 +2285,14 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                   </div>
                 )}
               </div>
+            </details>
             </div>
             </div>
             )}
           </div>
 
           {/* RIGHT WING: OUTPUT */}
-          <div className="lg:col-span-4 flex flex-col min-h-0 rounded-xl border border-slate-200 dark:border-[#1F2636] bg-white/90 dark:bg-[#0E121A] overflow-hidden">
+          <div className={`${mobilePane === 'output' ? 'flex' : 'hidden'} lg:flex flex-col min-w-0 min-h-0 rounded-xl border border-slate-200 dark:border-[#1F2636] bg-white/90 dark:bg-[#0E121A] overflow-hidden`}>
             <div className="px-4 py-2.5 border-b border-slate-200 dark:border-[#1F2636] flex items-center justify-between gap-2 shrink-0">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-semibold uppercase tracking-wide text-slate-600 dark:text-slate-300">

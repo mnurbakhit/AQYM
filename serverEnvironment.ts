@@ -14,7 +14,7 @@ let loading: Promise<void> | undefined;
 export async function loadServerEnvironment(force = false): Promise<void> {
   for(const key of retiredAiKeys)delete process.env[key];
   if (!hasSqlConfig()) return;
-  if (!force && Date.now()-refreshedAt < 5000) return;
+  if (!force && Date.now()-refreshedAt < 15000) return;
   if (loading) { await loading; if (!force) return; }
   const work = (async () => {
     await ensureMigrationsApplied();

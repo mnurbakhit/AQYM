@@ -35,11 +35,61 @@ sandbox_start(){
   sandboxns=$(readlink "/proc/$pid/ns/net") || return 1
   [[ "$hostns" != "$sandboxns" ]]
 }
+validate_public_origins(){
+  local file="$1" key value
+  for key in A2U_SITE_ORIGIN APP_URL A2U_PERSONAL_AI_ORIGIN; do
+    value="$(env_value "$key" "$file")" || die "Duplicate origin setting: $key"
+    python3 -c 'import re,sys
+from urllib.parse import urlsplit
+v=sys.argv[1]
+try:
+ p=urlsplit(v)
+ valid=bool(re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?",v)) and bool(p.hostname) and all(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?",x) for x in p.hostname.split(".")) and (p.port is None or 1<=p.port<=65535)
+except ValueError:
+ valid=False
+sys.exit(0 if valid else 1)' "$value" || die "Invalid or missing HTTPS origin: $key"
+  done
+}
+# Prepare a private candidate environment only; never edit the live environment.
+# Require an explicit operator-selected origin and reject ambiguous duplicate keys.
+migrate_candidate_origin(){
+  local file="$1" origin="$2"
+  [[ "$file" != "$ENV_FILE" && -f "$file" && ! -L "$file" ]] || die "Expected private candidate environment"
+  python3 - "$file" "$origin" <<'PY' || die "Candidate origin migration failed"
+import os,re,sys,tempfile
+from urllib.parse import urlsplit
+path,origin=sys.argv[1:]
+try:
+ p=urlsplit(origin)
+ valid=bool(re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?",origin)) and bool(p.hostname) and all(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?",x) for x in p.hostname.split(".")) and (p.port is None or 1<=p.port<=65535)
+except ValueError:
+ valid=False
+if not valid: sys.exit("Invalid explicit HTTPS origin")
+keys=("A2U_SITE_ORIGIN","APP_URL","A2U_PERSONAL_AI_ORIGIN")
+with open(path,"rb") as f: lines=f.read().splitlines(keepends=True)
+prefixes=tuple(k.encode()+b"=" for k in keys)
+if any(sum(line.startswith(prefix) for line in lines)>1 for prefix in prefixes): sys.exit("Duplicate origin setting")
+data=b"".join(line for line in lines if not line.startswith(prefixes))
+if data and not data.endswith(b"\n"): data+=b"\n"
+data+=b"".join(prefix+origin.encode()+b"\n" for prefix in prefixes)
+fd,tmp=tempfile.mkstemp(prefix=".origin-",dir=os.path.dirname(path) or ".")
+try:
+ with os.fdopen(fd,"wb") as f:
+  f.write(data)
+  f.flush()
+  os.fsync(f.fileno())
+ os.replace(tmp,path)
+finally:
+ if os.path.exists(tmp): os.unlink(tmp)
+PY
+  validate_public_origins "$file"
+}
 sandbox_candidate_env(){
   local file="$1" tmp
+  validate_public_origins "$file"
   tmp=$(mktemp "$ROOT/backups/sandbox-env.XXXXXXXX")
-  sed -E '/^(A2U_LOCAL_SANDBOX_ENABLED|A2U_LOCAL_SANDBOX_APPROVED|A2U_LOCAL_SANDBOX_TOKEN|A2U_PERSONAL_AI_ORIGIN)=/d' "$file" > "$tmp"
-  printf '\nA2U_LOCAL_SANDBOX_ENABLED=true\nA2U_LOCAL_SANDBOX_APPROVED=true\nA2U_PERSONAL_AI_ORIGIN=https://a2u.hurd.academy\n' >> "$tmp"
+  sed -E '/^(A2U_LOCAL_SANDBOX_ENABLED|A2U_LOCAL_SANDBOX_APPROVED|A2U_LOCAL_SANDBOX_TOKEN)=/d' "$file" > "$tmp"
+  printf '\nA2U_LOCAL_SANDBOX_ENABLED=true\nA2U_LOCAL_SANDBOX_APPROVED=true\n' >> "$tmp"
   chmod 600 "$tmp"
   mv -f "$tmp" "$file"
 }

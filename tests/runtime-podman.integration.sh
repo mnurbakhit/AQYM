@@ -64,6 +64,7 @@ printf 'POSTGRES_PASSWORD=%s\n' "$admin_password" > /opt/a2u/.a2u-db-admin.env
   printf 'A2U_BACKUP_PASSPHRASE=%s\n' "$(openssl rand -hex 32)"
   printf 'A2U_IMAGE_TAG=%s\nA2U_SOURCE_COMMIT=%s\n' "$oldtag" "$base"
   printf 'A2U_JS_RUNNER_ENABLED=true\nA2U_RUNNER_MODE=trusted-staging\nA2U_ISOLATED_JS_RUNNER_URL=http://a2u-runner:3200/execute\nA2U_ISOLATED_JS_RUNNER_TOKEN=%s\n' "$runner_token"
+  printf 'A2U_SITE_ORIGIN=https://custom.example.invalid\nAPP_URL=https://custom.example.invalid\nA2U_PERSONAL_AI_ORIGIN=https://custom.example.invalid\n'
   printf 'A2U_ALLOW_TRUSTED_MEMBER_JS=false\nA2U_BOOT_BACKGROUND=false\n'
 } > "$ENV_FILE"
 printf 'A2U_DB_USER=a2u_app\nA2U_DB_PASSWORD=%s\nPOSTGRES_USER=a2u_db_admin\nPOSTGRES_DB=a2u\nPGDATA=/var/lib/postgresql/data/pgdata\nPOSTGRES_PASSWORD=%s\n' "$app_password" "$admin_password" > "$work/pg.env"

@@ -146,7 +146,7 @@ async function proxyHttp(args: {
         ...(args.credentialQueryParam ? { credentialQueryParam: args.credentialQueryParam } : {}),
       }),
     },
-    { attachAuth: Boolean(args.credentialId) }
+    { attachAuth: true }
   );
   if (payload.status >= 400) {
     const detail =

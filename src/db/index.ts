@@ -29,6 +29,20 @@ function getSafeSchemaSearchPathOption(): string | undefined {
   return `-c search_path=${raw}`;
 }
 
+function isTransientPgDisconnect(err: unknown): boolean {
+  const obj = err as { message?: string; code?: string } | null;
+  const msg = String(obj?.message || '');
+  const code = String(obj?.code || '');
+  return (
+    /Connection terminated unexpectedly|ECONNRESET|EPIPE|ETIMEDOUT|socket hang up/i.test(msg) ||
+    code === '57P01' ||
+    code === '57P02' ||
+    code === '57P03' ||
+    code === 'ECONNRESET' ||
+    code === 'ETIMEDOUT'
+  );
+}
+
 function buildPoolConfig(): PoolConfig {
   const sqlHost = process.env.SQL_HOST?.trim();
   const sqlUser = process.env.SQL_USER?.trim();
@@ -43,8 +57,10 @@ function buildPoolConfig(): PoolConfig {
       password: sqlPassword,
       database: sqlDbName,
       max: Math.max(4, Number(process.env.DATABASE_POOL_MAX) || 10),
-      idleTimeoutMillis: 30_000,
+      idleTimeoutMillis: 10_000,
       connectionTimeoutMillis: 15_000,
+      keepAlive: true,
+      keepAliveInitialDelayMillis: 10_000,
       ssl: false,
       ...(options ? { options } : {}),
     };
@@ -69,8 +85,10 @@ function buildPoolConfig(): PoolConfig {
     password: decodeURIComponent(parsed.password || ''),
     database: parsed.pathname.replace(/^\//, '') || 'a2u',
     max: Math.max(4, Number(process.env.DATABASE_POOL_MAX) || 12),
-    idleTimeoutMillis: 30_000,
+    idleTimeoutMillis: 10_000,
     connectionTimeoutMillis: 15_000,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10_000,
     ...(options ? { options } : {}),
     ...(useSsl
       ? {
@@ -86,6 +104,11 @@ export function getPool(): PgPool {
   if (!globalThis._a2uPostgresPool) {
     globalThis._a2uPostgresPool = new Pool(buildPoolConfig());
     globalThis._a2uPostgresPool.on('error', (err) => {
+      if (isTransientPgDisconnect(err)) {
+        // pg.Pool automatically removes disconnected idle clients and opens a fresh one on next use.
+        console.warn('[A2U Postgres] Idle SQL pool client disconnected:', err.message);
+        return;
+      }
       console.error('[A2U Postgres] Unexpected error on idle SQL pool client:', err.message);
     });
   }
@@ -113,6 +136,8 @@ export function createAdminPool(): PgPool | null {
     max: 2,
     idleTimeoutMillis: 10_000,
     connectionTimeoutMillis: 15_000,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10_000,
     ssl: false,
     ...(options ? { options } : {}),
   });

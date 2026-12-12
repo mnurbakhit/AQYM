@@ -1,38 +1,70 @@
-# A2U v2.1 — private staging candidate
-Do not install on production until this draft PR is reviewed and tested. No host kernel, cgroup, GRUB, firewall, Apache or unrelated containers are modified automatically.
-## Preflight
-Use a dedicated disposable VPS or VM first. Rootful Podman and podman-compose must already exist. Use read-only GitHub deploy credentials, never paste tokens into shell history.
+# A2U v2.5.0 — Self-Hosted VPS Deployment & Operations Guide
+
+Target host baseline: **AlmaLinux 8.10**, rootful **Podman** (cgroup v1 compatible), **PostgreSQL 17** (schema **v7**), **Apache (`httpd`) TLS reverse proxy**, **Restic** backups, installation directory **`/opt/a2u`**, upstream loopback port **`3100`**.
+
+> Do not alter unrelated Apache virtual hosts, system firewall rules not scoped to A2U, host kernel/GRUB boot flags, or production databases without a verified Restic backup first.
+
+## 1. Domain & Apache Reverse Proxy (`https://a2u-node.cloud`)
+
+An isolated Apache virtual host template is provided at `deploy/apache/a2u-node.cloud.conf.example`:
+- Port `80` serves `/.well-known/acme-challenge/` locally and redirects all other traffic (`301`) to `https://a2u-node.cloud/`.
+- `https://www.a2u-node.cloud` permanently redirects (`301`) to `https://a2u-node.cloud/`.
+- `https://a2u-node.cloud` enforces TLS 1.2+, HSTS/security headers, 16 MiB request cap, unbuffered SSE on `/api/support/events`, and proxies to `http://127.0.0.1:3100`.
+
+Before installing:
+1. Ensure TLS certificates exist for `a2u-node.cloud` and `www.a2u-node.cloud`.
+2. Copy the template to `/etc/httpd/conf.d/a2u-node.cloud.conf` without touching any other vhost files.
+3. Validate with `sudo httpd -t` before reloading Apache (`sudo systemctl reload httpd`).
+
+## 2. Environment Configuration (`.env`)
+
+Copy `.env.example` to `/opt/a2u/.env` and set persistent secrets:
+- `A2U_SITE_ORIGIN=https://a2u-node.cloud`
+- `APP_URL=https://a2u-node.cloud`
+- `A2U_ENCRYPTION_KEY=<64-hex-chars>` (preserve existing production key; never rotate blindly without re-encrypting)
+- `SESSION_SECRET=<64-hex-chars>`
+- Keep `A2U_LOCAL_SANDBOX_ENABLED=false`, `A2U_LOCAL_SANDBOX_APPROVED=false`, and `A2U_ENABLE_LIVE_PAYMENT_AUTOMATION=false` unless separately reviewed and approved.
+
+## 3. Preflight & Fresh Installation (Staging First)
+
+Test on a disposable staging host before touching production:
 ```sh
-git clone --branch feature/a2u-vps-wasm https://github.com/mnurbakhit/AQYM.git /opt/a2u
+git clone --branch main https://github.com/mnurbakhit/AQYM.git /opt/a2u
 cd /opt/a2u
 sudo bash deploy/scripts/preflight.sh compatibility
-```
-Compatibility mode has no kernel memory isolation, so only private trusted staging. Hardened mode additionally requires cgroup v2 and functioning controllers; check actual enforcement. Neither mode changes boot configuration.
-## Fresh installation (only after disposable test)
-```sh
 sudo bash deploy/scripts/install.sh
 sudo bash deploy/scripts/verify.sh
 ```
-Fixed resource names: a2u-app, a2u-postgres, a2u-worker, a2u-scheduler, a2u-net. Port 3100 bound to loopback. PostgreSQL only; no mandatory Redis. Existing installations are refused, not adopted. App and DB start first; worker and scheduler are intentionally not started. Keep code execution and payment automation disabled. Use SSH tunnel: ssh -N -L 3100:127.0.0.1:3100 USER@SERVER. Cookie behavior requires HTTPS for production; use approved private TLS staging before testing login.
-## Authentication and data
-Native email/password works independently of Firebase in principle; test before release. Firebase is optional, disabled by default; existing Google-only users must have a secure account recovery plan before transition. Direct Google OIDC is optional: GOOGLE_AUTH_ENABLED=true with HTTPS origin, client ID, secret and exact /api/auth/google/callback URI. Existing Firebase-only accounts retain optional legacy login; email matching is not account linking. TOTP/SMS-required accounts must use existing verified login. Test real Google login before enabling. No automatic legacy data import: use a backup and isolated migration test. Schema v5 includes encrypted admin-managed integration settings. The workspace and KV mapping are corrected, but full migration remains unverified.
-## Lifecycle
-```sh
-sudo bash deploy/scripts/start.sh
-sudo bash deploy/scripts/stop.sh
-sudo bash deploy/scripts/verify.sh
-```
-Systemd unit is for /opt/a2u and rootful Podman; enable only after manual startup testing. Existing Apache sites remain untouched. The example vhost is private by default. Verify ACME path and certificates before installing it, then configtest before reload; never overwrite existing files.
-## Backup, recovery and update
-Restic must already be installed by the administrator. Keep a separate backup password and master encryption key offsite. Default repository is dedicated local backups/restic; configure a dedicated remote RESTIC_REPOSITORY for offsite copies. Initialize once with `sudo bash deploy/scripts/backup.sh --init`. Create backup with `sudo bash deploy/scripts/backup.sh`. Restic authenticates/encrypts the snapshot and checks repository integrity. Test a restore in a fresh network-isolated PostgreSQL container on a disposable server: `sudo bash deploy/scripts/restore.sh --test latest`. No live restore. Recovery of app files, .env and encryption keys requires review; never source restored env on production blindly. Optional retention is disabled by default. Use a separate staging checkout for schema changes. For a reviewed, fetched, same-schema commit only: `sudo bash deploy/scripts/update.sh --candidate FULL_COMMIT_SHA`. Roll back using `sudo bash deploy/scripts/rollback.sh --last-good`. Both refuse active background services and incompatible schema/deployment changes. All lifecycle scripts need real disposable tests before production use.
-## JavaScript
-See execution-runner/README.md. Experimental trusted staging only; not installed or enabled by default. No cgroup v2 dependency at WASM runtime level. Public sandbox security, pinned runner transitive lock, frontend expressions and remote integration remain unverified.
 
-### Optional runner (trusted administrator test only)
-Build the runner separately in a disposable staging environment. Set A2U_JS_RUNNER_ENABLED=true, A2U_RUNNER_MODE=trusted-staging, A2U_ISOLATED_JS_RUNNER_URL=http://a2u-runner:3200/execute, and a unique token generated by openssl rand -hex 32 in .env. Start it using podman-compose --env-file .env -f deploy/podman-compose.yml -f deploy/compose.runner.yml up -d a2u-runner, then recreate only a2u-app. The runner has no published port, database credentials or volume mounts. Enable Code Node in Super Admin settings. Both browser and server Code Nodes use the authenticated runner; arbitrary browser expressions are now rejected. This breaks unsupported JavaScript expressions intentionally; use JSON paths or Code Node. This is NOT a hardened public runner. No automatic runner startup. Do not enable on the shared production VPS until isolated testing is complete.
+Fixed container/network names: `a2u-app`, `a2u-postgres`, `a2u-worker`, `a2u-scheduler`, `a2u-net` (bound to `127.0.0.1:3100`).
+`deploy/postgres/10-init.sh` enforces strict DB privilege separation (`a2u_db_admin` for migrations only; non-superuser `a2u_app` for runtime services).
 
-## Validation and release gate
-See TEST_REPORT.md and the GitHub Actions validation workflow. Run all tests on a disposable host. Native authentication, direct Google OIDC and encrypted admin settings are implemented but not yet end-to-end tested. Do not merge or deploy publicly until all release gates are satisfied.
+## 4. Runtime Lifecycle, Verified Backup, Upgrade & Rollback
 
-## Database privilege separation
-Fresh install creates a separate root-only .a2u-db-admin.env. PostgreSQL initializes a2u_db_admin and a non-superuser a2u_app. A one-shot migration container runs before API startup, then grants runtime CRUD, not DDL. Preserve both configuration files in encrypted backups. The application and workers never receive the admin password. Do not reuse this installer to adopt an existing database. Backup and migration on legacy installations require a separate reviewed procedure.
+- **Verified Restic Backup** (always run before upgrades):
+  ```sh
+  sudo bash deploy/runtime/backup-verified.sh
+  ```
+- **Schema v7 Safe Upgrade** (candidate must be a reviewed, fetched full commit SHA):
+  ```sh
+  sudo bash deploy/runtime/upgrade.sh --candidate <FULL_COMMIT_SHA> --apply --approve-schema-v7-image-only
+  ```
+- **Rollback to Last Good Image** (same-schema v7 rollback):
+  ```sh
+  sudo bash deploy/runtime/rollback.sh --last-image
+  ```
+- **Safe Build Cleanup** (retains last 7 days, active release/backup paths, images, and volumes):
+  ```sh
+  sudo bash deploy/runtime/cleanup.sh --dry-run
+  sudo bash deploy/runtime/cleanup.sh --apply
+  ```
+- **Health & Readiness Check**:
+  ```sh
+  curl -fsS http://127.0.0.1:3100/api/health
+  curl -fsS http://127.0.0.1:3100/api/ready
+  ```
+  Verify `ready: true`, `postgresConnected: true`, and `schemaVersion: 7`.
+
+## 5. Runtime Service Units
+
+Systemd templates live under `deploy/runtime/` (`a2u-runtime.service`, `a2u-runtime-check.service`, `a2u-runtime-check.timer`). Install and enable only after verifying clean manual startup via `deploy/scripts/verify.sh` and `/api/ready`.

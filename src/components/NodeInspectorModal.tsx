@@ -172,23 +172,30 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
   const handleDetectTelegramBot = async () => {
     const credId = String(node.parameters?.credentialId || '');
     const cred = credentials.find((c) => c.id === credId);
-    if (!cred?.value?.trim()) {
+    if (!cred || (!cred.value?.trim() && !cred.hasValue)) {
       setTgBotInfo({ chats: [], error: 'Select a Telegram Bot Token credential first.' });
       return;
     }
     setTgDetecting(true);
     setTgBotInfo(null);
     try {
-      const token = cred.value.trim();
+      const token = cred.value?.trim() || '';
+      const botSegment = token || '__BOT_TOKEN__';
+      const proxyHeaders: Record<string, string> = token ? {} : { __A2U_TELEGRAM_BOT__: '1' };
       const [{ data: meRes }, { data: updRes }] = await Promise.all([
         fetchJsonSafe<{ data?: { result?: { username?: string } } }>(
           '/api/http-proxy',
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ url: `https://api.telegram.org/bot${token}/getMe`, method: 'GET' }),
+            body: JSON.stringify({
+              url: `https://api.telegram.org/bot${botSegment}/getMe`,
+              method: 'GET',
+              headers: proxyHeaders,
+              ...(token ? {} : { credentialId: cred.id }),
+            }),
           },
-          { attachAuth: false }
+          { attachAuth: true }
         ),
         fetchJsonSafe<{ data?: { result?: Array<{
           message?: { chat?: { id?: number | string; type?: string; username?: string; first_name?: string; title?: string } };
@@ -198,9 +205,14 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
           {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ url: `https://api.telegram.org/bot${token}/getUpdates`, method: 'GET' }),
+            body: JSON.stringify({
+              url: `https://api.telegram.org/bot${botSegment}/getUpdates`,
+              method: 'GET',
+              headers: proxyHeaders,
+              ...(token ? {} : { credentialId: cred.id }),
+            }),
           },
-          { attachAuth: false }
+          { attachAuth: true }
         ),
       ]);
 

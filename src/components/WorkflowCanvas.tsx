@@ -562,6 +562,8 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
   return (
     <div
       ref={containerRef}
+      role="region"
+      aria-label="Workflow studio canvas"
       onWheel={handleWheel}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -1365,6 +1367,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
         <button
           onClick={handleFitView}
           className="p-1.5 rounded text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+          aria-label="Fit workflow to view"
           title="Fit view"
         >
           <Maximize2 className="w-3.5 h-3.5" />
@@ -1372,10 +1375,11 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
         <button
           onClick={onTidyLayout}
           className="px-2 py-1 rounded text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1 cursor-pointer whitespace-nowrap"
+          aria-label="Auto-arrange workflow"
           title="Auto-arrange workflow"
         >
           <LayoutGrid className="w-3.5 h-3.5" />
-          Tidy
+          Arrange
         </button>
       </div>
 
@@ -1385,17 +1389,17 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
           dragging={Boolean(draggingNodes||draggingGroup||resizingGroup)} disabled={isExecuting}
           onApply={onUpdateWorkflowBatch} onSelect={ids=>{setMultiSelectedIds(ids);setSelectedGroupId(null);onSelectNode(ids[0]??null);}}/>
       </div>
-      {/* Top-Right Floating Actions */}
+      {/* Studio creation tools */}
       <div
         onMouseDown={(e) => e.stopPropagation()}
-        className="absolute top-4 right-4 z-20 flex items-center gap-2"
+        className="absolute top-4 right-4 z-20 flex items-center gap-2 rounded-xl border border-slate-200 bg-white/95 p-1.5 shadow-sm dark:border-[#2B3345] dark:bg-[#171C27]"
       >
         <button
           onClick={() => createGroupAtPoint((200 - pan.x) / zoom, (140 - pan.y) / zoom)}
           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white dark:bg-[#171C27] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-[#2B3345] hover:border-[#EA4B2B] shadow-sm transition-colors cursor-pointer whitespace-nowrap"
         >
           <FolderPlus className="w-3.5 h-3.5 text-indigo-500" />
-          New Group
+          Group
         </button>
         <button
           onClick={onOpenPaletteBlank}

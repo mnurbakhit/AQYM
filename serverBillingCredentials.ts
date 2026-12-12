@@ -4,41 +4,11 @@ import type { Gateway, PaymentMode, WorkspaceGateway } from './src/data/billing.
 import { BillingError } from './serverPaymentHttp.ts';
 import { parseHipayLiveOrigin } from './serverMntPayments.ts';
 
+import { isBlockedHostname } from './serverSsrf.ts';
 import { saveServerEnvironment } from './serverEnvironment.ts';
 
 export function isBlockedCustomHost(hostname: string): boolean {
-  const lower = hostname.toLowerCase();
-  if (
-    lower === 'localhost' ||
-    lower === '127.0.0.1' ||
-    lower === '0.0.0.0' ||
-    lower === '::1' ||
-    lower === '[::1]' ||
-    lower.endsWith('.local') ||
-    lower.endsWith('.internal')
-  ) {
-    return true;
-  }
-  const cleanHost = lower.replace(/^\[|\]$/g, '');
-  if (cleanHost.startsWith('fc') || cleanHost.startsWith('fd') || cleanHost.startsWith('fe80:')) {
-    return true;
-  }
-  const ipv4Match = cleanHost.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (ipv4Match) {
-    const a = Number(ipv4Match[1]);
-    const b = Number(ipv4Match[2]);
-    if (
-      a === 10 ||
-      a === 127 ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 169 && b === 254) ||
-      a === 0
-    ) {
-      return true;
-    }
-  }
-  return false;
+  return isBlockedHostname(hostname);
 }
 
 export function validateCustomHttpsUrl(raw: string): string | undefined {

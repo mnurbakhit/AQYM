@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { codePermission, createCodeLimiter, executeWorkspaceCode } from '../serverCodePolicy.ts';
+
+const SQL_ENV_KEYS = ['SQL_HOST', 'SQL_PORT', 'SQL_USER', 'SQL_PASSWORD', 'SQL_DATABASE', 'SQL_INSTANCE_CONNECTION_NAME', 'DATABASE_URL'];
+for (const k of SQL_ENV_KEYS) delete process.env[k];
+
+const { codePermission, createCodeLimiter, executeWorkspaceCode } = await import('../serverCodePolicy.ts');
 const admin={id:'admin',role:'super_admin',status:'active'};
 const member={id:'trusted-id',role:'member',status:'active'};
 const stranger={id:'other',role:'member',status:'active'};

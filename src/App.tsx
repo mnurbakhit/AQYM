@@ -76,17 +76,13 @@ import {
 } from './types/workflow';
 import { applyAiFixToWorkflow, validateWorkflowIssues } from './utils/workflowValidator';
 
-type MainSection =
-  | 'editor'
-  | 'workflows'
-  | 'ai_builder'
-  | 'templates'
-  | 'executions'
-  | 'insights'
-  | 'credentials'
-  | 'support'
-  | 'profile'
-  | 'super_admin';
+import {
+  clearEditorRunNotice,
+  type MainSection,
+  type RunNoticeState,
+  shouldDisplayRunNotice,
+} from './utils/runNotice';
+
 type EditorSubTab = 'canvas' | 'executions';
 
 const STORAGE_KEYS = {
@@ -128,7 +124,7 @@ export default function App() {
     }
   });
   const [editorSubTab, setEditorSubTab] = useState<EditorSubTab>('canvas');
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => window.matchMedia('(max-width: 900px)').matches);
   const [showPublicHome, setShowPublicHome] = useState(false);
   const [billingAuth, setBillingAuth] = useState(false);
   const [authRestoring, setAuthRestoring] = useState(true);
@@ -181,9 +177,7 @@ export default function App() {
   const [isExecuting, setIsExecuting] = useState(false);
   const [activeRunningNodeId, setActiveRunningNodeId] = useState<string | null>(null);
   const [nodeResults, setNodeResults] = useState<Record<string, NodeExecutionResult>>({});
-  const [runNotice, setRunNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(
-    null
-  );
+  const [runNotice, setRunNotice] = useState<RunNoticeState | null>(null);
   const [dirty, setDirty] = useState(false);
   const [aiFixModalState, setAiFixModalState] = useState<{
     open: boolean;
@@ -207,6 +201,51 @@ export default function App() {
   const manualRun = useRef<AbortController|null>(null);
   const sessionTokenRef = useRef<string | null>(null);
   const authAttemptRef = useRef(0);
+  const sectionRef = useRef<MainSection>(section);
+  const activeWorkflowIdRef = useRef<string>(activeWorkflowId);
+
+  useEffect(() => {
+    sectionRef.current = section;
+  }, [section]);
+
+  useEffect(() => {
+    activeWorkflowIdRef.current = activeWorkflowId;
+  }, [activeWorkflowId]);
+
+  const navigateToSection = useCallback(
+    (next: MainSection, options?: { keepNotice?: boolean }) => {
+      const previous = sectionRef.current;
+      sectionRef.current = next;
+      setSection(next);
+      if (next !== 'editor') {
+        setInspectorNodeId(null);
+        setPaletteState({ open: false });
+      }
+      if (!options?.keepNotice) {
+        setRunNotice((prev) => {
+          if (next !== 'editor') {
+            return clearEditorRunNotice(prev);
+          }
+          if (previous !== 'editor' && prev?.section && prev.section !== 'editor') {
+            return null;
+          }
+          return prev;
+        });
+      }
+    },
+    []
+  );
+
+  const selectWorkflow = useCallback((id: string) => {
+    if (activeWorkflowIdRef.current !== id) {
+      activeWorkflowIdRef.current = id;
+      setActiveWorkflowId(id);
+      setNodeResults({});
+      setInspectorNodeId(null);
+      setSelectedNodeId(null);
+      setRunNotice(clearEditorRunNotice);
+    }
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -561,6 +600,8 @@ export default function App() {
     setBackgroundRuntime(null);
     setApiSessionToken(null);
     setCurrentUser(null);
+    sectionRef.current = 'editor';
+    activeWorkflowIdRef.current = '';
     setSection('editor');
     setShowPublicHome(false);
     setRunNotice({
@@ -614,11 +655,15 @@ export default function App() {
         setRunNotice({
           type: 'success',
           text: `Translated "${activeWorkflow.name}" to ${targetLocale.toUpperCase()}`,
+          section: 'editor',
+          workflowId: activeWorkflow.id,
         });
       } catch (err) {
         setRunNotice({
           type: 'error',
           text: err instanceof Error ? err.message : 'Automatic translation failed.',
+          section: 'editor',
+          workflowId: activeWorkflow.id,
         });
       }
     },
@@ -631,12 +676,14 @@ export default function App() {
         setRunNotice({
           type: 'error',
           text: 'AI Workflow Error Fixer is currently disabled by Super Admin.',
+          section: 'editor',
+          workflowId: activeWorkflow?.id,
         });
         return;
       }
       setAiFixModalState({ open: true, mode, focusNodeId });
     },
-    [platformSettings]
+    [platformSettings, activeWorkflow?.id]
   );
 
   const updateActiveWorkflow = useCallback(
@@ -923,9 +970,14 @@ export default function App() {
     const sessionSignal=sessionController.current?.signal;
     const signal=sessionSignal?AbortSignal.any([controller.signal,sessionSignal]):controller.signal;
     setIsExecuting(true);
+    const emitEditorRunNotice = (notice: { type: 'success' | 'error'; text: string }) => {
+      if (sectionRef.current === 'editor' && activeWorkflowIdRef.current === targetWf.id) {
+        setRunNotice({ ...notice, section: 'editor', workflowId: targetWf.id });
+      }
+    };
     try {
     if (platformSettings?.manualRunsEnabled === false) {
-      setRunNotice({ type: 'error', text: 'Manual workflow runs are disabled.' });
+      emitEditorRunNotice({ type: 'error', text: 'Manual workflow runs are disabled.' });
       return;
     }
 
@@ -941,7 +993,7 @@ export default function App() {
         if (signal?.aborted) return;
         if (!qRes.ok) {
           const qJson = (await qRes.json().catch(() => ({}))) as { error?: string };
-          setRunNotice({
+          emitEditorRunNotice({
             type: 'error',
             text: qJson.error || 'Daily execution limit reached for your plan. Upgrade in Insights.',
           });
@@ -949,7 +1001,7 @@ export default function App() {
         }
       } catch {
         if (signal?.aborted) return;
-        setRunNotice({ type: 'error', text: 'Could not authorize the run. Try again when A2U is reachable.' });
+        emitEditorRunNotice({ type: 'error', text: 'Could not authorize the run. Try again when A2U is reachable.' });
         return;
       }
     }
@@ -1052,21 +1104,21 @@ export default function App() {
 
     if (record.status === 'success') {
       const ranCount = record.executionOrder.length;
-      setRunNotice({
+      emitEditorRunNotice({
         type: 'success',
         text: `Executed ${ranCount} ${ranCount === 1 ? 'step' : 'steps'} in ${record.durationMs} ms`,
       });
     } else {
-      setRunNotice({
+      emitEditorRunNotice({
         type: 'error',
         text: record.errorMessage || 'Workflow execution failed',
       });
     }
     } catch(e) {
-      if(sessionTokenRef.current===authToken&&!sessionSignal?.aborted)setRunNotice({type:'error',text:controller.signal.aborted?'Execution cancelled. Completed effects are not reversed.':'Execution interrupted; check history before retrying.'});
+      if(sessionTokenRef.current===authToken&&!sessionSignal?.aborted)emitEditorRunNotice({type:'error',text:controller.signal.aborted?'Execution cancelled. Completed effects are not reversed.':'Execution interrupted; check history before retrying.'});
     } finally {
       if(manualRun.current===controller){
-        if(controller.signal.aborted&&sessionTokenRef.current===authToken&&!sessionSignal?.aborted)setRunNotice({type:'error',text:'Execution cancelled. Completed effects are not reversed; admitted attempts may count.'});
+        if(controller.signal.aborted&&sessionTokenRef.current===authToken&&!sessionSignal?.aborted)emitEditorRunNotice({type:'error',text:'Execution cancelled. Completed effects are not reversed; admitted attempts may count.'});
         manualRun.current=null;setIsExecuting(false);setActiveRunningNodeId(null);
       }
     }
@@ -1075,9 +1127,9 @@ export default function App() {
   const retryRecordedRun=(workflowId:string,nodeId?:string)=>{
     const wf=workflows.find(w=>w.id===workflowId);
     if(!wf||manualRun.current||!authToken)return;
-    if(nodeId&&!wf.nodes.some(n=>n.id===nodeId)){setRunNotice({type:'error',text:'The recorded node no longer exists in the current workflow.'});return;}
+    if(nodeId&&!wf.nodes.some(n=>n.id===nodeId)){setRunNotice({type:'error',text:'The recorded node no longer exists in the current workflow.',section:sectionRef.current});return;}
     if(!window.confirm('Run the current saved workflow again? Earlier steps and external side effects may repeat. A new quota attempt is used.'))return;
-    setActiveWorkflowId(workflowId);setSection('editor');setEditorSubTab('canvas');
+    selectWorkflow(workflowId);navigateToSection('editor');setEditorSubTab('canvas');
     void runWorkflowExecution(nodeId,undefined,wf);
   };
 
@@ -1109,6 +1161,8 @@ export default function App() {
         setRunNotice({
           type: 'error',
           text: `Published workflow limit reached (${currentPublished}/${userLimits.maxPublishedWorkflows}). Upgrade your plan in Insights.`,
+          section: sectionRef.current,
+          ...(sectionRef.current === 'editor' ? { workflowId: targetId } : {}),
         });
         return;
       }
@@ -1139,6 +1193,8 @@ export default function App() {
         text: authToken
           ? `Published v${publishedVer} · Background runtime not verified`
           : `Published v${publishedVer} · Sign in to save workflow to server`,
+        section: sectionRef.current,
+        ...(sectionRef.current === 'editor' ? { workflowId: targetId } : {}),
       });
     },
     [workflows, credentials, authToken, pushWorkspaceToServer, userLimits.maxPublishedWorkflows, currentUser]
@@ -1163,6 +1219,8 @@ export default function App() {
       setRunNotice({
         type: 'success',
         text: 'Workflow unpublished · Switched back to Draft mode',
+        section: sectionRef.current,
+        ...(sectionRef.current === 'editor' ? { workflowId: targetId } : {}),
       });
     },
     [workflows, authToken, pushWorkspaceToServer]
@@ -1218,6 +1276,8 @@ export default function App() {
       setRunNotice({
         type: 'success',
         text: `Applied AI fix and published v${nextVersion}`,
+        section: 'editor',
+        workflowId: finalWf.id,
       });
     } else if (options?.rerunAfter) {
       await runWorkflowExecution(undefined, undefined, finalWf);
@@ -1225,6 +1285,8 @@ export default function App() {
       setRunNotice({
         type: 'success',
         text: `Applied AI fix: ${fix.fixSummary}`,
+        section: 'editor',
+        workflowId: finalWf.id,
       });
     }
   };
@@ -1248,8 +1310,9 @@ export default function App() {
       setRunNotice({
         type: 'error',
         text: `Workflow limit reached (${workflows.length}/${userLimits.maxWorkflows}). Upgrade your plan in Insights.`,
+        section: 'insights',
       });
-      setSection('insights');
+      navigateToSection('insights', { keepNotice: true });
       return;
     }
     const now = new Date().toISOString();
@@ -1269,10 +1332,9 @@ export default function App() {
       edges: [],
     };
     setWorkflows((prev) => [newWf, ...prev]);
-    setActiveWorkflowId(newWf.id);
-    setNodeResults({});
+    selectWorkflow(newWf.id);
     setRunNotice(null);
-    setSection('editor');
+    navigateToSection('editor');
     setEditorSubTab('canvas');
   };
 
@@ -1281,17 +1343,17 @@ export default function App() {
       setRunNotice({
         type: 'error',
         text: `Workflow limit reached (${workflows.length}/${userLimits.maxWorkflows}). Upgrade your plan in Insights.`,
+        section: 'insights',
       });
-      setSection('insights');
+      navigateToSection('insights', { keepNotice: true });
       return;
     }
     if (!currentUser) return;
     const cloned = instantiateWorkflow(tpl.workflow, currentUser);
     setWorkflows((prev) => [cloned, ...prev]);
-    setActiveWorkflowId(cloned.id);
-    setNodeResults({});
+    selectWorkflow(cloned.id);
     setRunNotice(null);
-    setSection('editor');
+    navigateToSection('editor');
     setEditorSubTab('canvas');
   };
 
@@ -1300,8 +1362,9 @@ export default function App() {
       setRunNotice({
         type: 'error',
         text: `Workflow limit reached (${workflows.length}/${userLimits.maxWorkflows}). Upgrade your plan in Insights.`,
+        section: 'insights',
       });
-      setSection('insights');
+      navigateToSection('insights', { keepNotice: true });
       return;
     }
     if (!currentUser) return;
@@ -1327,21 +1390,20 @@ export default function App() {
         if (!res.ok && res.status !== 404) {
           tracker.undoRemove(id);
           const data = (await res.json().catch(() => ({}))) as { error?: string };
-          setRunNotice({ type: 'error', text: data.error || 'Could not delete workflow from database.' });
+          setRunNotice({ type: 'error', text: data.error || 'Could not delete workflow from database.', section: 'workflows' });
           return;
         }
       } catch {
         if (sessionTokenRef.current !== authToken) return;
         tracker.undoRemove(id);
-        setRunNotice({ type: 'error', text: 'Network error while deleting workflow from server.' });
+        setRunNotice({ type: 'error', text: 'Network error while deleting workflow from server.', section: 'workflows' });
         return;
       }
     }
     const remaining = workflows.filter((w) => w.id !== id);
     setWorkflows(prev => prev.filter(w => w.id !== id));
     if (activeWorkflowId === id && remaining[0]) {
-      setActiveWorkflowId(remaining[0].id);
-      setNodeResults({});
+      selectWorkflow(remaining[0].id);
     }
   };
 
@@ -1432,7 +1494,7 @@ export default function App() {
   }
 
   return (
-    <div data-testid="workspace-shell" data-user-id={currentUser.id} className="h-screen w-screen flex overflow-hidden bg-slate-50 dark:bg-[#0D1017] text-slate-900 dark:text-slate-100">
+    <div data-testid="workspace-shell" data-user-id={currentUser.id} className="h-dvh w-full flex overflow-hidden bg-slate-50 dark:bg-[#0D1017] text-slate-900 dark:text-slate-100">
       {/* Left Navigation Sidebar */}
       <aside
         className={`${
@@ -1490,6 +1552,8 @@ export default function App() {
             <button
               onClick={() => setSidebarCollapsed((c) => !c)}
               className="p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              aria-expanded={!sidebarCollapsed}
+              aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
               title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             >
               {sidebarCollapsed ? (
@@ -1505,21 +1569,22 @@ export default function App() {
               key={authToken}
               authToken={authToken}
               collapsed={sidebarCollapsed}
-              onOpenInsights={() => setSection('insights')}
-              onOpenCredentials={() => setSection('credentials')}
+              onOpenInsights={() => navigateToSection('insights')}
+              onOpenCredentials={() => navigateToSection('credentials')}
             />
           )}
 
           {/* Nav Links */}
-          <nav className="p-2.5 space-y-1">
+          <nav aria-label="Workspace navigation" className="p-2.5 space-y-1">
             {navItems.map((item) => {
               const active = section === item.id;
               return (
                 <button
                   key={item.id}
-                  onClick={() => { setPaymentConnectionOrigin(undefined); setSection(item.id); }}
+                  onClick={() => { setPaymentConnectionOrigin(undefined); navigateToSection(item.id); }}
                   title={sidebarCollapsed ? item.label : undefined}
-                  aria-label={item.id === 'support' && item.badge ? `${item.label}, ${item.badge} new tickets` : undefined}
+                  aria-label={item.id === 'support' && item.badge ? `${item.label}, ${item.badge} new tickets` : item.label}
+                  aria-current={active ? 'page' : undefined}
                   className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
                     active
                       ? 'bg-[#EA4B2B]/12 text-[#EA4B2B]'
@@ -1546,7 +1611,7 @@ export default function App() {
             <div className={`flex items-center gap-2 rounded-lg border border-slate-200 px-2 py-1.5 dark:border-[#242B3A] ${sidebarCollapsed ? 'justify-center' : 'justify-between'}`}>
               <button
                 type="button"
-                onClick={() => setSection('profile')}
+                onClick={() => navigateToSection('profile')}
                 title="Open Profile & 2FA Settings"
                 className="flex items-center gap-2 min-w-0 text-left hover:text-[#EA4B2B] transition-colors cursor-pointer"
               >
@@ -1591,7 +1656,10 @@ export default function App() {
 
           <div className="px-2.5 pb-2.5 space-y-1">
             <button
-              onClick={() => setShowPublicHome(true)}
+              onClick={() => {
+                setRunNotice(clearEditorRunNotice);
+                setShowPublicHome(true);
+              }}
               className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-[#191F2C] transition-colors cursor-pointer whitespace-nowrap"
               title={t('nav.home')}
             >
@@ -1631,17 +1699,18 @@ export default function App() {
         {section === 'editor' && activeWorkflow && (
           <>
             {/* Editor Contextual Header */}
-            <header className="h-14 px-4 md:px-5 border-b border-slate-200 dark:border-[#242B3A] bg-white dark:bg-[#141821] flex items-center justify-between gap-3 shrink-0">
+            <header className="min-h-14 py-2 flex-wrap px-3 md:px-5 border-b border-slate-200 dark:border-[#242B3A] bg-white dark:bg-[#141821] flex items-center justify-between gap-3 shrink-0">
               {/* Left: Workflow Name + Publish State + Flow Type */}
               <div className="flex items-center gap-3 min-w-0 flex-1">
                 <input
                   type="text"
                   data-testid="workflow-name"
+                  aria-label="Workflow name"
                   value={activeWorkflow.name}
                   onChange={(e) =>
                     updateActiveWorkflow((wf) => ({ ...wf, name: e.target.value }))
                   }
-                  className="text-sm font-semibold text-slate-900 dark:text-slate-100 bg-transparent border-b border-transparent hover:border-slate-300 dark:hover:border-slate-700 focus:border-[#EA4B2B] focus:outline-none py-0.5 min-w-[140px] max-w-xs truncate"
+                  className="text-sm font-semibold text-slate-900 dark:text-slate-100 bg-transparent border-b border-transparent hover:border-slate-300 dark:hover:border-slate-700 focus:border-[#EA4B2B] focus:outline-none py-0.5 min-w-0 w-full max-w-xs truncate"
                 />
 
                 <div className="hidden sm:flex items-center gap-2 shrink-0 text-xs tabular-nums whitespace-nowrap">
@@ -1695,8 +1764,9 @@ export default function App() {
               </div>
 
               {/* Center: Canvas / Executions Sub-tabs */}
-              <div className="hidden md:flex items-center gap-1 p-1 bg-slate-100 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg shrink-0">
+              <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg shrink-0">
                 <button
+                  aria-pressed={editorSubTab === 'canvas'}
                   onClick={() => setEditorSubTab('canvas')}
                   className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                     editorSubTab === 'canvas'
@@ -1708,6 +1778,7 @@ export default function App() {
                   <span>{t('editor.canvas')}</span>
                 </button>
                 <button
+                  aria-pressed={editorSubTab === 'executions'}
                   onClick={() => setEditorSubTab('executions')}
                   className={`inline-flex items-center gap-1.5 px-3 py-1 text-xs font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                     editorSubTab === 'executions'
@@ -1721,7 +1792,7 @@ export default function App() {
               </div>
 
               {/* Right: Issues AI Fix + Language + Logs + Save + Publish + Test */}
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center flex-wrap gap-2 min-w-0">
                 <div className="hidden xl:block">
                   <LanguageSelector
                     compact
@@ -1777,6 +1848,7 @@ export default function App() {
 
                 <button
                   data-testid="workflow-save"
+                  aria-label={dirty ? t('editor.save') : t('editor.saved')}
                   onClick={handleSaveWorkflow}
                   className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-[#283042] text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-600 transition-colors cursor-pointer whitespace-nowrap"
                 >
@@ -1921,7 +1993,7 @@ export default function App() {
                   />
 
                   {/* Execution Toast Feedback */}
-                  {runNotice && (
+                  {runNotice && shouldDisplayRunNotice(runNotice, 'editor', activeWorkflow.id) && (
                     <div
                       className={`absolute bottom-4 left-1/2 -translate-x-1/2 z-20 px-4 py-2 rounded-lg border text-xs font-medium flex items-center gap-3 shadow-md ${
                         runNotice.type === 'success'
@@ -1973,7 +2045,8 @@ export default function App() {
                   )
                 }
                 onFixExecutionError={(wfId, nid) => {
-                  setActiveWorkflowId(wfId);
+                  selectWorkflow(wfId);
+                  navigateToSection('editor');
                   setEditorSubTab('canvas');
                   openAiErrorFixModal('fix', nid || null);
                 }}
@@ -1987,10 +2060,9 @@ export default function App() {
             workflows={workflows}
             activeWorkflowId={activeWorkflowId}
             onOpenWorkflow={(id) => {
-              setActiveWorkflowId(id);
-              setNodeResults({});
+              selectWorkflow(id);
               setRunNotice(null);
-              setSection('editor');
+              navigateToSection('editor');
               setEditorSubTab('canvas');
             }}
             onCreateBlankWorkflow={handleCreateBlankWorkflow}
@@ -2006,9 +2078,8 @@ export default function App() {
               }
               const issues = validateWorkflowIssues(target, workflows);
               if (issues.length > 0) {
-                setActiveWorkflowId(id);
-                setNodeResults({});
-                setSection('editor');
+                selectWorkflow(id);
+                navigateToSection('editor');
                 setEditorSubTab('canvas');
                 openAiErrorFixModal('publish', null);
                 return;
@@ -2020,16 +2091,16 @@ export default function App() {
                 setRunNotice({
                   type: 'error',
                   text: `Workflow limit reached (${workflows.length}/${userLimits.maxWorkflows}). Upgrade your plan in Insights.`,
+                  section: 'insights',
                 });
-                setSection('insights');
+                navigateToSection('insights', { keepNotice: true });
                 return;
               }
               if (!currentUser) return;
               const stamped = instantiateWorkflow(wf, currentUser);
               setWorkflows((prev) => [stamped, ...prev]);
-              setActiveWorkflowId(stamped.id);
-              setNodeResults({});
-              setSection('editor');
+              selectWorkflow(stamped.id);
+              navigateToSection('editor');
             }}
           />
         )}
@@ -2042,27 +2113,29 @@ export default function App() {
             builderEnabled={platformSettings?.aiWorkflowBuilderEnabled !== false}
             workflowsCount={workflows.length}
             maxWorkflows={userLimits.maxWorkflows}
-            onUpgradePlan={() => setSection('insights')}
-            onOpenCredentials={() => setSection('credentials')}
+            onUpgradePlan={() => navigateToSection('insights')}
+            onOpenCredentials={() => navigateToSection('credentials')}
             onOpenGeneratedWorkflow={(wf) => {
               if (userLimits.maxWorkflows > 0 && workflows.length >= userLimits.maxWorkflows) {
                 setRunNotice({
                   type: 'error',
                   text: `Workflow limit reached (${workflows.length}/${userLimits.maxWorkflows}). Upgrade your plan in Insights.`,
+                  section: 'insights',
                 });
-                setSection('insights');
+                navigateToSection('insights', { keepNotice: true });
                 return;
               }
               if (!currentUser) return;
               const stamped = instantiateWorkflow(wf, currentUser);
               setWorkflows((prev) => [stamped, ...prev]);
-              setActiveWorkflowId(stamped.id);
-              setNodeResults({});
+              selectWorkflow(stamped.id);
               setRunNotice({
                 type: 'success',
                 text: `Created "${stamped.name}" with AI. Review parameters and click Test Workflow.`,
+                section: 'editor',
+                workflowId: stamped.id,
               });
-              setSection('editor');
+              navigateToSection('editor', { keepNotice: true });
               setEditorSubTab('canvas');
             }}
           />
@@ -2080,13 +2153,13 @@ export default function App() {
             retryDisabled={isExecuting}
             onClearExecutions={() => setExecutions([])}
             onOpenWorkflow={(wfId) => {
-              setActiveWorkflowId(wfId);
-              setSection('editor');
+              selectWorkflow(wfId);
+              navigateToSection('editor');
               setEditorSubTab('canvas');
             }}
             onFixExecutionError={(wfId, nid) => {
-              setActiveWorkflowId(wfId);
-              setSection('editor');
+              selectWorkflow(wfId);
+              navigateToSection('editor');
               setEditorSubTab('canvas');
               openAiErrorFixModal('fix', nid || null);
             }}
@@ -2102,19 +2175,19 @@ export default function App() {
             authToken={authToken}
             currentUser={currentUser}
             onOpenWorkflow={(id) => {
-              setActiveWorkflowId(id);
-              setSection('editor');
+              selectWorkflow(id);
+              navigateToSection('editor');
               setEditorSubTab('canvas');
             }}
             onFixWorkflowError={(wfId, nid) => {
-              setActiveWorkflowId(wfId);
-              setSection('editor');
+              selectWorkflow(wfId);
+              navigateToSection('editor');
               setEditorSubTab('canvas');
               openAiErrorFixModal('fix', nid || null);
             }}
             onOpenAuth={() => setAuthModalState({ open: true, mode: 'login' })}
             canExportCsv={platformSettings?.insightsCsvEnabled !== false}
-            onOpenSupport={() => setSection('support')}
+            onOpenSupport={() => navigateToSection('support')}
           />
         )}
 
@@ -2125,10 +2198,10 @@ export default function App() {
             canManagePayments={currentUser.role === 'super_admin'}
             selectedPaymentGateway={paymentConnectionOrigin?.gateway}
             onBackToPaymentNode={paymentConnectionOrigin && (() => {
-              setActiveWorkflowId(paymentConnectionOrigin.workflowId);
+              selectWorkflow(paymentConnectionOrigin.workflowId);
               setInspectorNodeId(paymentConnectionOrigin.nodeId);
               setPaymentConnectionOrigin(undefined);
-              setSection('editor');
+              navigateToSection('editor');
             })}
             onSaveCredential={async (credential) => {
               if (authToken) {
@@ -2146,7 +2219,7 @@ export default function App() {
                   const data = (await res.json().catch(() => ({}))) as { credential?: Credential; error?: string };
                   if (sessionTokenRef.current !== authToken) return;
                   if (!res.ok) {
-                    setRunNotice({ type: 'error', text: data.error || 'Could not save encrypted credential.' });
+                    setRunNotice({ type: 'error', text: data.error || 'Could not save encrypted credential.', section: 'credentials' });
                     return;
                   }
                   const savedCred = data.credential ?? { ...credential, value: '' };
@@ -2157,7 +2230,7 @@ export default function App() {
                   return;
                 } catch {
                   if (sessionTokenRef.current !== authToken) return;
-                  setRunNotice({ type: 'error', text: 'Network error while saving encrypted credential.' });
+                  setRunNotice({ type: 'error', text: 'Network error while saving encrypted credential.', section: 'credentials' });
                   return;
                 }
               }
@@ -2177,12 +2250,12 @@ export default function App() {
                   if (sessionTokenRef.current !== authToken) return;
                   if (!res.ok && res.status !== 404) {
                     const data = (await res.json().catch(() => ({}))) as { error?: string };
-                    setRunNotice({ type: 'error', text: data.error || 'Could not delete credential.' });
+                    setRunNotice({ type: 'error', text: data.error || 'Could not delete credential.', section: 'credentials' });
                     return;
                   }
                 } catch {
                   if (sessionTokenRef.current !== authToken) return;
-                  setRunNotice({ type: 'error', text: 'Network error while deleting credential.' });
+                  setRunNotice({ type: 'error', text: 'Network error while deleting credential.', section: 'credentials' });
                   return;
                 }
               }
@@ -2212,7 +2285,7 @@ export default function App() {
           />
         )}
 
-        {section !== 'editor' && runNotice && (
+        {section !== 'editor' && runNotice && shouldDisplayRunNotice(runNotice, section, activeWorkflowId) && (
           <div
             className={`fixed bottom-4 left-1/2 -translate-x-1/2 z-40 px-4 py-2 rounded-lg border text-xs font-medium flex items-center gap-3 shadow-md ${
               runNotice.type === 'success'
@@ -2242,7 +2315,7 @@ export default function App() {
           onOpenPaymentConnections={(gateway) => {
             setPaymentConnectionOrigin({ gateway, nodeId: inspectedNode.id, workflowId: activeWorkflow.id });
             setInspectorNodeId(null);
-            setSection('credentials');
+            navigateToSection('credentials');
           }}
           nodeResults={nodeResults}
           isExecuting={isExecuting}

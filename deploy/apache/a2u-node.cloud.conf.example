@@ -1,0 +1,89 @@
+# ==============================================================================
+# A2U v2.5.0 Production Platform — Apache 2.4 Reverse Proxy VirtualHost
+# Domain: https://a2u-node.cloud (canonical) + https://www.a2u-node.cloud (301 redirect)
+# Target: 127.0.0.1:3100 (rootful Podman container a2u-app)
+# Install: Copy to /etc/httpd/conf.d/a2u-node.cloud.conf (do NOT modify unrelated vhosts)
+# Verify before reload: sudo apachectl configtest && sudo systemctl reload httpd
+# ==============================================================================
+
+<VirtualHost *:80>
+    ServerName a2u-node.cloud
+    ServerAlias www.a2u-node.cloud
+    DocumentRoot /var/www/html
+
+    # Allow Let's Encrypt HTTP-01 ACME challenges without HTTPS redirect
+    RewriteEngine On
+    RewriteRule ^/\.well-known/acme-challenge/ - [L]
+
+    # Redirect all HTTP traffic to canonical HTTPS apex domain
+    RewriteRule ^ https://a2u-node.cloud%{REQUEST_URI} [END,NE,R=permanent]
+</VirtualHost>
+
+<VirtualHost *:443>
+    ServerName www.a2u-node.cloud
+
+    SSLEngine on
+    SSLCertificateFile /etc/letsencrypt/live/a2u-node.cloud/fullchain.pem
+    SSLCertificateKeyFile /etc/letsencrypt/live/a2u-node.cloud/privkey.pem
+
+    SSLProtocol all -SSLv3 -TLSv1 -TLSv1.1
+    SSLHonorCipherOrder on
+    SSLCipherSuite ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384
+
+    Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "DENY"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+
+    RewriteEngine On
+    RewriteRule ^ https://a2u-node.cloud%{REQUEST_URI} [END,NE,R=permanent]
+
+    ErrorLog /var/log/httpd/a2u-node.cloud_www_error.log
+    CustomLog /var/log/httpd/a2u-node.cloud_www_access.log combined
+</VirtualHost>
+
+<VirtualHost *:443>
+    ServerName a2u-node.cloud
+
+    # Issue multi-SAN Let's Encrypt certificate covering apex and www:
+    #   sudo certbot certonly --webroot -w /var/www/html -d a2u-node.cloud -d www.a2u-node.cloud
+    SSLEngine on
+    SSLCertificateFile /etc/letsencrypt/live/a2u-node.cloud/fullchain.pem
+    SSLCertificateKeyFile /etc/letsencrypt/live/a2u-node.cloud/privkey.pem
+
+    # Modern TLS 1.2 / 1.3 only
+    SSLProtocol all -SSLv3 -TLSv1 -TLSv1.1
+    SSLHonorCipherOrder on
+    SSLCipherSuite ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384
+
+    # Security Headers
+    Header always set Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+    Header always set X-Content-Type-Options "nosniff"
+    Header always set X-Frame-Options "DENY"
+    Header always set Referrer-Policy "strict-origin-when-cross-origin"
+    Header always set Permissions-Policy "camera=(), microphone=(), geolocation=()"
+
+    # Request size limit (16 MB matching Express JSON parser limit)
+    LimitRequestBody 16777216
+
+    # Reverse Proxy to localhost-only A2U container on 127.0.0.1:3100
+    ProxyPreserveHost On
+    ProxyRequests Off
+    RequestHeader set X-Forwarded-Proto "https"
+    RequestHeader set X-Forwarded-Port "443"
+
+    # Disable buffering & keepalive reuse for Server-Sent Events (/api/support/events)
+    <Location "/api/support/events">
+        ProxyPass http://127.0.0.1:3100/api/support/events flushpackets=on
+        ProxyPassReverse http://127.0.0.1:3100/api/support/events
+        SetEnv proxy-nokeepalive 1
+    </Location>
+
+    # Standard HTTP proxy with upstream timeout suitable for workflow/AI calls
+    ProxyPass / http://127.0.0.1:3100/ retry=0 timeout=120
+    ProxyPassReverse / http://127.0.0.1:3100/
+
+    # Isolated A2U Apache logs
+    ErrorLog /var/log/httpd/a2u-node.cloud_error.log
+    CustomLog /var/log/httpd/a2u-node.cloud_access.log combined
+</VirtualHost>

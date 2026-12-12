@@ -1,7 +1,9 @@
-import { relations } from 'drizzle-orm';
+import { relations, sql } from 'drizzle-orm';
 import {
   bigint,
   boolean,
+  check,
+  date,
   doublePrecision,
   index,
   integer,
@@ -73,6 +75,7 @@ export const a2uSessions = pgTable(
   (table) => [
     uniqueIndex('uq_a2u_sessions_token_hash').on(table.tokenHash),
     index('idx_a2u_sessions_user_id').on(table.userId),
+    index('idx_a2u_sessions_expires').on(table.expiresAt),
   ]
 );
 
@@ -294,6 +297,8 @@ export const a2uExecutionJobs = pgTable(
     uniqueIndex('uq_a2u_execution_jobs_idempotency').on(table.idempotencyKey),
     index('idx_a2u_execution_jobs_claim').on(table.status, table.runAfter),
     index('idx_a2u_execution_jobs_workspace').on(table.workspaceUserId),
+    index('idx_a2u_execution_jobs_running_lease').on(table.status, table.leasedUntil),
+    index('idx_a2u_execution_jobs_worker_fence').on(table.id, table.workerId, table.fencingToken),
   ]
 );
 
@@ -326,13 +331,17 @@ export const a2uBillingOrders = pgTable(
     amountMinor: integer('amount_minor'),
     currency: text('currency'),
     paidAt: timestamp('paid_at', { withTimezone: true }),
+    codeRevokedAt: timestamp('code_revoked_at', { withTimezone: true }),
     pendingPaymentWorkflowIds: jsonb('pending_payment_workflow_ids').default([]).notNull(),
     data: jsonb('data').notNull(),
     version: integer('version').default(1).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
   },
-  (table) => [index('idx_a2u_billing_orders_user').on(table.userId)]
+  (table) => [
+    index('idx_a2u_billing_orders_user').on(table.userId),
+    index('idx_a2u_billing_orders_gateway_mode').on(table.gateway, table.mode),
+  ]
 );
 
 export const a2uPaymentConnections = pgTable(
@@ -441,5 +450,37 @@ export const ticketsRelations = relations(a2uSupportTickets, ({ many }) => ({
 export const a2uServerSecrets = pgTable('a2u_server_secrets', {
   name: text('name').primaryKey(),
   encryptedValue: text('encrypted_value').notNull(),
-  updatedAt: timestamp('updated_at',{withTimezone:true}).defaultNow().notNull()
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
+
+export const a2uCodeRuntime = pgTable(
+  'a2u_code_runtime',
+  {
+    userId: text('user_id')
+      .primaryKey()
+      .references(() => a2uUsers.id, { onDelete: 'cascade' }),
+    grantUntil: timestamp('grant_until', { withTimezone: true }),
+    windowStartedAt: timestamp('window_started_at', { withTimezone: true }).defaultNow().notNull(),
+    attempts: integer('attempts').default(0).notNull(),
+    leaseToken: text('lease_token'),
+    leaseUntil: timestamp('lease_until', { withTimezone: true }),
+    dailyKey: date('daily_key'),
+    dailyAttempts: integer('daily_attempts').default(0).notNull(),
+  },
+  (table) => [
+    index('idx_a2u_code_active_lease').on(table.leaseUntil),
+    check('a2u_code_runtime_attempts_check', sql`${table.attempts} >= 0`),
+    check('a2u_code_runtime_daily_attempts_check', sql`${table.dailyAttempts} >= 0`),
+  ]
+);
+
+export const a2uCodePaymentBlocks = pgTable(
+  'a2u_code_payment_blocks',
+  {
+    gateway: text('gateway').notNull(),
+    paymentId: text('payment_id').notNull(),
+    eventKind: text('event_kind').notNull(),
+    blockedAt: timestamp('blocked_at', { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.gateway, table.paymentId] })]
+);

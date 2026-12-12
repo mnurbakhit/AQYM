@@ -423,15 +423,39 @@ async function startServer() {
   };
 
   const hasValidCsrfCheck = (req: express.Request): boolean => {
-    if (req.get('X-Requested-With')) return true;
     const origin = req.get('Origin');
-    const host = (req.get('X-Forwarded-Host') || req.get('Host') || '').split(',')[0].trim();
-    if (!origin || !host) return false;
-    try {
-      return new URL(origin).host === host;
-    } catch {
+    if (origin) {
+      let originHost: string;
+      let originStr: string;
+      try {
+        const parsedOrigin = new URL(origin);
+        originHost = parsedOrigin.host;
+        originStr = parsedOrigin.origin;
+      } catch {
+        return false;
+      }
+      const allowedConfigured = [
+        process.env.A2U_SITE_ORIGIN,
+        process.env.A2U_PERSONAL_AI_ORIGIN,
+        process.env.APP_URL,
+      ]
+        .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+        .map((v) => {
+          try {
+            return new URL(v.trim()).origin;
+          } catch {
+            return '';
+          }
+        })
+        .filter(Boolean);
+      if (allowedConfigured.includes(originStr)) return true;
+      const reqHost = (req.get('Host') || '').split(',')[0].trim();
+      if (reqHost && originHost === reqHost) return true;
+      const fwdHost = (req.get('X-Forwarded-Host') || '').split(',')[0].trim();
+      if (allowedConfigured.length === 0 && fwdHost && originHost === fwdHost) return true;
       return false;
     }
+    return Boolean(req.get('X-Requested-With'));
   };
 
   const resolveAuthContext = async (
@@ -2575,6 +2599,7 @@ async function startServer() {
   // Real HTTP Request node proxy with DNS-resolving SSRF protection and server-side credential resolution
   app.post(
     '/api/http-proxy',
+    requireAuth,
     apiHandler(async (req, res) => {
       const settings = await getPlatformSettings();
       if (settings.httpProxyEnabled === false) {
@@ -2610,11 +2635,7 @@ async function startServer() {
 
         // Server-side credential injection when credentialId is supplied by an authenticated owner
         if (typeof credentialId === 'string' && credentialId.trim()) {
-          const authUser = await getOptionalAuthUser(req);
-          if (!authUser) {
-            res.status(401).json({ error: 'Sign in to execute nodes with saved workspace credentials.' });
-            return;
-          }
+          const authUser = (req as AuthenticatedRequest).authUser!;
           const cred = await getDecryptedCredentialForUser(authUser.id, credentialId.trim());
           if (!cred || !cred.value) {
             res.status(404).json({ error: 'Saved credential not found or has no secret value configured.' });

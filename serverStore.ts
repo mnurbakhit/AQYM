@@ -4751,14 +4751,52 @@ export async function runSchedulerTickNow(
   return started;
 }
 
+function isTransientSchedulerDbError(err: unknown): boolean {
+  const obj = err as { message?: string; code?: string } | null;
+  const msg = String(obj?.message || '');
+  const code = String(obj?.code || '');
+  return (
+    /Connection terminated unexpectedly|ECONNRESET|EPIPE|ETIMEDOUT|socket hang up/i.test(msg) ||
+    code === '57P01' ||
+    code === '57P02' ||
+    code === '57P03' ||
+    code === 'ECONNRESET' ||
+    code === 'ETIMEDOUT'
+  );
+}
+
 export function startRealtimeBackgroundScheduler(getAiClient: () => GoogleGenAI | null): void {
   const inlineWorkerId = `app_${process.pid}_${crypto.randomBytes(2).toString('hex')}`;
   let tickRunning = false;
+  let consecutiveFailures = 0;
+
+  const runWithRetry = async () => {
+    try {
+      await runSchedulerTickNow(getAiClient, inlineWorkerId);
+      consecutiveFailures = 0;
+    } catch (err) {
+      if (isTransientSchedulerDbError(err)) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        await runSchedulerTickNow(getAiClient, inlineWorkerId);
+        consecutiveFailures = 0;
+        return;
+      }
+      throw err;
+    }
+  };
+
   setInterval(() => {
     if (tickRunning) return;
     tickRunning = true;
-    void runSchedulerTickNow(getAiClient, inlineWorkerId)
-      .catch(() => console.error('[A2U Scheduler] Tick failed; inspect runtime health.'))
+    void runWithRetry()
+      .catch((err) => {
+        consecutiveFailures++;
+        if (isTransientSchedulerDbError(err) && consecutiveFailures < 2) {
+          console.warn('[A2U Scheduler] Transient database connection reset; will retry next tick.');
+          return;
+        }
+        console.error('[A2U Scheduler] Tick failed; inspect runtime health.');
+      })
       .finally(() => { tickRunning = false; });
   }, 5000).unref();
 }

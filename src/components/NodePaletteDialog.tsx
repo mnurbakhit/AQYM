@@ -63,14 +63,14 @@ export const NodePaletteDialog: React.FC<NodePaletteDialogProps> = ({
   if (!isOpen) return null;
 
   return (
-    <AdminDialog title="Add Node" subtitle={contextHint} onClose={onClose}>
+    <AdminDialog title="Node Library" subtitle={contextHint} onClose={onClose}>
       <div className="sticky top-0 z-10 space-y-3 border-b border-slate-200 bg-white pb-3 dark:border-[#262D3D] dark:bg-[#141821]">
         <div className="relative">
           <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
             aria-label="Search nodes"
-            ref={(input) => { input?.setAttribute('autofocus', ''); }}
+            autoFocus
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search nodes"
@@ -78,11 +78,13 @@ export const NodePaletteDialog: React.FC<NodePaletteDialogProps> = ({
           />
         </div>
 
-        <div className="flex justify-between items-center gap-2 text-xs text-slate-500"><span>{filteredNodes.length} available connectors</span><button type="button" aria-pressed={recentOnly} onClick={()=>setRecentOnly(v=>!v)} className="rounded border px-2 py-1">{recentOnly?'All available':'Recently used'}</button></div>
-        <div className="flex items-center gap-1 overflow-x-auto pb-1">
+        <div className="flex justify-between items-center gap-2 text-xs text-slate-500"><span role="status">{filteredNodes.length} available nodes</span><button type="button" aria-pressed={recentOnly} onClick={()=>setRecentOnly(v=>!v)} className="rounded border px-2 py-1">{recentOnly?'All available':'Recently used'}</button></div>
+        <div className="flex flex-wrap items-center gap-1.5 pb-1">
           {CATEGORY_LABELS.map((cat) => (
             <button
               key={cat.id}
+              type="button"
+              aria-pressed={category === cat.id}
               onClick={() => setCategory(cat.id)}
               className={`px-2.5 py-1 text-xs font-medium rounded-md whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 category === cat.id
@@ -96,10 +98,11 @@ export const NodePaletteDialog: React.FC<NodePaletteDialogProps> = ({
         </div>
       </div>
 
-      <div className="space-y-1 pt-2">
+      <div className="grid grid-cols-1 gap-2 pt-3 sm:grid-cols-2">
         {filteredNodes.length === 0 ? (
-          <div className="py-10 text-center text-xs text-slate-500 dark:text-slate-400">
-            No nodes match "{query}".
+          <div className="col-span-full py-10 text-center text-sm text-slate-500 dark:text-slate-400">
+            No available nodes match your filters.
+            <button type="button" onClick={() => { setQuery(''); setCategory('all'); setRecentOnly(false); }} className="mx-auto mt-3 block rounded-lg border px-3 py-2 font-medium">Clear filters</button>
           </div>
         ) : (
           filteredNodes.map((item) => {
@@ -113,7 +116,7 @@ export const NodePaletteDialog: React.FC<NodePaletteDialogProps> = ({
                   onSelectNode(item.type);
                   setQuery('');
                 }}
-                className="w-full text-left px-3 py-2.5 rounded-lg border border-transparent hover:border-slate-200 dark:hover:border-[#2B3242] hover:bg-slate-50 dark:hover:bg-[#1B202C] transition-colors flex items-start gap-3 group cursor-pointer"
+                className="w-full text-left px-3 py-2.5 rounded-xl border border-slate-200 dark:border-[#2B3242] hover:border-slate-400 dark:hover:border-[#2B3242] hover:bg-slate-50 dark:hover:bg-[#1B202C] transition-colors flex items-start gap-3 group cursor-pointer"
               >
                 <div
                   className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border ${accent.bg} ${accent.text} ${accent.border}`}
@@ -122,7 +125,7 @@ export const NodePaletteDialog: React.FC<NodePaletteDialogProps> = ({
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-slate-900 dark:text-slate-100 group-hover:text-[#EA4B2B] transition-colors truncate">
+                    <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 group-hover:text-[#EA4B2B] transition-colors truncate">
                       {item.name}
                     </span>
                     <span className="text-[11px] text-slate-400 dark:text-slate-500 capitalize shrink-0">

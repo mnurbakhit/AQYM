@@ -55,7 +55,7 @@ sys.exit(0 if valid else 1)' "$value" || die "Invalid or missing HTTPS origin: $
 migrate_candidate_origin(){
   local file="$1" origin="$2"
   [[ "$file" != "$ENV_FILE" && -f "$file" && ! -L "$file" ]] || die "Expected private candidate environment"
-  python3 - "$file" "$origin" <<'PY'
+  python3 - "$file" "$origin" <<'PY' || die "Candidate origin migration failed"
 import os,re,sys,tempfile
 from urllib.parse import urlsplit
 path,origin=sys.argv[1:]

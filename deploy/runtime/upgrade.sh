@@ -45,6 +45,10 @@ git -C "$repo" archive "$candidate" | tar -xf - -C "$build"
 echo "Building reviewed candidate (private log: $backup/build.log)"
 podman build -f "$build/deploy/Containerfile" -t "$newimage" "$build" > "$backup/build.log" 2>&1
 write_app_env "$backup/previous.env" "$backup/candidate.env" "$newtag" "$candidate"
+# Explicit origin migration applies to candidate and image rollback, not the original backup.
+if [[ -n "${A2U_MIGRATE_PUBLIC_ORIGIN:-}" ]]; then
+  migrate_candidate_origin "$backup/candidate.env" "$A2U_MIGRATE_PUBLIC_ORIGIN"
+fi
 # Explicit operator activation is applied to candidate only, never to the running old app.
 if [[ "${A2U_ACTIVATE_LOCAL_SANDBOX:-}" == 1 ]]; then
   [[ "$mode" == --approve-schema-v7-image-only ]] || die "Sandbox activation requires schema 7"
@@ -52,6 +56,9 @@ if [[ "${A2U_ACTIVATE_LOCAL_SANDBOX:-}" == 1 ]]; then
   sandbox_candidate_env "$backup/candidate.env"
 fi
 write_app_env "$backup/previous.env" "$backup/rollback.env" "$oldtag" "$oldsha"
+if [[ -n "${A2U_MIGRATE_PUBLIC_ORIGIN:-}" ]]; then
+  migrate_candidate_origin "$backup/rollback.env" "$A2U_MIGRATE_PUBLIC_ORIGIN"
+fi
 # Prior images may not support the local sandbox. Fail closed on rollback.
 sed -i -E '/^A2U_LOCAL_SANDBOX_(ENABLED|APPROVED)=/d' "$backup/rollback.env"
 printf '\nA2U_LOCAL_SANDBOX_ENABLED=false\nA2U_LOCAL_SANDBOX_APPROVED=false\n' >> "$backup/rollback.env"

@@ -171,7 +171,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
     }
   };
 
-  const handleDetectTelegramBot = async () => {
+  const handleDetectTelegramBot = async (discoverChats = false) => {
     const credId = String(node.parameters?.credentialId || '');
     const cred = credentials.find((c) => c.id === credId);
     if (!cred || (!cred.value?.trim() && !cred.hasValue)) {
@@ -181,10 +181,9 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
     setTgDetecting(true);
     setTgBotInfo(null);
     try {
-      const token = cred.value?.trim() || '';
-      const botSegment = token || '__BOT_TOKEN__';
-      const proxyHeaders: Record<string, string> = token ? {} : { __A2U_TELEGRAM_BOT__: '1' };
-      const [{ data: meRes }, { data: updRes }] = await Promise.all([
+      const botSegment = '__BOT_TOKEN__';
+      const proxyHeaders: Record<string, string> = { __A2U_TELEGRAM_BOT__: '1' };
+      const { data: meRes } = await
         fetchJsonSafe<{ data?: { result?: { username?: string } } }>(
           '/api/http-proxy',
           {
@@ -194,12 +193,16 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
               url: `https://api.telegram.org/bot${botSegment}/getMe`,
               method: 'GET',
               headers: proxyHeaders,
-              ...(token ? {} : { credentialId: cred.id }),
+              credentialId: cred.id,
             }),
           },
           { attachAuth: true }
-        ),
-        fetchJsonSafe<{ data?: { result?: Array<{
+        );
+      const username = meRes?.data?.result?.username;
+      if (!username) throw new Error('Bot token verification failed.');
+      setTgBotInfo({ username, chats: [] });
+      if (!discoverChats) return;
+      const { data: updRes } = await fetchJsonSafe<{ data?: { result?: Array<{
           message?: { chat?: { id?: number | string; type?: string; username?: string; first_name?: string; title?: string } };
           edited_message?: { chat?: { id?: number | string; type?: string; username?: string; first_name?: string; title?: string } };
         }> } }>(
@@ -211,14 +214,11 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
               url: `https://api.telegram.org/bot${botSegment}/getUpdates`,
               method: 'GET',
               headers: proxyHeaders,
-              ...(token ? {} : { credentialId: cred.id }),
+              credentialId: cred.id,
             }),
           },
           { attachAuth: true }
-        ),
-      ]);
-
-      const username = meRes?.data?.result?.username;
+        );
       const updates = updRes?.data?.result || [];
 
       const seen = new Set<string>();
@@ -241,7 +241,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
     } catch (err) {
       setTgBotInfo({
         chats: [],
-        error: err instanceof Error ? err.message : 'Failed to query Telegram Bot API.',
+        error: 'Telegram request failed. Verify the saved BotFather token. Chat discovery requires polling mode; use a specific chat ID if a webhook is configured.',
       });
     } finally {
       setTgDetecting(false);
@@ -922,7 +922,13 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
 
               {node.type === 'telegram' && (
                 <div className="space-y-3">
-                  <CredentialPicker credentials={credentials} value={String(params.credentialId || '')} onChange={(v) => setParam('credentialId', v)} label="Telegram Bot Token Credential" />
+                  <CredentialPicker credentials={credentials} value={String(params.credentialId || '')} onChange={(v) => { setTgBotInfo(null); setParam('credentialId', v); }} label="Telegram Bot Token Credential" />
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <a href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer" className="text-blue-600 dark:text-blue-300 underline">Open BotFather</a>
+                    <button type="button" disabled={tgDetecting || !params.credentialId} onClick={() => handleDetectTelegramBot(false)} className="rounded-lg border px-3 py-2 font-semibold disabled:opacity-50">Verify bot connection</button>
+                    {tgBotInfo?.username && !tgBotInfo.error && <span role="status" className="text-emerald-600 dark:text-emerald-300">Connected: @{tgBotInfo.username}</span>}
+                  </div>
+                  {tgBotInfo?.error && <p role="alert" className="text-xs text-red-500">{tgBotInfo.error}</p>}
                   <div>
                     <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Action</label>
                     <select
@@ -970,7 +976,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                           </span>
                           <button
                             type="button"
-                            onClick={handleDetectTelegramBot}
+                            onClick={() => handleDetectTelegramBot(true)}
                             disabled={tgDetecting}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium border border-slate-200 dark:border-[#283042] bg-white dark:bg-[#141821] text-slate-700 dark:text-slate-200 hover:border-[#2563EB] hover:text-[#2563EB] dark:hover:text-[#60A5FA] disabled:opacity-60 cursor-pointer"
                           >

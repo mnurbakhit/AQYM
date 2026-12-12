@@ -1498,7 +1498,7 @@ export default function App() {
   const workspaceLogo = resolveThemeLogoUrl(platformSettings?.websiteSettings, darkMode);
 
   return (
-    <div data-testid="workspace-shell" data-user-id={currentUser.id} className="h-dvh w-full flex flex-col overflow-hidden bg-[#F7F8FA] dark:bg-[#090B0E] text-slate-900 dark:text-slate-100">
+    <div data-testid="workspace-shell" data-user-id={currentUser.id} className="a2u-mission-control h-dvh w-full flex flex-col overflow-hidden bg-[#F7F8FA] dark:bg-[#090B0E] text-slate-900 dark:text-slate-100">
       {/* Top Studio Command Bar */}
       <header className="h-12 shrink-0 border-b border-slate-200 dark:border-[#1B202C] bg-white dark:bg-[#101318] px-3 md:px-4 flex items-center justify-between gap-4 z-30">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -1700,6 +1700,14 @@ export default function App() {
         <div className="flex-1 flex flex-col min-w-0 min-h-0">
         {section === 'editor' && activeWorkflow && (
           <>
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#111c30]" data-testid="mission-context">
+              <span className="inline-flex items-center gap-2 text-xs font-semibold"><Activity className="w-4 h-4 text-blue-600 dark:text-blue-400" /> Mission Control</span>
+              <div className="flex flex-wrap gap-3 text-xs text-slate-600 dark:text-slate-300">
+                <span>{activeWorkflow.nodes.length} nodes</span>
+                <span>{activeWorkflow.edges.length} connections</span>
+                <span role="status">{isExecuting ? 'Running' : dirty ? 'Unsaved changes' : 'Idle'}</span>
+              </div>
+            </div>
             {/* Editor Contextual Header */}
             <header className="a2u-studio-toolbar min-h-13 py-2 flex-wrap px-3 md:px-5 border-b border-slate-200 dark:border-[#1B202C] bg-white/95 dark:bg-[#101318] flex items-center justify-between gap-3 shrink-0">
               {/* Left: Workflow Name + Publish State + Flow Type */}

@@ -1,3 +1,4 @@
+import {fetchTelegramBot} from './serverTelegramSecurity.ts';
 import { STARTER_WORKFLOWS } from './src/data/starterWorkflows.ts';
 import { instantiateWorkflow } from './src/utils/workflowIdentity.ts';
 import { loadServerEnvironment } from './serverEnvironment.ts';
@@ -3973,18 +3974,15 @@ async function executeServerNode(
 
     case 'telegram': {
       const cred = findCred();
-      if (!cred) throw new Error('Select a Telegram Bot Token credential.');
+      if (!cred || cred.provider !== 'telegram') throw new Error('Select a Telegram Bot Token credential.');
       const token = cred.value.trim();
       const targetMode = String(
         params.targetMode || (String(params.chatId || '').trim() ? 'specific_chat' : 'bot_dm_latest')
       );
       let chatIds: string[] = [];
       if (targetMode === 'bot_dm_latest' || targetMode === 'bot_dm_all') {
-        const upd = await serverSafeFetch({
-          url: `https://api.telegram.org/bot${token}/getUpdates`,
-          method: 'GET',
-        });
-        const list = (upd.data as { result?: Record<string, unknown>[] })?.result || [];
+        const upd = await fetchTelegramBot('getUpdates', token);
+        const list = (upd as { result?: Record<string, unknown>[] })?.result || [];
         const seen = new Set<string>();
         for (let i = list.length - 1; i >= 0; i--) {
           const msg = (list[i] as { message?: { chat?: { id?: number | string; type?: string } } }).message;
@@ -4008,12 +4006,8 @@ async function executeServerNode(
       for (let i = 0; i < itemsToProcess.length; i++) {
         const text = String(resolveExpr(String(params.text || ''), itemsToProcess[i], i, byName));
         for (const cid of chatIds) {
-          const res = await serverSafeFetch({
-            url: `https://api.telegram.org/bot${token}/sendMessage`,
-            method: 'POST',
-            body: { chat_id: cid, text },
-          });
-          out.push({ json: res.data as Record<string, unknown> });
+          const res = await fetchTelegramBot('sendMessage', token, { chat_id: cid, text });
+          out.push({ json: res as Record<string, unknown> });
         }
       }
       return { main: out };

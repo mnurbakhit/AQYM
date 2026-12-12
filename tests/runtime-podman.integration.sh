@@ -229,20 +229,32 @@ echo "Named Podman stop/start and runner readiness: PASS"
 # Exercise image replacement using the fixture's known container configuration.
 # Retain the stopped originals, not just mutable tags.
 phase=runtime_image_replacement
+# Build actual audited production runtime source, independently of candidate.
+runtime_base=aa2e6408629b7bf19faabbdc16489a5316afa900
+mkdir "$work/runtime-old"
+git archive "$runtime_base" execution-runner local-sandbox | tar -xf - -C "$work/runtime-old"
+podman build -f "$work/runtime-old/execution-runner/Containerfile" -t localhost/a2u-wasm-runner:git-${runtime_base:0:12} "$work/runtime-old/execution-runner" > "$work/runner-build.log" 2>&1
+runner_replacement="$(podman image inspect localhost/a2u-wasm-runner:git-${runtime_base:0:12} --format '{{.Id}}')"
+if [[ "$source_schema" == 7 ]]; then
+  podman build -f "$work/runtime-old/local-sandbox/Containerfile" -t localhost/a2u-local-sandbox:git-${runtime_base:0:12} "$work/runtime-old/local-sandbox" > "$work/local-build.log" 2>&1
+  sandbox_replacement="$(podman image inspect localhost/a2u-local-sandbox:git-${runtime_base:0:12} --format '{{.Id}}')"
+fi
 runner_old_id="$(podman inspect a2u-runner --format '{{.Id}}')"
 runner_old_image="$(podman inspect a2u-runner --format '{{.Image}}')"
 runner_tag="localhost/a2u-wasm-runner:git-${candidate:0:12}"
 podman tag "$runner_old_image" "$runner_tag"
+[[ "${runner_old_image#sha256:}" != "${runner_replacement#sha256:}" ]]
 bash deploy/runtime/lifecycle.sh stop
 podman rename a2u-runner a2u-runner-retained
-podman run -d --pull=never --name a2u-runner --network a2u-net --network-alias a2u-runner --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m --cap-drop ALL --security-opt no-new-privileges --pids-limit 64 --env-file "$work/runner.env" "$runner_old_image" >/dev/null
+podman run -d --pull=never --name a2u-runner --network a2u-net --network-alias a2u-runner --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m --cap-drop ALL --security-opt no-new-privileges --pids-limit 64 --env-file "$work/runner.env" "$runner_replacement" >/dev/null
 [[ "$(podman inspect a2u-runner --format '{{.Id}}')" != "$runner_old_id" ]]
 if [[ "$source_schema" == 7 ]]; then
   sandbox_old_id="$(podman inspect a2u-local-sandbox --format '{{.Id}}')"
   sandbox_old_image="$(podman inspect a2u-local-sandbox --format '{{.Image}}')"
   podman tag "$sandbox_old_image" "localhost/a2u-local-sandbox:git-${candidate:0:12}"
+  [[ "${sandbox_old_image#sha256:}" != "${sandbox_replacement#sha256:}" ]]
   podman rename a2u-local-sandbox a2u-local-sandbox-retained
-  podman run -d --pull=never --name a2u-local-sandbox --network none --pid private --ipc private --user 1001:1001 --read-only --read-only-tmpfs=false --cap-drop ALL --security-opt no-new-privileges --pids-limit 16 --cpus 1 --ulimit core=0:0 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m --env-file "$ROOT/sandbox-runtime/runner.env" -v "$ROOT/sandbox-runtime/socket:/socket:rw,z" "$sandbox_old_image" >/dev/null
+  podman run -d --pull=never --name a2u-local-sandbox --network none --pid private --ipc private --user 1001:1001 --read-only --read-only-tmpfs=false --cap-drop ALL --security-opt no-new-privileges --pids-limit 16 --cpus 1 --ulimit core=0:0 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m --env-file "$ROOT/sandbox-runtime/runner.env" -v "$ROOT/sandbox-runtime/socket:/socket:rw,z" "$sandbox_replacement" >/dev/null
   [[ "$(podman inspect a2u-local-sandbox --format '{{.Id}}')" != "$sandbox_old_id" ]]
 fi
 bash deploy/runtime/lifecycle.sh start
@@ -262,7 +274,7 @@ bash deploy/runtime/lifecycle.sh start
 verify_app
 verify_fixture
 verify_queue
-echo "Runtime container replacement and retained container recovery (same image ID fixture): PASS"
+echo "Distinct audited-source runtime image switch and retained candidate recovery: PASS"
 phase=rollback
 bash deploy/runtime/rollback.sh --last-image
 [[ "$(schema_version)" == 7 ]]

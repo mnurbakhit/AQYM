@@ -7,3 +7,7 @@ sudo env GITHUB_ACTIONS=true A2U_PODMAN_TEST=disposable A2U_TEST_SOURCE_SCHEMA=p
 ````
 
 The fixture creates and removes its own /opt/a2u and named containers/volumes. Never bypass its guards. Capture exit status and safe PASS/warning lines. This tests direct upgrade, not installed systemd manager refresh or full disaster recovery. Runner and sandbox images are built from candidate source in this fixture; production existing images require a separately reviewed replacement procedure. Paid remote runner requires cgroup v2 on its dedicated host; do not weaken that gate.
+
+## Remaining production gates
+
+The container replacement fixture exercises name switching and recovery with the same immutable image ID. It is not a proof of old-to-new runtime image compatibility. Before a production release, reproduce the actual old runner and sandbox image IDs and container configuration on a separate disposable VM, build distinct candidate images from the reviewed commit, verify all security options and mounts, and rehearse recovery of the retained originals. Never use a mutable tag as the sole rollback identity. Keep the app offline during runtime replacement. Verify queue retention, origin, backup restore, and application readiness before and after recovery. Rehearse the installed systemd manager refresh with the actual old script set and matching units; verify timer recovery on injected failure. Do not run the fixture on production or bypass its guards. No production replacement command is approved by this document.

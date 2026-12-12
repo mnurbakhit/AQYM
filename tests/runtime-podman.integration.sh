@@ -22,11 +22,18 @@ for v in a2u-postgres-data a2u-app-data a2u-app-logs; do
 done
 if podman network exists a2u-net; then echo "Refusing existing network";exit 1;fi
 work="$(mktemp -d)"
+phase=setup
 mkdir -m 700 /opt/a2u
 cleanup(){
   local rc=$?
   if [[ "$rc" != 0 ]]; then
-    echo "Disposable lifecycle rehearsal failed (exit $rc)."
+    echo "Disposable lifecycle rehearsal failed (exit $rc), phase=$phase."
+    for log in "$work/old-build.log" "$work/runner-build.log" "$work/local-build.log"; do
+      [[ -f "$log" ]] || continue
+      for signal in "lockfile had changes" "lockfile is frozen" "monaco-editor was added" "no space left" "permission denied" "Error: building at STEP" "Could not resolve" "error TS"; do
+        if grep -qiF "$signal" "$log"; then printf "Build log %s signal: %s\n" "$(basename "$log")" "$signal"; fi
+      done
+    done
     # Only readiness, container status and safe phase labels; no inspect/env/compose logs.
     podman ps -a --format '{{.Names}} {{.Status}}' || true
     curl -sS --max-time 3 http://127.0.0.1:3100/api/ready || true
@@ -50,8 +57,11 @@ git archive "$base" | tar -xf - -C "$work/old"
 oldtag="git-${base:0:12}"
 oldimage="localhost/a2u-platform:$oldtag"
 podman pull docker.io/library/postgres:17-alpine >/dev/null
+phase=old_image_build
 podman build -f "$work/old/deploy/Containerfile" -t "$oldimage" "$work/old" > "$work/old-build.log" 2>&1
+phase=runner_image_build
 podman build -f execution-runner/Containerfile -t localhost/a2u-wasm-runner:staging execution-runner > "$work/runner-build.log" 2>&1
+phase=network_setup
 podman network create a2u-net >/dev/null
 for v in a2u-postgres-data a2u-app-data a2u-app-logs; do podman volume create "$v" >/dev/null;done
 app_password="$(openssl rand -hex 24)"
@@ -73,8 +83,10 @@ printf 'DATABASE_URL=postgresql://a2u_db_admin:%s@a2u-postgres:5432/a2u\nA2U_DB_
 grep -E '^(SESSION_SECRET|A2U_ENCRYPTION_KEY|A2U_ENCRYPTION_KEY_VERSION)=' "$ENV_FILE" >> "$work/migrate.env"
 printf 'A2U_RUNNER_MODE=trusted-staging\nA2U_ISOLATED_JS_RUNNER_TOKEN=%s\nRUNNER_HOST=0.0.0.0\nPORT=3200\n' "$runner_token" > "$work/runner.env"
 unset app_password admin_password runner_token
+phase=postgres_start
 podman run -d --name a2u-postgres --network a2u-net --network-alias a2u-postgres --env-file "$work/pg.env" -v a2u-postgres-data:/var/lib/postgresql/data -v "$repo/deploy/postgres/10-init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro" docker.io/library/postgres:17-alpine >/dev/null
 wait_for 45 db_ready
+phase=old_migration
 podman run --rm --network a2u-net --env-file "$work/migrate.env" "$oldimage" node --experimental-transform-types serverMigrate.ts >/dev/null
 [[ "$(schema_version)" == "$source_schema" ]]
 podman run -d --name a2u-runner --network a2u-net --network-alias a2u-runner --read-only --tmpfs /tmp:rw,noexec,nosuid,size=16m --cap-drop ALL --security-opt no-new-privileges --pids-limit 64 --env-file "$work/runner.env" localhost/a2u-wasm-runner:staging >/dev/null
@@ -82,6 +94,7 @@ wait_for 30 runner_ready
 podman run -d --name ci-unrelated-sentinel --network none --entrypoint /bin/sleep docker.io/library/postgres:17-alpine 3600 >/dev/null
 pgid="$(podman inspect a2u-postgres --format '{{.Id}}')"
 sentinel="$(podman inspect ci-unrelated-sentinel --format '{{.Id}}')"
+phase=old_app_start
 create_app "$oldimage";verify_app
 # Seed real account + owned workflow via old application HTTP API. Keep cookie/token in private file.
 python3 - "$work/account" <<'PY'
@@ -104,6 +117,7 @@ restic init >/dev/null
 chown 0:0 "$ENV_FILE" /opt/a2u/.a2u-db-admin.env
 chmod 600 "$ENV_FILE" /opt/a2u/.a2u-db-admin.env
 stat -c 'fixture: %n mode=%a owner=%u' "$ENV_FILE" /opt/a2u/.a2u-db-admin.env
+phase=upgrade_rehearsal
 echo "Old schema $source_schema ready; starting reviewed upgrade rehearsal."
 # Require the migration to use the intended DB namespace, not CNI DNS.
 # The actual v6-to-v7 migration must still succeed and retain the old account.
@@ -195,6 +209,7 @@ bash deploy/runtime/lifecycle.sh start
 if [[ "$source_schema" == 7 ]]; then is_running a2u-local-sandbox; local_sandbox_ready; fi
 verify_fixture
 echo "Named Podman stop/start and runner readiness: PASS"
+phase=rollback
 bash deploy/runtime/rollback.sh --last-image
 [[ "$(schema_version)" == 7 ]]
 verify_fixture

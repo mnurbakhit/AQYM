@@ -107,3 +107,36 @@
 .a2u-studio-node, .a2u-library-card { box-shadow: var(--a2u-studio-shadow); }
 .a2u-studio-controls { box-shadow: var(--a2u-studio-shadow); }
 .a2u-library-card:hover { border-color: var(--a2u-accent); }
+
+/* Signature Experience: scoped surfaces preserve existing layout and hit targets. */
+.a2u-signature-public {
+  background: radial-gradient(ellipse at 85% 8%, #dbeafe 0, transparent 36%), #f8fafc;
+}
+.dark .a2u-signature-public {
+  background: radial-gradient(ellipse at 85% 8%, #142c50 0, transparent 36%), #0b1220;
+}
+.a2u-signature-header {
+  border-bottom: 1px solid rgb(148 163 184 / .22);
+  box-shadow: 0 8px 32px rgb(15 23 42 / .04);
+}
+.a2u-signature-public main h1 { letter-spacing: -.045em; }
+.a2u-signature-public main section { scroll-margin-top: 6rem; }
+.a2u-signature-public main :is(article, .rounded-xl) {
+  border-radius: 1.25rem;
+}
+.a2u-signature-public :is(button, a):focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 3px;
+}
+.dark .a2u-signature-public :is(button, a):focus-visible { outline-color: #93c5fd; }
+[data-testid="workspace-shell"] .a2u-studio-node {
+  border-radius: 14px;
+  box-shadow: 0 4px 16px rgb(15 23 42 / .10);
+}
+[data-testid="workspace-shell"] .a2u-studio-toolbar {
+  border-bottom-color: var(--a2u-studio-line);
+}
+[data-testid="workspace-shell"] .a2u-library-card { border-radius: 12px; }
+@media (max-width: 640px) {
+  .a2u-signature-header > div { gap: .75rem; padding-inline: 1rem; }
+}

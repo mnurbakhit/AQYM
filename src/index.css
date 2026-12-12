@@ -99,3 +99,11 @@
     transition: none;
   }
 }
+
+/* Studio surfaces: shared light/dark tokens, without changing canvas geometry. */
+:root { --a2u-studio-surface: #ffffff; --a2u-studio-line: #dce3ed; --a2u-studio-shadow: 0 3px 12px rgb(15 23 42 / .07); }
+.dark { --a2u-studio-surface: #151c28; --a2u-studio-line: #303c50; --a2u-studio-shadow: 0 3px 12px rgb(0 0 0 / .24); }
+.a2u-studio-rail, .a2u-studio-toolbar, .a2u-studio-controls { background-color: var(--a2u-studio-surface); border-color: var(--a2u-studio-line); }
+.a2u-studio-node, .a2u-library-card { box-shadow: var(--a2u-studio-shadow); }
+.a2u-studio-controls { box-shadow: var(--a2u-studio-shadow); }
+.a2u-library-card:hover { border-color: var(--a2u-accent); }

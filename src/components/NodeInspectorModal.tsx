@@ -248,6 +248,11 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
     }
   };
 
+  useEffect(() => {
+    if (node.type !== 'telegram' || !node.parameters.credentialId) return;
+    void handleDetectTelegramBot(false);
+  }, [node.id, node.type, node.parameters.credentialId]);
+
   const inputItems: DataItem[] = useMemo(() => {
     if (result?.inputItems && result.inputItems.length > 0) {
       return result.inputItems;

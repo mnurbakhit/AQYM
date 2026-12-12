@@ -1,0 +1,84 @@
+name: Studio application browser
+on:
+  push:
+    branches: [feature/a2u-studio-inspector]
+permissions:
+  contents: read
+jobs:
+  application-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: a2u_test
+          POSTGRES_PASSWORD: disposable_test_password
+          POSTGRES_DB: a2u_test
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U a2u_test -d a2u_test" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://a2u_test:disposable_test_password@127.0.0.1:5432/a2u_test
+      A2U_DB_USER: a2u_test
+      A2U_REQUIRE_POSTGRES: 'true'
+      A2U_DISABLE_INLINE_SCHEDULER: 'true'
+      A2U_DISABLE_INLINE_WORKER: 'true'
+      A2U_FIREBASE_AUTH_ENABLED: 'false'
+      A2U_ENABLE_LIVE_PAYMENT_AUTOMATION: 'false'
+      A2U_ENCRYPTION_KEY: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+      SESSION_SECRET: disposable-browser-test-secret-not-for-production
+      NODE_ENV: production
+      PORT: '4174'
+      A2U_BIND_HOST: 127.0.0.1
+      APP_URL: http://127.0.0.1:4174
+      A2U_SITE_ORIGIN: http://127.0.0.1:4174
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: '1.4.5'
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: npm install --prefix /tmp/a2u-browser --no-audit --no-fund playwright@1.51.1
+      - run: /tmp/a2u-browser/node_modules/.bin/playwright install --with-deps chromium
+      - name: Production application browser smoke
+        run: |
+          set -euo pipefail
+          node --experimental-transform-types serverMigrate.ts
+          node --experimental-transform-types server.ts >/tmp/a2u-browser-server.log 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:4174/api/ready >/dev/null && break; sleep 1; done
+          curl -fsS http://127.0.0.1:4174/api/ready >/dev/null
+          node --input-type=module <<'JS'
+          import {chromium} from '/tmp/a2u-browser/node_modules/playwright/index.mjs';
+          import assert from 'node:assert/strict';
+          const browser=await chromium.launch();
+          try {
+            const page=await browser.newPage({locale:'en-US'});
+            const origin='http://127.0.0.1:4174';
+            await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+            await page.goto(origin);
+            await page.getByRole('button',{name:/get started/i}).first().click();
+            await page.getByPlaceholder('Alex Rivera').fill('Browser Fixture');
+            await page.getByPlaceholder('you@company.com').fill('browser-fixture@example.invalid');
+            await page.getByPlaceholder('Minimum 6 characters').fill('DisposableTest-1234!');
+            const registered=page.waitForResponse(r=>r.url().endsWith('/api/auth/register')&&r.request().method()==='POST');
+            await page.locator('form button[type=submit]').click();
+            assert.equal((await registered).status(),201);
+            const workspace=page.getByRole('button',{name:/open app/i}).first();
+            if(await workspace.isVisible()) await workspace.click();
+            await page.getByText('New Workflow',{exact:true}).first().waitFor({timeout:30000});
+            await page.reload();
+            await page.getByText('New Workflow',{exact:true}).first().waitFor({timeout:30000});
+            const anonymous=await browser.newContext();
+            const denied=await anonymous.request.get(origin+'/api/workspace/state');
+            assert.equal(denied.status(),401);
+            await anonymous.close();
+          } finally {await browser.close();}
+          JS

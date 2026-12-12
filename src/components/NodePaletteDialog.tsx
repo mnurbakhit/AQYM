@@ -16,10 +16,13 @@ interface NodePaletteDialogProps {
   codeNodeEnabled?: boolean;
 }
 
-const CATEGORY_LABELS: { id: 'all' | NodeCategory; label: string }[] = [
+const SOCIAL_NODES = new Set<string>(['bluesky', 'telegram', 'youtube', 'instagram', 'facebook', 'threads', 'tiktok', 'linkedin', 'x_twitter']);
+type LibraryCategory = 'all' | 'social' | NodeCategory;
+const CATEGORY_LABELS: { id: LibraryCategory; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'trigger', label: 'Triggers' },
   { id: 'ai', label: 'AI Models' },
+  { id: 'social', label: 'Social & Publishing' },
   { id: 'integration', label: 'Platforms' },
   { id: 'network', label: 'HTTP' },
   { id: 'transform', label: 'Transform' },
@@ -37,7 +40,7 @@ export const NodePaletteDialog: React.FC<NodePaletteDialogProps> = ({
   codeNodeEnabled = true,
 }) => {
   const [query, setQuery] = useState('');
-  const [category, setCategory] = useState<'all' | NodeCategory>('all');
+  const [category, setCategory] = useState<LibraryCategory>('all');
   const [recent,setRecent]=useState<NodeTypeId[]>([]);
   const [recentOnly,setRecentOnly]=useState(false);
 
@@ -49,10 +52,11 @@ export const NodePaletteDialog: React.FC<NodePaletteDialogProps> = ({
       if (n.type === 'code' && !codeNodeEnabled) return false;
       if (disabledSet.has(n.type)) return false;
       if (enabledCategories && enabledCategories[n.category] === false) return false;
-      if (category !== 'all' && n.category !== category) return false;
+      if (category === 'social' ? !SOCIAL_NODES.has(n.type) : category !== 'all' && n.category !== category) return false;
       if(recentOnly&&!recent.includes(n.type))return false;
       if (!q) return true;
       return (
+        (SOCIAL_NODES.has(n.type) && 'social publishing'.includes(q)) ||
         n.name.toLowerCase().includes(q) ||
         n.subtitle.toLowerCase().includes(q) ||
         n.description.toLowerCase().includes(q)
@@ -133,6 +137,8 @@ export const NodePaletteDialog: React.FC<NodePaletteDialogProps> = ({
                         ? 'Trigger'
                         : item.category === 'ai'
                         ? 'AI'
+                        : SOCIAL_NODES.has(item.type)
+                        ? 'Social'
                         : item.category === 'integration'
                         ? 'Platform'
                         : item.category}

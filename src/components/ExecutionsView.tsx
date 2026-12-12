@@ -68,7 +68,7 @@ export const ExecutionsView: React.FC<ExecutionsViewProps> = ({
   return (
     <div className="flex-1 flex flex-col min-h-0 overflow-hidden bg-slate-50 dark:bg-[#0D1017]">
       {/* Header */}
-      <div className="px-6 py-4 border-b border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] flex items-center justify-between gap-4">
+      <div className="px-4 md:px-6 py-4 border-b border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-bold text-slate-900 dark:text-slate-100">
             Execution History
@@ -104,9 +104,9 @@ export const ExecutionsView: React.FC<ExecutionsViewProps> = ({
           </div>
         </div>
       ) : (
-        <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0 divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-[#262D3D]">
+        <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 min-h-0 overflow-y-auto lg:overflow-hidden divide-y lg:divide-y-0 lg:divide-x divide-slate-200 dark:divide-[#262D3D]">
           {/* Left: Executions Table List */}
-          <div className="lg:col-span-4 overflow-y-auto bg-white dark:bg-[#141821] divide-y divide-slate-200 dark:divide-[#262D3D]">
+          <div className="lg:col-span-4 min-w-0 max-h-[40vh] lg:max-h-none overflow-y-auto bg-white dark:bg-[#141821] divide-y divide-slate-200 dark:divide-[#262D3D]">
             {scoped.filter(e=>!failedOnly||e.status==='error').map((exec) => {
               const isSelected = selectedExec?.id === exec.id;
               return (
@@ -150,7 +150,7 @@ export const ExecutionsView: React.FC<ExecutionsViewProps> = ({
           </div>
 
           {/* Middle: Steps Executed */}
-          <div className="lg:col-span-3 overflow-y-auto bg-slate-50/50 dark:bg-[#11151E] p-3 space-y-2">
+          <div className="lg:col-span-3 min-w-0 max-h-[40vh] lg:max-h-none overflow-y-auto bg-slate-50/50 dark:bg-[#11151E] p-3 space-y-2">
             <div className="flex items-center justify-between px-1 pb-1">
               <span className="text-xs font-semibold text-slate-700 dark:text-slate-300">
                 Recorded nodes

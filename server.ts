@@ -1,3 +1,4 @@
+import { telegramBotUrl, redactTelegramSecret } from './serverTelegramSecurity.ts';
 import { googleConfigured, beginGoogleOAuth, finishGoogleOAuth } from './serverGoogleOAuth.ts';
 import { runnerConfigured } from './serverRunner.ts';
 import {localSandboxConfigured,localSandboxHealthy,localSandboxStatus} from './serverLocalSandbox.ts';
@@ -2607,6 +2608,8 @@ async function startServer() {
         return;
       }
       const startedAt = Date.now();
+      let telegramSecret = '';
+      let telegramRequest = false;
       try {
         const { url, method = 'GET', headers = {}, body, credentialId, credentialQueryParam } = req.body ?? {};
         if (typeof url !== 'string' || !url.trim()) {
@@ -2633,6 +2636,13 @@ async function startServer() {
         let finalUrl = url.trim();
         let finalBody = body;
 
+        const telegramMarkers = Object.keys(outboundHeaders).filter(k => k.toLowerCase() === '__a2u_telegram_bot__');
+        telegramRequest = telegramMarkers.length > 0 || finalUrl.includes('__BOT_TOKEN__');
+        for (const key of telegramMarkers) delete outboundHeaders[key];
+        if (telegramRequest && (typeof credentialId !== 'string' || !credentialId.trim() || credentialQueryParam)) {
+          res.status(400).json({ error: 'Telegram requires a saved bot credential.' });
+          return;
+        }
         // Server-side credential injection when credentialId is supplied by an authenticated owner
         if (typeof credentialId === 'string' && credentialId.trim()) {
           const authUser = (req as AuthenticatedRequest).authUser!;
@@ -2642,7 +2652,16 @@ async function startServer() {
             return;
           }
 
-          if (credentialQueryParam === 'trello') {
+          if (telegramRequest || cred.provider === 'telegram') {
+            telegramRequest = true;
+            telegramSecret = cred.value;
+            if (cred.provider !== 'telegram') {
+              res.status(400).json({ error: 'Select a Telegram bot credential.' });
+              return;
+            }
+            try { finalUrl = telegramBotUrl(finalUrl, telegramSecret); }
+            catch { res.status(400).json({ error: 'Invalid Telegram endpoint or bot credential.' }); return; }
+          } else if (credentialQueryParam === 'trello') {
             const parsed = new URL(finalUrl);
             parsed.searchParams.set('key', cred.username || '');
             parsed.searchParams.set('token', cred.value);
@@ -2658,10 +2677,6 @@ async function startServer() {
             finalBody = { identifier, password: cred.value };
           } else if (finalUrl.includes('__A2U_CREDENTIAL_VALUE__')) {
             finalUrl = finalUrl.replaceAll('__A2U_CREDENTIAL_VALUE__', encodeURIComponent(cred.value));
-          } else if (outboundHeaders['__A2U_TELEGRAM_BOT__']) {
-            delete outboundHeaders['__A2U_TELEGRAM_BOT__'];
-            const safeBotToken = cred.value.trim().replace(/[^a-zA-Z0-9:_-]/g, '');
-            finalUrl = finalUrl.replace('__BOT_TOKEN__', safeBotToken);
           } else if (cred.provider === 'anthropic' || (cred.type === 'api_key_header' && cred.headerName?.toLowerCase() === 'x-api-key')) {
             outboundHeaders[cred.headerName || 'x-api-key'] = cred.value;
           } else if (cred.type === 'api_key_header' && cred.headerName) {
@@ -2688,12 +2703,13 @@ async function startServer() {
             body: finalBody,
             timeoutMs: 15000,
           },
-          settings.ssrfProtectionEnabled !== false
+          telegramRequest || settings.ssrfProtectionEnabled !== false,
+          telegramRequest ? 0 : 3
         );
 
         const durationMs = Date.now() - startedAt;
         const contentType = upstreamRes.headers['content-type'] || '';
-        const rawText = upstreamRes.rawText;
+        const rawText = telegramRequest ? redactTelegramSecret(upstreamRes.rawText, telegramSecret) : upstreamRes.rawText;
 
         let parsedData: unknown = rawText;
         if (contentType.includes('application/json') || rawText.trim().startsWith('{') || rawText.trim().startsWith('[')) {
@@ -2706,13 +2722,14 @@ async function startServer() {
 
         res.json({
           status: upstreamRes.status,
-          statusText: upstreamRes.statusText,
-          headers: upstreamRes.headers,
+          statusText: telegramRequest ? redactTelegramSecret(upstreamRes.statusText, telegramSecret) : upstreamRes.statusText,
+          headers: telegramRequest ? {} : upstreamRes.headers,
           data: parsedData,
           durationMs,
         });
       } catch (err) {
         const durationMs = Date.now() - startedAt;
+        if (telegramRequest) { res.status(502).json({ error: 'Telegram request failed.', durationMs }); return; }
         if (err instanceof SsrfBlockedError) {
           res.status(403).json({ error: err.message, durationMs });
           return;

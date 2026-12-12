@@ -124,3 +124,34 @@ done
 [[ "$(env_value APP_URL "$test_dir/new")" == https://custom.example.invalid ]]
 if (migrate_candidate_origin "$ENV_FILE" https://a2u-node.cloud); then exit 1; fi
 echo 'Candidate and rollback domain migration: PASS'
+
+
+# Cleanup runs only against an isolated fixture. Adapt the root UID check for CI.
+cleanup_fixture="$test_dir/cleanup"
+mkdir -p "$cleanup_fixture/backups"
+chmod 700 "$cleanup_fixture/backups"
+cp deploy/runtime/cleanup.sh "$cleanup_fixture/"
+sed -i "s/== 0:700/== $(id -u):700/;s/s.st_uid!=0/s.st_uid!=os.getuid()/" "$cleanup_fixture/cleanup.sh"
+cat > "$cleanup_fixture/common.sh" <<'MOCK'
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+die(){ exit 1; }
+require_layout(){ :; }
+lock_runtime(){ exec 8>"$ROOT/backups/.runtime.lock"; flock -n 8; }
+MOCK
+b="$cleanup_fixture/backups"
+mkdir "$b/build-v24.abcdefgh" "$b/build-v24.ijklmnop" "$b/build-v24.qrstuvwx" "$b/release-v24.abcdefgh"
+touch -d '10 days ago' "$b/build-v24.abcdefgh" "$b/build-v24.qrstuvwx" "$b/release-v24.abcdefgh"
+printf '%s\n' "$b/build-v24.qrstuvwx" > "$b/v24-last-release"
+ln -s "$b/release-v24.abcdefgh" "$b/build-v24.symlink1"
+bash "$cleanup_fixture/cleanup.sh" --dry-run > "$cleanup_fixture/report"
+grep -Fx 'WOULD REMOVE build-v24.abcdefgh' "$cleanup_fixture/report"
+[[ -d "$b/build-v24.abcdefgh" ]]
+(
+ flock -n 8
+ if bash "$cleanup_fixture/cleanup.sh" --apply 8>&-; then exit 1; fi
+) 8>"$b/.runtime.lock"
+[[ -d "$b/build-v24.abcdefgh" ]]
+bash "$cleanup_fixture/cleanup.sh" --apply
+[[ ! -e "$b/build-v24.abcdefgh" && -d "$b/build-v24.ijklmnop" && -d "$b/build-v24.qrstuvwx" && -d "$b/release-v24.abcdefgh" && -L "$b/build-v24.symlink1" ]]
+echo 'Safe cleanup retention and lock: PASS'

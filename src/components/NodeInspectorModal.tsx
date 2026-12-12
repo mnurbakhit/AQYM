@@ -324,7 +324,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-[#EA4B2B] transition-colors cursor-pointer whitespace-nowrap"
+              className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-[#2563EB] dark:hover:text-[#60A5FA] transition-colors cursor-pointer whitespace-nowrap"
             >
               ← Back to canvas
             </button>
@@ -385,7 +385,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                       type="text"
                       value={node.name}
                       onChange={(e) => onUpdateNode({ ...node, name: e.target.value })}
-                      className="w-full bg-transparent text-sm font-semibold text-slate-900 dark:text-slate-100 focus:outline-none border-b border-transparent focus:border-[#EA4B2B] py-0.5 truncate"
+                      className="w-full bg-transparent text-sm font-semibold text-slate-900 dark:text-slate-100 focus:outline-none border-b border-transparent focus:border-[#2563EB] py-0.5 truncate"
                     />
                   </div>
                 </div>
@@ -393,7 +393,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                 <button
                   onClick={() => onRunUpToNode(node.id)}
                   disabled={isExecuting}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-[#EA4B2B] hover:bg-[#D43F21] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap shrink-0"
                 >
                   {isExecuting ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -412,7 +412,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                     onClick={() => setCenterTab('parameters')}
                     className={`pb-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
                       centerTab === 'parameters'
-                        ? 'border-[#EA4B2B] text-[#EA4B2B]'
+                        ? 'border-[#2563EB] text-[#2563EB] dark:text-[#60A5FA]'
                         : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
                     }`}
                   >
@@ -423,7 +423,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                     onClick={() => setCenterTab('settings')}
                     className={`inline-flex items-center gap-1 pb-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
                       centerTab === 'settings'
-                        ? 'border-[#EA4B2B] text-[#EA4B2B]'
+                        ? 'border-[#2563EB] text-[#2563EB] dark:text-[#60A5FA]'
                         : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
                     }`}
                   >
@@ -453,7 +453,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                       type="checkbox"
                       checked={Boolean(params.disabled)}
                       onChange={(e) => setParam('disabled', e.target.checked)}
-                      className="h-4 w-4 accent-[#EA4B2B] cursor-pointer"
+                      className="h-4 w-4 accent-[#2563EB] cursor-pointer"
                     />
                   </div>
                 </div>
@@ -467,7 +467,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                     value={String(params._nodeNote || '')}
                     onChange={(e) => setParam('_nodeNote', e.target.value)}
                     placeholder="Document why this node exists, expected payload fields, or edge cases..."
-                    className="w-full p-2.5 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#EA4B2B]"
+                    className="w-full p-2.5 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#2563EB]"
                   />
                 </div>
 
@@ -963,7 +963,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                             type="button"
                             onClick={handleDetectTelegramBot}
                             disabled={tgDetecting}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium border border-slate-200 dark:border-[#283042] bg-white dark:bg-[#141821] text-slate-700 dark:text-slate-200 hover:border-[#EA4B2B] hover:text-[#EA4B2B] disabled:opacity-60 cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-medium border border-slate-200 dark:border-[#283042] bg-white dark:bg-[#141821] text-slate-700 dark:text-slate-200 hover:border-[#2563EB] hover:text-[#2563EB] dark:hover:text-[#60A5FA] disabled:opacity-60 cursor-pointer"
                           >
                             <RefreshCw className={`w-3 h-3 ${tgDetecting ? 'animate-spin' : ''}`} />
                             {tgDetecting ? 'Checking...' : 'Detect Bot Chats'}
@@ -1001,7 +1001,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                                           chatId: c.id,
                                         })
                                       }
-                                      className="px-2 py-1 rounded-md text-[11px] font-mono border border-slate-200 dark:border-[#283042] bg-white dark:bg-[#141821] text-slate-700 dark:text-slate-200 hover:border-[#EA4B2B] cursor-pointer"
+                                      className="px-2 py-1 rounded-md text-[11px] font-mono border border-slate-200 dark:border-[#283042] bg-white dark:bg-[#141821] text-slate-700 dark:text-slate-200 hover:border-[#2563EB] cursor-pointer"
                                     >
                                       {c.label} ({c.type}: {c.id})
                                     </button>
@@ -1142,7 +1142,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                     <div className="col-span-2">
                       <FieldInput label="Card Title" value={String(params.title || 'A2U Workflow Notification')} onChange={(v) => setParam('title', v)} />
                     </div>
-                    <FieldInput label="Accent Hex" value={String(params.themeColor || 'EA4B2B')} onChange={(v) => setParam('themeColor', v)} mono />
+                    <FieldInput label="Accent Hex" value={String(params.themeColor || '2563EB')} onChange={(v) => setParam('themeColor', v)} mono />
                   </div>
                   <FieldTextarea label="Message Content" value={String(params.message || '')} onChange={(v) => setParam('message', v)} />
                 </div>
@@ -1312,6 +1312,360 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                 </div>
               )}
 
+              {node.type === 'bluesky' && (
+                <div className="space-y-3">
+                  <CredentialPicker credentials={credentials} value={String(params.credentialId || '')} onChange={(v) => setParam('credentialId', v)} label="Bluesky Credential (Basic Auth or Bearer JWT)" />
+                  <div className="rounded-lg border border-blue-200 dark:border-blue-800/60 bg-blue-50/70 dark:bg-blue-950/30 p-2.5 text-[11px] text-blue-800 dark:text-blue-200">
+                    AT Protocol / HTTP API · Standard account, free instant access via Bluesky App Password (no review).
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Action</label>
+                    <select
+                      value={String(params.action || 'create_post')}
+                      onChange={(e) => setParam('action', e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg"
+                    >
+                      <option value="create_post">Create Post</option>
+                      <option value="get_profile">Get Profile</option>
+                      <option value="get_author_feed">Get Author Feed</option>
+                    </select>
+                  </div>
+                  <FieldInput label="PDS Base URL" value={String(params.pdsUrl || 'https://bsky.social')} onChange={(v) => setParam('pdsUrl', v)} mono placeholder="https://bsky.social" />
+                  <FieldInput
+                    label={params.action === 'create_post' ? 'Handle / DID (Optional if set as Credential Username)' : 'Target Actor Handle or DID'}
+                    value={String(params.handle || '')}
+                    onChange={(v) => setParam('handle', v)}
+                    mono
+                    placeholder="alice.bsky.social"
+                  />
+                  {params.action === 'create_post' && (
+                    <>
+                      <FieldTextarea label="Post Text (max 300 chars)" value={String(params.text || '')} onChange={(v) => setParam('text', v)} />
+                      <div className="grid grid-cols-3 gap-2.5">
+                        <div className="col-span-2">
+                          <FieldInput label="Optional Link Card URL" value={String(params.linkUrl || '')} onChange={(v) => setParam('linkUrl', v)} mono placeholder="https://example.com" />
+                        </div>
+                        <FieldInput label="Language" value={String(params.langs || 'en')} onChange={(v) => setParam('langs', v)} mono placeholder="en" />
+                      </div>
+                    </>
+                  )}
+                  {params.action === 'get_author_feed' && (
+                    <FieldInput label="Feed Limit (1-100)" value={String(params.limit || 10)} onChange={(v) => setParam('limit', Number(v))} mono />
+                  )}
+                </div>
+              )}
+
+              {node.type === 'youtube' && (
+                <div className="space-y-3">
+                  <CredentialPicker credentials={credentials} value={String(params.credentialId || '')} onChange={(v) => setParam('credentialId', v)} label="YouTube Data API v3 Credential (OAuth Bearer / API Key)" />
+                  <div className="rounded-lg border border-blue-200 dark:border-blue-800/60 bg-blue-50/70 dark:bg-blue-950/30 p-2.5 text-[11px] text-blue-800 dark:text-blue-200">
+                    YouTube Data API v3 · Google Cloud Project · Free quota (OAuth Bearer required for comments & video updates; API key header X-Goog-Api-Key works for public reads).
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Action</label>
+                    <select
+                      value={String(params.action || 'list_channel')}
+                      onChange={(e) => setParam('action', e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg"
+                    >
+                      <option value="list_channel">Get Channel Info</option>
+                      <option value="list_videos">Search / List Videos</option>
+                      <option value="post_comment">Post Video Comment</option>
+                      <option value="update_video">Update Video Metadata</option>
+                    </select>
+                  </div>
+                  {(params.action === 'list_channel' || params.action === 'list_videos') && (
+                    <FieldInput label="Channel ID (Leave blank on Get Channel for mine=true)" value={String(params.channelId || '')} onChange={(v) => setParam('channelId', v)} mono placeholder="UC..." />
+                  )}
+                  {params.action === 'list_videos' && (
+                    <div className="grid grid-cols-3 gap-2.5">
+                      <div className="col-span-2">
+                        <FieldInput label="Search Query (Optional)" value={String(params.query || '')} onChange={(v) => setParam('query', v)} placeholder="workflow tutorial" />
+                      </div>
+                      <FieldInput label="Max Results" value={String(params.maxResults || 10)} onChange={(v) => setParam('maxResults', Number(v))} mono />
+                    </div>
+                  )}
+                  {(params.action === 'post_comment' || params.action === 'update_video') && (
+                    <FieldInput label="Video ID" value={String(params.videoId || '')} onChange={(v) => setParam('videoId', v)} mono placeholder="dQw4w9WgXcQ or {{ $json.videoId }}" />
+                  )}
+                  {params.action === 'post_comment' && (
+                    <FieldTextarea label="Comment Text" value={String(params.commentText || '')} onChange={(v) => setParam('commentText', v)} />
+                  )}
+                  {params.action === 'update_video' && (
+                    <>
+                      <div className="grid grid-cols-3 gap-2.5">
+                        <div className="col-span-2">
+                          <FieldInput label="Video Title" value={String(params.title || '')} onChange={(v) => setParam('title', v)} mono />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Privacy</label>
+                          <select
+                            value={String(params.privacyStatus || 'public')}
+                            onChange={(e) => setParam('privacyStatus', e.target.value)}
+                            className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg"
+                          >
+                            <option value="public">Public</option>
+                            <option value="unlisted">Unlisted</option>
+                            <option value="private">Private</option>
+                          </select>
+                        </div>
+                      </div>
+                      <FieldTextarea label="Video Description" value={String(params.description || '')} onChange={(v) => setParam('description', v)} />
+                    </>
+                  )}
+                </div>
+              )}
+
+              {node.type === 'instagram' && (
+                <div className="space-y-3">
+                  <CredentialPicker credentials={credentials} value={String(params.credentialId || '')} onChange={(v) => setParam('credentialId', v)} label="Instagram Graph API Token" />
+                  <div className="rounded-lg border border-blue-200 dark:border-blue-800/60 bg-blue-50/70 dark:bg-blue-950/30 p-2.5 text-[11px] text-blue-800 dark:text-blue-200">
+                    Instagram Graph API · Business or Creator account · Free, requires Meta App Review for live publishing.
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Action</label>
+                    <select
+                      value={String(params.action || 'list_media')}
+                      onChange={(e) => setParam('action', e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg"
+                    >
+                      <option value="list_media">List Media Posts</option>
+                      <option value="publish_media">Publish Media (Image / Reels)</option>
+                      <option value="get_account">Get Account Profile</option>
+                    </select>
+                  </div>
+                  <FieldInput label="Instagram Graph User ID" value={String(params.igUserId || '')} onChange={(v) => setParam('igUserId', v)} mono placeholder="178414..." />
+                  {params.action === 'list_media' && (
+                    <FieldInput label="Limit (1-50)" value={String(params.limit || 10)} onChange={(v) => setParam('limit', Number(v))} mono />
+                  )}
+                  {params.action === 'publish_media' && (
+                    <>
+                      <div className="grid grid-cols-3 gap-2.5">
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Media Type</label>
+                          <select
+                            value={String(params.mediaType || 'IMAGE')}
+                            onChange={(e) => setParam('mediaType', e.target.value)}
+                            className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg"
+                          >
+                            <option value="IMAGE">Image</option>
+                            <option value="REELS">Reels Video</option>
+                          </select>
+                        </div>
+                        <div className="col-span-2">
+                          <FieldInput label="Public HTTPS Media URL" value={String(params.mediaUrl || '')} onChange={(v) => setParam('mediaUrl', v)} mono placeholder="https://cdn.example.com/post.jpg" />
+                        </div>
+                      </div>
+                      <FieldTextarea label="Caption" value={String(params.caption || '')} onChange={(v) => setParam('caption', v)} />
+                    </>
+                  )}
+                </div>
+              )}
+
+              {node.type === 'facebook' && (
+                <div className="space-y-3">
+                  <CredentialPicker credentials={credentials} value={String(params.credentialId || '')} onChange={(v) => setParam('credentialId', v)} label="Facebook Page Access Token" />
+                  <div className="rounded-lg border border-blue-200 dark:border-blue-800/60 bg-blue-50/70 dark:bg-blue-950/30 p-2.5 text-[11px] text-blue-800 dark:text-blue-200">
+                    Facebook Pages API · Requires a Facebook Page & Meta App Review (pages_manage_posts, pages_read_engagement).
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Action</label>
+                    <select
+                      value={String(params.action || 'create_post')}
+                      onChange={(e) => setParam('action', e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg"
+                    >
+                      <option value="create_post">Publish Feed Post</option>
+                      <option value="post_photo">Post Photo by URL</option>
+                      <option value="list_posts">List Page Posts</option>
+                    </select>
+                  </div>
+                  <FieldInput label="Facebook Page ID" value={String(params.pageId || '')} onChange={(v) => setParam('pageId', v)} mono placeholder="1029384756..." />
+                  {params.action === 'list_posts' && (
+                    <FieldInput label="Limit (1-50)" value={String(params.limit || 10)} onChange={(v) => setParam('limit', Number(v))} mono />
+                  )}
+                  {params.action === 'create_post' && (
+                    <>
+                      <FieldTextarea label="Post Message" value={String(params.message || '')} onChange={(v) => setParam('message', v)} />
+                      <FieldInput label="Optional Link URL" value={String(params.linkUrl || '')} onChange={(v) => setParam('linkUrl', v)} mono placeholder="https://example.com" />
+                    </>
+                  )}
+                  {params.action === 'post_photo' && (
+                    <>
+                      <FieldInput label="Public HTTPS Image URL" value={String(params.imageUrl || '')} onChange={(v) => setParam('imageUrl', v)} mono placeholder="https://cdn.example.com/photo.jpg" />
+                      <FieldTextarea label="Photo Caption" value={String(params.message || '')} onChange={(v) => setParam('message', v)} />
+                    </>
+                  )}
+                </div>
+              )}
+
+              {node.type === 'threads' && (
+                <div className="space-y-3">
+                  <CredentialPicker credentials={credentials} value={String(params.credentialId || '')} onChange={(v) => setParam('credentialId', v)} label="Meta Threads OAuth Token" />
+                  <div className="rounded-lg border border-blue-200 dark:border-blue-800/60 bg-blue-50/70 dark:bg-blue-950/30 p-2.5 text-[11px] text-blue-800 dark:text-blue-200">
+                    Threads API · Public Threads profile · Free, requires Meta App Review (threads_basic, threads_content_publish).
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Action</label>
+                    <select
+                      value={String(params.action || 'create_post')}
+                      onChange={(e) => setParam('action', e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg"
+                    >
+                      <option value="create_post">Create Post</option>
+                      <option value="list_posts">List Profile Threads</option>
+                      <option value="get_profile">Get Profile Info</option>
+                    </select>
+                  </div>
+                  <FieldInput label="Threads User ID (or me)" value={String(params.threadsUserId || 'me')} onChange={(v) => setParam('threadsUserId', v)} mono placeholder="me" />
+                  {params.action === 'list_posts' && (
+                    <FieldInput label="Limit (1-50)" value={String(params.limit || 10)} onChange={(v) => setParam('limit', Number(v))} mono />
+                  )}
+                  {params.action === 'create_post' && (
+                    <>
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Media Type</label>
+                        <select
+                          value={String(params.mediaType || 'TEXT')}
+                          onChange={(e) => setParam('mediaType', e.target.value)}
+                          className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg"
+                        >
+                          <option value="TEXT">Text Post</option>
+                          <option value="IMAGE">Image Post</option>
+                        </select>
+                      </div>
+                      <FieldTextarea label="Post Text (max 500 chars)" value={String(params.text || '')} onChange={(v) => setParam('text', v)} />
+                      {params.mediaType === 'IMAGE' && (
+                        <FieldInput label="Public HTTPS Image URL" value={String(params.imageUrl || '')} onChange={(v) => setParam('imageUrl', v)} mono placeholder="https://cdn.example.com/image.jpg" />
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+
+              {node.type === 'tiktok' && (
+                <div className="space-y-3">
+                  <CredentialPicker credentials={credentials} value={String(params.credentialId || '')} onChange={(v) => setParam('credentialId', v)} label="TikTok OAuth 2.0 Bearer Token" />
+                  <div className="rounded-lg border border-blue-200 dark:border-blue-800/60 bg-blue-50/70 dark:bg-blue-950/30 p-2.5 text-[11px] text-blue-800 dark:text-blue-200">
+                    TikTok Content Posting API · TikTok Developer App · Free, strict app review process (unaudited apps default to SELF_ONLY).
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Action</label>
+                    <select
+                      value={String(params.action || 'get_user_info')}
+                      onChange={(e) => setParam('action', e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg"
+                    >
+                      <option value="get_user_info">Get Creator Info</option>
+                      <option value="publish_video_url">Publish Video by URL</option>
+                      <option value="get_publish_status">Check Publish Status</option>
+                    </select>
+                  </div>
+                  {params.action === 'publish_video_url' && (
+                    <>
+                      <FieldInput label="Verified Public Video URL" value={String(params.videoUrl || '')} onChange={(v) => setParam('videoUrl', v)} mono placeholder="https://verified-domain.com/clip.mp4" />
+                      <FieldTextarea label="Video Caption / Title" value={String(params.title || '')} onChange={(v) => setParam('title', v)} />
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Privacy Level</label>
+                        <select
+                          value={String(params.privacyLevel || 'SELF_ONLY')}
+                          onChange={(e) => setParam('privacyLevel', e.target.value)}
+                          className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg"
+                        >
+                          <option value="SELF_ONLY">Private (SELF_ONLY)</option>
+                          <option value="MUTUAL_FOLLOW_FRIENDS">Friends (MUTUAL_FOLLOW_FRIENDS)</option>
+                          <option value="FOLLOWER_OF_CREATOR">Followers</option>
+                          <option value="PUBLIC_TO_EVERYONE">Public (PUBLIC_TO_EVERYONE)</option>
+                        </select>
+                      </div>
+                    </>
+                  )}
+                  {params.action === 'get_publish_status' && (
+                    <FieldInput label="Publish ID" value={String(params.publishId || '')} onChange={(v) => setParam('publishId', v)} mono placeholder="v_pub_url~..." />
+                  )}
+                </div>
+              )}
+
+              {node.type === 'linkedin' && (
+                <div className="space-y-3">
+                  <CredentialPicker credentials={credentials} value={String(params.credentialId || '')} onChange={(v) => setParam('credentialId', v)} label="LinkedIn OAuth 2.0 Bearer Token" />
+                  <div className="rounded-lg border border-blue-200 dark:border-blue-800/60 bg-blue-50/70 dark:bg-blue-950/30 p-2.5 text-[11px] text-blue-800 dark:text-blue-200">
+                    LinkedIn REST API · Profile or Company Page · Free, product approval typically takes days to weeks.
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Action</label>
+                    <select
+                      value={String(params.action || 'create_post')}
+                      onChange={(e) => setParam('action', e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg"
+                    >
+                      <option value="create_post">Create Post</option>
+                      <option value="get_profile">Get User Profile (OpenID)</option>
+                    </select>
+                  </div>
+                  {params.action === 'create_post' && (
+                    <>
+                      <div className="grid grid-cols-3 gap-2.5">
+                        <div className="col-span-2">
+                          <FieldInput label="Author URN" value={String(params.authorUrn || 'urn:li:person:')} onChange={(v) => setParam('authorUrn', v)} mono placeholder="urn:li:person:AbCdEf or urn:li:organization:12345" />
+                        </div>
+                        <div>
+                          <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Visibility</label>
+                          <select
+                            value={String(params.visibility || 'PUBLIC')}
+                            onChange={(e) => setParam('visibility', e.target.value)}
+                            className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg"
+                          >
+                            <option value="PUBLIC">Public</option>
+                            <option value="CONNECTIONS">Connections</option>
+                          </select>
+                        </div>
+                      </div>
+                      <FieldTextarea label="Post Commentary" value={String(params.text || '')} onChange={(v) => setParam('text', v)} />
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <FieldInput label="Optional Article URL" value={String(params.linkUrl || '')} onChange={(v) => setParam('linkUrl', v)} mono placeholder="https://example.com/post" />
+                        <FieldInput label="Article Title" value={String(params.articleTitle || '')} onChange={(v) => setParam('articleTitle', v)} placeholder="Announcement title" />
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+
+              {node.type === 'x_twitter' && (
+                <div className="space-y-3">
+                  <CredentialPicker credentials={credentials} value={String(params.credentialId || '')} onChange={(v) => setParam('credentialId', v)} label="X API v2 Bearer / OAuth 2.0 Token" />
+                  <div className="rounded-lg border border-amber-200 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/30 p-2.5 text-[11px] text-amber-800 dark:text-amber-200">
+                    X API v2 · X Developer Account · Pay-per-use / paid API tiers required for posting & recent search.
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">Action</label>
+                    <select
+                      value={String(params.action || 'create_post')}
+                      onChange={(e) => setParam('action', e.target.value)}
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg"
+                    >
+                      <option value="create_post">Publish Post</option>
+                      <option value="search_recent">Search Recent Posts</option>
+                      <option value="get_me">Get Authenticated User</option>
+                    </select>
+                  </div>
+                  {params.action === 'create_post' && (
+                    <>
+                      <FieldTextarea label="Post Text (max 280 chars)" value={String(params.text || '')} onChange={(v) => setParam('text', v)} />
+                      <FieldInput label="Reply to Post ID (Optional)" value={String(params.replyToTweetId || '')} onChange={(v) => setParam('replyToTweetId', v)} mono placeholder="1842..." />
+                    </>
+                  )}
+                  {params.action === 'search_recent' && (
+                    <div className="grid grid-cols-3 gap-2.5">
+                      <div className="col-span-2">
+                        <FieldInput label="Search Query" value={String(params.query || '')} onChange={(v) => setParam('query', v)} mono placeholder="from:a2u -is:retweet" />
+                      </div>
+                      <FieldInput label="Max Results (10-100)" value={String(params.maxResults || 10)} onChange={(v) => setParam('maxResults', Number(v))} mono />
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* CORE & TRIGGER NODES */}
               {node.type === 'manual_trigger' && (
                 <div className="space-y-2">
@@ -1322,7 +1676,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                     rows={8}
                     value={String(params.samplePayload || '')}
                     onChange={(e) => setParam('samplePayload', e.target.value)}
-                    className="w-full p-3 text-xs font-mono bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#EA4B2B]"
+                    className="w-full p-3 text-xs font-mono bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#2563EB]"
                   />
                 </div>
               )}
@@ -1333,10 +1687,10 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                     <div className="space-y-2 rounded-lg border border-slate-200 p-3 text-xs dark:border-[#262D3D]">
                       <p>Send <code>X-A2U-Webhook-Secret</code> with requests that start this payment workflow.</p>
                       <div className="flex flex-wrap gap-2">
-                        <button type="button" className="font-semibold text-[#EA4B2B]" onClick={() => setParam('paymentWebhookSecret', crypto.randomUUID())}>
+                        <button type="button" className="font-semibold text-[#2563EB] dark:text-[#60A5FA]" onClick={() => setParam('paymentWebhookSecret', crypto.randomUUID())}>
                           {params.paymentWebhookSecret ? 'Rotate webhook secret' : 'Generate webhook secret'}
                         </button>
-                        {typeof params.paymentWebhookSecret === 'string' && <button type="button" className="font-semibold text-[#EA4B2B]" onClick={() => void navigator.clipboard.writeText(String(params.paymentWebhookSecret))}>Copy secret</button>}
+                        {typeof params.paymentWebhookSecret === 'string' && <button type="button" className="font-semibold text-[#2563EB] dark:text-[#60A5FA]" onClick={() => void navigator.clipboard.writeText(String(params.paymentWebhookSecret))}>Copy secret</button>}
                       </div>
                     </div>
                   )}
@@ -1348,7 +1702,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                       type="text"
                       value={hookId}
                       onChange={(e) => setParam('hookId', e.target.value)}
-                      className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#EA4B2B]"
+                      className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#2563EB]"
                     />
                   </div>
 
@@ -1368,7 +1722,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                           setCopiedHookUrl(true);
                           setTimeout(() => setCopiedHookUrl(false), 1400);
                         }}
-                        className="p-2 rounded-lg border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#171C27] text-slate-600 dark:text-slate-300 hover:border-[#EA4B2B] cursor-pointer"
+                        className="p-2 rounded-lg border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#171C27] text-slate-600 dark:text-slate-300 hover:border-[#2563EB] cursor-pointer"
                         title="Copy Webhook URL"
                       >
                         {copiedHookUrl ? (
@@ -1387,7 +1741,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                     <select
                       value={String(params.method || 'POST')}
                       onChange={(e) => setParam('method', e.target.value)}
-                      className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#EA4B2B]"
+                      className="w-full px-3 py-2 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#2563EB]"
                     >
                       <option value="POST">POST</option>
                       <option value="GET">GET</option>
@@ -1403,7 +1757,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                       <button
                         onClick={handleSendTestWebhook}
                         disabled={sendingTestHook || !manualRunsEnabled}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#EA4B2B] hover:bg-[#EA4B2B]/10 rounded cursor-pointer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-[#2563EB] dark:text-[#60A5FA] hover:bg-[#2563EB]/10 rounded cursor-pointer"
                       >
                         <Send className="w-3 h-3" />
                         {sendingTestHook ? 'Sending...' : 'Send & Run'}
@@ -1413,7 +1767,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                       rows={6}
                       value={String(params.testBody || '')}
                       onChange={(e) => setParam('testBody', e.target.value)}
-                      className="w-full p-2.5 text-xs font-mono bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#EA4B2B]"
+                      className="w-full p-2.5 text-xs font-mono bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#2563EB]"
                     />
                   </div>
 
@@ -1440,12 +1794,12 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                           <button
                             key={ev.id}
                             onClick={() => onRunUpToNode(node.id, ev.body)}
-                            className="w-full text-left px-2.5 py-2 rounded-lg border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#0D1017] hover:border-[#EA4B2B] text-[11px] flex items-center justify-between cursor-pointer"
+                            className="w-full text-left px-2.5 py-2 rounded-lg border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#0D1017] hover:border-[#2563EB] text-[11px] flex items-center justify-between cursor-pointer"
                           >
                             <span className="font-mono text-slate-700 dark:text-slate-200">
                               {ev.method} · {new Date(ev.receivedAt).toLocaleTimeString()}
                             </span>
-                            <span className="text-[#EA4B2B] font-medium">Replay</span>
+                            <span className="text-[#2563EB] dark:text-[#60A5FA] font-medium">Replay</span>
                           </button>
                         ))}
                       </div>
@@ -1537,7 +1891,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                       value={String(params.url || '')}
                       onChange={(e) => setParam('url', e.target.value)}
                       placeholder="https://api.example.com/v1/items"
-                      className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#EA4B2B]"
+                      className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#2563EB]"
                     />
                   </div>
 
@@ -1563,7 +1917,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                         value={String(params.body || '')}
                         onChange={(e) => setParam('body', e.target.value)}
                         placeholder='{ "name": "{{ $json.name }}" }'
-                        className="w-full p-2.5 text-xs font-mono bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#EA4B2B]"
+                        className="w-full p-2.5 text-xs font-mono bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#2563EB]"
                       />
                     </div>
                   )}
@@ -1573,7 +1927,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                       type="checkbox"
                       checked={params.wrapArrayAsItems !== false}
                       onChange={(e) => setParam('wrapArrayAsItems', e.target.checked)}
-                      className="accent-[#EA4B2B]"
+                      className="accent-[#2563EB]"
                     />
                     Expand JSON array response into individual items
                   </label>
@@ -1595,7 +1949,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                       type="checkbox"
                       checked={Boolean(params.keepOnlySet)}
                       onChange={(e) => setParam('keepOnlySet', e.target.checked)}
-                      className="accent-[#EA4B2B]"
+                      className="accent-[#2563EB]"
                     />
                     Keep only the fields defined below
                   </label>
@@ -1620,7 +1974,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                             },
                           ]);
                         }}
-                        className="inline-flex items-center gap-1 text-xs font-medium text-[#EA4B2B] hover:underline cursor-pointer"
+                        className="inline-flex items-center gap-1 text-xs font-medium text-[#2563EB] dark:text-[#60A5FA] hover:underline cursor-pointer"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         Add Field
@@ -1788,7 +2142,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                       type="checkbox"
                       checked={params.includeBatchMeta !== false}
                       onChange={(e) => setParam('includeBatchMeta', e.target.checked)}
-                      className="accent-[#EA4B2B]"
+                      className="accent-[#2563EB]"
                     />
                     Attach _batch metadata (batchIndex, totalBatches)
                   </label>
@@ -1802,7 +2156,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                       type="checkbox"
                       checked={params.tagBranchName !== false}
                       onChange={(e) => setParam('tagBranchName', e.target.checked)}
-                      className="accent-[#EA4B2B]"
+                      className="accent-[#2563EB]"
                     />
                     Tag output items with _branch identifier
                   </label>
@@ -1859,7 +2213,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
             {/* Parameters Footer: Scrollable Square-Sized Step-by-Step Documentation */}
             <div className="border-t border-slate-200 dark:border-[#262E40] bg-slate-50/90 dark:bg-[#10151F] px-4 py-3 shrink-0">
               <div className="w-56 h-56 xl:w-64 xl:h-64 mx-auto rounded-xl border border-slate-200 dark:border-[#2A3346] bg-white dark:bg-[#0D1017] p-3.5 overflow-y-auto shadow-inner space-y-2.5">
-                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#EA4B2B]">
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#2563EB] dark:text-[#60A5FA]">
                   <BookOpen className="w-3.5 h-3.5 shrink-0" />
                   <span className="truncate">{nodeDoc.title}</span>
                 </div>
@@ -1875,7 +2229,7 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                   <ol className="space-y-1.5">
                     {nodeDoc.steps.map((step, idx) => (
                       <li key={idx} className="flex items-start gap-2 text-[11px] text-slate-700 dark:text-slate-300 leading-snug">
-                        <span className="w-4 h-4 rounded bg-[#EA4B2B]/12 text-[#EA4B2B] font-mono text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                        <span className="w-4 h-4 rounded bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA] font-mono text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">
                           {idx + 1}
                         </span>
                         <span>{step}</span>
@@ -2053,7 +2407,7 @@ function WorkspacePaymentPicker({ token, gateway, connectionId, onChange, onOpen
       </label>
       {error && <p role="alert" className="text-red-500">{error}</p>}
       {selected?.mode === 'live' && <p className="text-amber-700 dark:text-amber-300">Running this node creates a real payable invoice.</p>}
-      <button type="button" className="text-left font-semibold text-[#EA4B2B] hover:underline" onClick={() => onOpen(gateway)}>Credentials &amp; Platform Connections</button>
+      <button type="button" className="text-left font-semibold text-[#2563EB] dark:text-[#60A5FA] hover:underline" onClick={() => onOpen(gateway)}>Credentials &amp; Platform Connections</button>
     </div>
   );
 }
@@ -2075,7 +2429,7 @@ const FieldInput: React.FC<{
       value={value}
       placeholder={placeholder}
       onChange={(e) => onChange(e.target.value)}
-      className={`w-full px-3 py-2 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#EA4B2B] ${
+      className={`w-full px-3 py-2 text-xs bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#2563EB] ${
         mono ? 'font-mono' : ''
       }`}
     />
@@ -2095,7 +2449,7 @@ const FieldTextarea: React.FC<{
       rows={3}
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      className="w-full p-2.5 text-xs font-mono bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#EA4B2B]"
+      className="w-full p-2.5 text-xs font-mono bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-800 dark:text-slate-200 focus:outline-none focus:border-[#2563EB]"
     />
   </div>
 );
@@ -2113,7 +2467,7 @@ const KeyValueListEditor: React.FC<{
           onClick={() =>
             onChange([...pairs, { id: `kv_${Date.now()}`, key: '', value: '' }])
           }
-          className="inline-flex items-center gap-1 text-xs font-medium text-[#EA4B2B] hover:underline cursor-pointer"
+          className="inline-flex items-center gap-1 text-xs font-medium text-[#2563EB] dark:text-[#60A5FA] hover:underline cursor-pointer"
         >
           <Plus className="w-3.5 h-3.5" />
           Add

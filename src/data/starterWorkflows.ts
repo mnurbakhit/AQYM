@@ -1207,7 +1207,7 @@ export const WORKFLOW_TEMPLATES: WorkflowTemplate[] = [
       { type: 'schedule', name: 'Daily Standup Trigger', parameters: { intervalValue: 24, intervalUnit: 'hours', cronExpression: '0 9 * * 1-5' } },
       { type: 'gitlab', name: 'List GitLab MRs', parameters: { action: 'list_mrs', baseUrl: 'https://gitlab.com', projectPath: 'gitlab-org/gitlab', credentialId: '' } },
       { type: 'ai_text', name: 'Summarize Merge Requests', parameters: { provider: 'deepseek', model: 'deepseek-chat', systemPrompt: 'Summarize open merge requests concisely for engineering standup.', prompt: '{{ $json }}', outputField: 'summary' } },
-      { type: 'microsoft_teams', name: 'Post to Teams Channel', parameters: { webhookUrl: '', title: 'GitLab MR Digest', message: '{{ $json.summary }}', themeColor: 'EA4B2B' } },
+      { type: 'microsoft_teams', name: 'Post to Teams Channel', parameters: { webhookUrl: '', title: 'GitLab MR Digest', message: '{{ $json.summary }}', themeColor: '2563EB' } },
     ]
   ),
   sequentialTemplate(

@@ -2647,6 +2647,15 @@ async function startServer() {
             parsed.searchParams.set('key', cred.username || '');
             parsed.searchParams.set('token', cred.value);
             finalUrl = parsed.toString();
+          } else if (credentialQueryParam === 'bluesky_session') {
+            const existingBody =
+              finalBody && typeof finalBody === 'object' ? (finalBody as Record<string, unknown>) : {};
+            const identifier = String(cred.username || existingBody.identifier || '').trim();
+            if (!identifier) {
+              res.status(400).json({ error: 'Bluesky handle or email is required for AT Protocol session login.' });
+              return;
+            }
+            finalBody = { identifier, password: cred.value };
           } else if (finalUrl.includes('__A2U_CREDENTIAL_VALUE__')) {
             finalUrl = finalUrl.replaceAll('__A2U_CREDENTIAL_VALUE__', encodeURIComponent(cred.value));
           } else if (outboundHeaders['__A2U_TELEGRAM_BOT__']) {

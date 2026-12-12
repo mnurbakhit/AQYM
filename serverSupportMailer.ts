@@ -112,7 +112,7 @@ export async function dispatchSupportInboxEmail(params: {
 
     const html = `
       <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:600px;margin:0 auto;padding:20px;border:1px solid #e2e8f0;border-radius:12px;background:#ffffff;color:#0f172a;">
-        <div style="font-size:12px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#EA4B2B;margin-bottom:6px;">
+        <div style="font-size:12px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#2563EB;margin-bottom:6px;">
           ${escapeHtml(brand)} · Support Inbox
         </div>
         <h2 style="margin:0 0 12px 0;font-size:18px;color:#0f172a;">
@@ -124,7 +124,7 @@ export async function dispatchSupportInboxEmail(params: {
           Priority: ${escapeHtml(ticket.priority)} ·
           Ticket #${escapeHtml(ticket.id)}
         </div>
-        <div style="font-size:14px;line-height:1.6;white-space:pre-wrap;color:#1e293b;padding:14px;border-left:3px solid #EA4B2B;background:#fff7f5;border-radius:4px;">
+        <div style="font-size:14px;line-height:1.6;white-space:pre-wrap;color:#1e293b;padding:14px;border-left:3px solid #2563EB;background:#eff6ff;border-radius:4px;">
           ${escapeHtml(latestMessage)}
         </div>
         <p style="margin:18px 0 0 0;font-size:11px;color:#64748b;">

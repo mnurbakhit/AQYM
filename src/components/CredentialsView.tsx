@@ -55,6 +55,14 @@ const PROVIDER_PRESETS: ProviderPreset[] = [
   { id: 'linear', label: 'Linear', defaultName: 'Linear API Key', type: 'api_key_header', headerName: 'Authorization', hint: 'Personal API key from Linear Settings > API.' },
   { id: 'google', label: 'Google OAuth', defaultName: 'Google OAuth Bearer', type: 'bearer_token', hint: 'OAuth 2.0 Access Token with Sheets/Drive scopes.' },
   { id: 'shopify', label: 'Shopify', defaultName: 'Shopify Admin Token', type: 'api_key_header', headerName: 'X-Shopify-Access-Token', hint: 'Admin API access token (shpat_...).' },
+  { id: 'bluesky', label: 'Bluesky (AT Protocol)', defaultName: 'Bluesky App Password', type: 'basic_auth', hint: 'Enter your Bluesky handle (e.g. name.bsky.social) as Username and a Bluesky App Password as Secret Value. Or use Bearer Token for an accessJwt.' },
+  { id: 'youtube', label: 'YouTube Data API v3', defaultName: 'YouTube OAuth Token', type: 'bearer_token', hint: 'OAuth 2.0 Bearer access token from your Google Cloud Project (or API Key header X-Goog-Api-Key for public reads).' },
+  { id: 'instagram', label: 'Instagram Graph API', defaultName: 'Instagram Graph Token', type: 'bearer_token', hint: 'Meta Graph API access token for a Business or Creator account with instagram_basic & instagram_content_publish.' },
+  { id: 'facebook', label: 'Facebook Pages API', defaultName: 'Facebook Page Token', type: 'bearer_token', hint: 'Facebook Page Access Token with pages_manage_posts and pages_read_engagement scopes.' },
+  { id: 'threads', label: 'Threads API', defaultName: 'Threads Access Token', type: 'bearer_token', hint: 'Meta Threads OAuth 2.0 Bearer token with threads_basic and threads_content_publish scopes.' },
+  { id: 'tiktok', label: 'TikTok Content API', defaultName: 'TikTok OAuth Token', type: 'bearer_token', hint: 'TikTok Open API v2 OAuth 2.0 Bearer token with user.info.basic and video.publish scopes.' },
+  { id: 'linkedin', label: 'LinkedIn REST API', defaultName: 'LinkedIn OAuth Token', type: 'bearer_token', hint: 'LinkedIn OAuth 2.0 Bearer token with openid, profile, and w_member_social / w_organization_social scopes.' },
+  { id: 'x_twitter', label: 'X (Twitter) API v2', defaultName: 'X API v2 Token', type: 'bearer_token', hint: 'X API v2 OAuth 2.0 User Access Token (tweet.read, tweet.write, users.read) or App Bearer token.' },
   { id: 'cloudflare', label: 'Cloudflare', defaultName: 'Cloudflare API Token', type: 'bearer_token', hint: 'Use a scoped API token for the relevant account or zone.' },
   { id: 'digitalocean', label: 'DigitalOcean', defaultName: 'DigitalOcean API Token', type: 'bearer_token', hint: 'Use a personal access token with the permissions your workflow needs.' },
   { id: 'vercel', label: 'Vercel', defaultName: 'Vercel Access Token', type: 'bearer_token', hint: 'Use an access token scoped to your team.' },
@@ -156,7 +164,7 @@ export const CredentialsView: React.FC<CredentialsViewProps> = ({
                 onClick={() => handleSelectPreset(preset)}
                 className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                   selectedPreset === preset.id
-                    ? 'bg-[#EA4B2B] text-white'
+                    ? 'bg-[#2563EB] text-white'
                     : 'bg-white dark:bg-[#141821] border border-slate-200 dark:border-[#262D3D] text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600'
                 }`}
               >
@@ -258,7 +266,7 @@ export const CredentialsView: React.FC<CredentialsViewProps> = ({
             {editing && <button type="button" className="text-xs text-slate-500" onClick={() => handleSelectPreset(activePreset)}>Cancel</button>}
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold text-white bg-[#EA4B2B] hover:bg-[#D43F21] transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] transition-colors cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               {editing ? 'Save changes' : 'Save connection'}
@@ -298,7 +306,7 @@ export const CredentialsView: React.FC<CredentialsViewProps> = ({
                   </p>
                 </div>
                 <div className="flex items-center gap-1">
-                <button type="button" onClick={() => editCredential(cred)} className="rounded-lg p-1.5 text-slate-400 hover:text-[#EA4B2B]" aria-label={`Edit ${cred.name}`}>
+                <button type="button" onClick={() => editCredential(cred)} className="rounded-lg p-1.5 text-slate-400 hover:text-[#2563EB] dark:hover:text-[#60A5FA]" aria-label={`Edit ${cred.name}`}>
                   <Pencil className="w-4 h-4" />
                 </button>
                 <button

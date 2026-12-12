@@ -1452,8 +1452,8 @@ export default function App() {
 
   if (authRestoring) {
     return (
-      <div className="h-screen w-screen flex items-center justify-center bg-slate-50 dark:bg-[#0D1017] text-slate-500 dark:text-slate-400">
-        <Loader2 className="w-6 h-6 animate-spin text-orange-500" />
+      <div className="h-screen w-screen flex items-center justify-center bg-[#F7F8FA] dark:bg-[#090B0E] text-slate-500 dark:text-slate-400">
+        <Loader2 className="w-6 h-6 animate-spin text-[#2563EB]" />
       </div>
     );
   }
@@ -1493,213 +1493,214 @@ export default function App() {
     );
   }
 
+  const activeSectionItem = navItems.find((item) => item.id === section);
+  const workspaceBrandName = platformSettings?.websiteSettings?.platformName?.trim() || t('brand.name');
+  const workspaceLogo = resolveThemeLogoUrl(platformSettings?.websiteSettings, darkMode);
+
   return (
-    <div data-testid="workspace-shell" data-user-id={currentUser.id} className="h-dvh w-full flex overflow-hidden bg-slate-50 dark:bg-[#0D1017] text-slate-900 dark:text-slate-100">
-      {/* Left Navigation Sidebar */}
-      <aside
-        className={`${
-          sidebarCollapsed ? 'w-16' : 'w-[228px]'
-        } shrink-0 bg-white dark:bg-[#11151E] border-r border-slate-200 dark:border-[#242B3A] flex flex-col justify-between transition-[width] duration-150`}
-      >
-        <div>
-          {/* Brand */}
-          <div className="h-14 px-3.5 border-b border-slate-200 dark:border-[#242B3A] flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 min-w-0">
-              {(() => {
-                const sidebarLogo = resolveThemeLogoUrl(platformSettings?.websiteSettings, darkMode);
-                if (sidebarLogo) {
-                  return (
-                    <img
-                      src={sidebarLogo}
-                      alt={platformSettings?.websiteSettings?.platformName || t('brand.name')}
-                      referrerPolicy="no-referrer"
-                      className={
-                        sidebarCollapsed
-                          ? 'w-7 h-7 rounded-md object-contain shrink-0'
-                          : 'h-7 w-auto max-w-[140px] object-contain shrink-0'
-                      }
-                    />
-                  );
-                }
-                return (
-                  <>
-                    <svg
-                      viewBox="0 0 28 28"
-                      className="w-7 h-7 shrink-0"
-                      fill="none"
-                      aria-hidden="true"
-                    >
-                      <rect width="28" height="28" rx="7" fill="#EA4B2B" />
-                      <circle cx="8.5" cy="14" r="2.75" fill="#FFFFFF" />
-                      <circle cx="19.5" cy="9" r="2.5" fill="#FFFFFF" />
-                      <circle cx="19.5" cy="19" r="2.5" fill="#FFFFFF" />
-                      <path
-                        d="M11 14H14.5C15.5 14 15.5 9 17 9M11 14H14.5C15.5 14 15.5 19 17 19"
-                        stroke="#FFFFFF"
-                        strokeWidth="1.8"
-                        strokeLinecap="round"
-                      />
-                    </svg>
-                    {!sidebarCollapsed && (
-                      <span className="text-base font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap truncate">
-                        {platformSettings?.websiteSettings?.platformName?.trim() || t('brand.name')}
-                      </span>
-                    )}
-                  </>
-                );
-              })()}
-            </div>
-            <button
-              onClick={() => setSidebarCollapsed((c) => !c)}
-              className="p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
-              aria-expanded={!sidebarCollapsed}
-              aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            >
-              {sidebarCollapsed ? (
-                <ChevronRight className="w-4 h-4" />
-              ) : (
-                <ChevronLeft className="w-4 h-4" />
-              )}
-            </button>
-          </div>
+    <div data-testid="workspace-shell" data-user-id={currentUser.id} className="h-dvh w-full flex flex-col overflow-hidden bg-[#F7F8FA] dark:bg-[#090B0E] text-slate-900 dark:text-slate-100">
+      {/* Top Studio Command Bar */}
+      <header className="h-12 shrink-0 border-b border-slate-200 dark:border-[#1B202C] bg-white dark:bg-[#101318] px-3 md:px-4 flex items-center justify-between gap-4 z-30">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={() => setSidebarCollapsed((c) => !c)}
+            className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#181D27] cursor-pointer"
+            aria-expanded={!sidebarCollapsed}
+            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          >
+            {sidebarCollapsed ? (
+              <ChevronRight className="w-4 h-4" />
+            ) : (
+              <ChevronLeft className="w-4 h-4" />
+            )}
+          </button>
 
-          {authToken && (
-            <AiUsageSidebarCard
-              key={authToken}
-              authToken={authToken}
-              collapsed={sidebarCollapsed}
-              onOpenInsights={() => navigateToSection('insights')}
-              onOpenCredentials={() => navigateToSection('credentials')}
-            />
-          )}
-
-          {/* Nav Links */}
-          <nav aria-label="Workspace navigation" className="p-2.5 space-y-1">
-            {navItems.map((item) => {
-              const active = section === item.id;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => { setPaymentConnectionOrigin(undefined); navigateToSection(item.id); }}
-                  title={sidebarCollapsed ? item.label : undefined}
-                  aria-label={item.id === 'support' && item.badge ? `${item.label}, ${item.badge} new tickets` : item.label}
-                  aria-current={active ? 'page' : undefined}
-                  className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                    active
-                      ? 'bg-[#EA4B2B]/12 text-[#EA4B2B]'
-                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-[#191F2C]'
-                  }`}
+          <button
+            type="button"
+            onClick={() => navigateToSection('editor')}
+            className="flex items-center gap-2 min-w-0 cursor-pointer"
+          >
+            {workspaceLogo ? (
+              <img
+                src={workspaceLogo}
+                alt={workspaceBrandName}
+                referrerPolicy="no-referrer"
+                className="h-6 w-auto max-w-[132px] object-contain shrink-0"
+              />
+            ) : (
+              <>
+                <svg
+                  viewBox="0 0 28 28"
+                  className="w-6 h-6 shrink-0"
+                  fill="none"
+                  aria-hidden="true"
                 >
-                  <span className="flex items-center gap-3 min-w-0">
-                    <span className="shrink-0">{item.icon}</span>
-                    {!sidebarCollapsed && <span>{item.label}</span>}
-                  </span>
-                  {item.badge !== undefined && (!sidebarCollapsed || item.id === 'support') && (
-                    <span className={`text-[10px] font-mono tabular-nums ${item.id === 'support' ? 'rounded-full bg-orange-100 px-1.5 font-semibold text-orange-800 dark:bg-orange-950/70 dark:text-orange-300' : 'text-slate-400 dark:text-slate-500'}`}>
-                      {item.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
+                  <rect x="1.5" y="1.5" width="25" height="25" rx="5" fill="#2563EB" />
+                  <rect x="6" y="7" width="6" height="6" rx="1.2" fill="#FFFFFF" />
+                  <rect x="16" y="15" width="6" height="6" rx="1.2" fill="#FFFFFF" fillOpacity="0.9" />
+                  <path
+                    d="M12 10H18.5C18.7761 10 19 10.2239 19 10.5V15"
+                    stroke="#FFFFFF"
+                    strokeWidth="2"
+                    strokeLinecap="square"
+                  />
+                  <path
+                    d="M9 13V17.5C9 17.7761 9.22386 18 9.5 18H16"
+                    stroke="#FFFFFF"
+                    strokeOpacity="0.65"
+                    strokeWidth="1.75"
+                    strokeLinecap="square"
+                  />
+                </svg>
+                <span className="text-sm font-bold font-display tracking-tight text-slate-950 dark:text-white whitespace-nowrap">
+                  {workspaceBrandName}
+                </span>
+              </>
+            )}
+          </button>
+
+          <span className="hidden sm:inline text-slate-300 dark:text-slate-600 font-mono text-xs">/</span>
+          <span className="hidden sm:inline font-mono text-xs font-medium text-slate-600 dark:text-slate-300 truncate">
+            {activeSectionItem?.label || t('nav.editor')}
+          </span>
         </div>
 
-        <div className="pt-2 border-t border-slate-200 dark:border-[#242B3A]">
-          <div className="px-2.5 pb-2">
-            <div className={`flex items-center gap-2 rounded-lg border border-slate-200 px-2 py-1.5 dark:border-[#242B3A] ${sidebarCollapsed ? 'justify-center' : 'justify-between'}`}>
-              <button
-                type="button"
-                onClick={() => navigateToSection('profile')}
-                title="Open Profile & 2FA Settings"
-                className="flex items-center gap-2 min-w-0 text-left hover:text-[#EA4B2B] transition-colors cursor-pointer"
-              >
-                {isSafeBrowserAssetUrl(currentUser.avatarUrl) ? (
-                  <img
-                    src={isSafeBrowserAssetUrl(currentUser.avatarUrl)}
-                    alt={currentUser.name}
-                    referrerPolicy="no-referrer"
-                    className="w-6 h-6 rounded-md object-cover shrink-0 border border-slate-200 dark:border-[#2B3242]"
-                  />
-                ) : (
-                  <span className="w-6 h-6 rounded-md bg-[#EA4B2B]/12 text-[#EA4B2B] flex items-center justify-center text-[10px] font-bold shrink-0">
-                    {currentUser.name.trim().slice(0, 2).toUpperCase()}
-                  </span>
-                )}
-                {!sidebarCollapsed && <span className="truncate text-xs font-semibold">{currentUser.name}</span>}
-              </button>
-              {!sidebarCollapsed && (
-                <button
-                  type="button"
-                  onClick={handleSignOut}
-                  data-testid="workspace-signout"
-                  aria-label={t('auth.signout')}
-                  title={t('auth.signout')}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-md p-1.5 text-[11px] text-slate-500 hover:bg-slate-100 hover:text-red-600 dark:hover:bg-slate-800 cursor-pointer"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                </button>
-              )}
-            </div>
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              setRunNotice(clearEditorRunNotice);
+              setShowPublicHome(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#181D27] transition-colors cursor-pointer whitespace-nowrap"
+            title={t('nav.home')}
+          >
+            <Globe className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden md:inline">{t('nav.home')}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setDarkMode((d) => !d)}
+            className="p-1.5 rounded-md text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-[#181D27] transition-colors cursor-pointer"
+            title={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+            aria-label={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
+          >
+            {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+          </button>
+
+          <div className="h-4 w-px bg-slate-200 dark:bg-[#222836] mx-0.5" />
+
+          <button
+            type="button"
+            onClick={() => navigateToSection('profile')}
+            title="Open Profile & 2FA Settings"
+            className="inline-flex items-center gap-2 px-2 py-1 rounded-md hover:bg-slate-100 dark:hover:bg-[#181D27] transition-colors cursor-pointer max-w-[160px]"
+          >
+            {isSafeBrowserAssetUrl(currentUser.avatarUrl) ? (
+              <img
+                src={isSafeBrowserAssetUrl(currentUser.avatarUrl)}
+                alt={currentUser.name}
+                referrerPolicy="no-referrer"
+                className="w-6 h-6 rounded-md object-cover shrink-0 border border-slate-200 dark:border-[#262D3D]"
+              />
+            ) : (
+              <span className="w-6 h-6 rounded-md bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA] flex items-center justify-center text-[10px] font-bold font-mono shrink-0">
+                {currentUser.name.trim().slice(0, 2).toUpperCase()}
+              </span>
+            )}
+            <span className="hidden sm:inline truncate text-xs font-medium text-slate-800 dark:text-slate-200">
+              {currentUser.name}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleSignOut}
+            data-testid="workspace-signout"
+            aria-label={t('auth.signout')}
+            title={t('auth.signout')}
+            className="inline-flex items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium text-slate-500 hover:bg-slate-100 hover:text-red-600 dark:text-slate-400 dark:hover:bg-[#181D27] dark:hover:text-red-400 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <LogOut className="h-3.5 w-3.5" />
+            <span className="hidden lg:inline">{t('auth.signout')}</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Tier 2: Slim Left Studio Rail + Main Content Pane */}
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        <aside
+          className={`${
+            sidebarCollapsed ? 'w-14' : 'w-[216px]'
+          } shrink-0 bg-white dark:bg-[#0D1016] border-r border-slate-200 dark:border-[#1B202C] flex flex-col justify-between transition-[width] duration-150`}
+        >
+          <div>
+            {authToken && (
+              <AiUsageSidebarCard
+                key={authToken}
+                authToken={authToken}
+                collapsed={sidebarCollapsed}
+                onOpenInsights={() => navigateToSection('insights')}
+                onOpenCredentials={() => navigateToSection('credentials')}
+              />
+            )}
+
+            {/* Nav Links */}
+            <nav aria-label="Workspace navigation" className="p-2 space-y-1">
+              {navItems.map((item) => {
+                const active = section === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    onClick={() => { setPaymentConnectionOrigin(undefined); navigateToSection(item.id); }}
+                    title={sidebarCollapsed ? item.label : undefined}
+                    aria-label={item.id === 'support' && item.badge ? `${item.label}, ${item.badge} new tickets` : item.label}
+                    aria-current={active ? 'page' : undefined}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      active
+                        ? 'bg-[#2563EB]/10 text-[#2563EB] dark:bg-[#3B82F6]/15 dark:text-[#60A5FA]'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-[#161A22]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <span className="shrink-0">{item.icon}</span>
+                      {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                    </span>
+                    {item.badge !== undefined && (!sidebarCollapsed || item.id === 'support') && (
+                      <span className={`text-[10px] font-mono tabular-nums ${item.id === 'support' ? 'rounded-md bg-blue-100 px-1.5 font-semibold text-blue-800 dark:bg-blue-950/70 dark:text-blue-300' : 'text-slate-400 dark:text-slate-500'}`}>
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
           </div>
 
-          {!sidebarCollapsed && (
-            <div className="px-2.5 pb-2">
+          <div className="border-t border-slate-200 dark:border-[#1B202C] p-2">
+            {!sidebarCollapsed ? (
               <LanguageSelector
                 hasActiveWorkflow={Boolean(activeWorkflow)}
                 onSelectLanguage={saveWorkspaceLanguage}
                 onTranslateActiveWorkflow={handleTranslateActiveWorkflow}
               />
-            </div>
-          )}
-
-          <div className="px-2.5 pb-2.5 space-y-1">
-            <button
-              onClick={() => {
-                setRunNotice(clearEditorRunNotice);
-                setShowPublicHome(true);
-              }}
-              className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-[#191F2C] transition-colors cursor-pointer whitespace-nowrap"
-              title={t('nav.home')}
-            >
-              <Globe className="w-4 h-4 shrink-0" />
-              {!sidebarCollapsed && <span>{t('nav.home')}</span>}
-            </button>
-            <button
-              onClick={() => setDarkMode((d) => !d)}
-              className="w-full flex items-center gap-3 px-3 py-2 rounded-lg text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-[#191F2C] transition-colors cursor-pointer whitespace-nowrap"
-              title={darkMode ? 'Switch to light mode' : 'Switch to dark mode'}
-            >
-              {darkMode ? (
-                <Sun className="w-4 h-4 shrink-0" />
-              ) : (
-                <Moon className="w-4 h-4 shrink-0" />
-              )}
-              {!sidebarCollapsed && <span>{darkMode ? 'Light Theme' : 'Dark Theme'}</span>}
-            </button>
-            {sidebarCollapsed && (
-              <button
-                type="button"
-                onClick={handleSignOut}
-                  data-testid="workspace-signout"
-                aria-label={t('auth.signout')}
-                title={t('auth.signout')}
-                className="w-full flex items-center justify-center px-3 py-2 rounded-lg text-xs font-medium text-slate-500 hover:text-red-600 hover:bg-slate-100 dark:hover:bg-[#191F2C] transition-colors cursor-pointer"
-              >
-                <LogOut className="w-4 h-4 shrink-0" />
-              </button>
+            ) : (
+              <div className="py-1 text-center font-mono text-[10px] text-slate-400 dark:text-slate-500">
+                A2U
+              </div>
             )}
           </div>
-        </div>
-      </aside>
+        </aside>
 
-      {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0 min-h-0">
+        {/* Main Content Area */}
+        <div className="flex-1 flex flex-col min-w-0 min-h-0">
         {section === 'editor' && activeWorkflow && (
           <>
             {/* Editor Contextual Header */}
-            <header className="min-h-14 py-2 flex-wrap px-3 md:px-5 border-b border-slate-200 dark:border-[#242B3A] bg-white dark:bg-[#141821] flex items-center justify-between gap-3 shrink-0">
+            <header className="min-h-13 py-2 flex-wrap px-3 md:px-5 border-b border-slate-200 dark:border-[#1B202C] bg-white/95 dark:bg-[#101318] flex items-center justify-between gap-3 shrink-0">
               {/* Left: Workflow Name + Publish State + Flow Type */}
               <div className="flex items-center gap-3 min-w-0 flex-1">
                 <input
@@ -1710,7 +1711,7 @@ export default function App() {
                   onChange={(e) =>
                     updateActiveWorkflow((wf) => ({ ...wf, name: e.target.value }))
                   }
-                  className="text-sm font-semibold text-slate-900 dark:text-slate-100 bg-transparent border-b border-transparent hover:border-slate-300 dark:hover:border-slate-700 focus:border-[#EA4B2B] focus:outline-none py-0.5 min-w-0 w-full max-w-xs truncate"
+                  className="text-sm font-semibold font-display text-slate-900 dark:text-slate-100 bg-transparent border-b border-transparent hover:border-slate-300 dark:hover:border-slate-700 focus:border-[#2563EB] focus:outline-none py-0.5 min-w-0 w-full max-w-xs truncate"
                 />
 
                 <div className="hidden sm:flex items-center gap-2 shrink-0 text-xs tabular-nums whitespace-nowrap">
@@ -1825,8 +1826,8 @@ export default function App() {
                     onClick={() => setLogsOpen((o) => !o)}
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
                       logsOpen
-                        ? 'border-[#EA4B2B]/50 bg-[#EA4B2B]/10 text-[#EA4B2B]'
-                        : 'border-slate-200 dark:border-[#283042] text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-600'
+                        ? 'border-[#2563EB]/50 bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]'
+                        : 'border-slate-200 dark:border-[#222836] text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-600'
                     }`}
                     title="Toggle real-time workflow logs panel"
                   >
@@ -1850,10 +1851,10 @@ export default function App() {
                   data-testid="workflow-save"
                   aria-label={dirty ? t('editor.save') : t('editor.saved')}
                   onClick={handleSaveWorkflow}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-[#283042] text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-600 transition-colors cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-[#222836] text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-600 transition-colors cursor-pointer whitespace-nowrap"
                 >
                   {dirty ? (
-                    <Save className="w-3.5 h-3.5 text-[#EA4B2B]" />
+                    <Save className="w-3.5 h-3.5 text-[#2563EB]" />
                   ) : (
                     <Check className="w-3.5 h-3.5 text-emerald-500" />
                   )}
@@ -1867,7 +1868,7 @@ export default function App() {
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors cursor-pointer whitespace-nowrap ${
                     activeWorkflow.active
                       ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-500/15'
-                      : 'border-slate-200 dark:border-[#283042] text-slate-700 dark:text-slate-200 hover:border-emerald-500/40 hover:text-emerald-600 dark:hover:text-emerald-400'
+                      : 'border-slate-200 dark:border-[#222836] text-slate-700 dark:text-slate-200 hover:border-emerald-500/40 hover:text-emerald-600 dark:hover:text-emerald-400'
                   }`}
                   title={
                     activeWorkflow.active
@@ -1887,7 +1888,7 @@ export default function App() {
                   data-testid="workflow-test"
                   onClick={() => runWorkflowExecution()}
                   disabled={isExecuting || activeWorkflow.nodes.length === 0}
-                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold text-white bg-[#EA4B2B] hover:bg-[#D43F21] disabled:opacity-55 transition-colors cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-55 transition-colors cursor-pointer whitespace-nowrap"
                 >
                   {isExecuting ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -2302,6 +2303,7 @@ export default function App() {
             </button>
           </div>
         )}
+        </div>
       </div>
 
       {/* 3-Pane Node Inspector Modal */}
@@ -2400,11 +2402,11 @@ const PipelineFlowDropdown: React.FC<{
         title="Workflow flow type"
         className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
           open
-            ? 'border-[#EA4B2B] bg-[#EA4B2B]/8 text-slate-900 dark:text-white'
-            : 'border-slate-200 dark:border-[#262D3D] bg-slate-100/90 dark:bg-[#0D1017] text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-[#364057]'
+            ? 'border-[#2563EB] bg-[#2563EB]/8 text-slate-900 dark:text-white'
+            : 'border-slate-200 dark:border-[#222836] bg-slate-100/90 dark:bg-[#0D1016] text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-[#343E54]'
         }`}
       >
-        <GitBranch className="w-3.5 h-3.5 text-[#EA4B2B] shrink-0" />
+        <GitBranch className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA] shrink-0" />
         <span>{activeOption.label}</span>
         <ChevronDown className={`w-3.5 h-3.5 text-slate-400 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
@@ -2413,9 +2415,9 @@ const PipelineFlowDropdown: React.FC<{
         <div
           role="listbox"
           aria-label="Pipeline architecture style"
-          className="absolute left-0 top-full mt-2 w-72 rounded-xl border border-slate-200 dark:border-[#2A3245] bg-white dark:bg-[#141821] shadow-2xl p-1.5 z-50 space-y-0.5"
+          className="absolute left-0 top-full mt-2 w-72 rounded-xl border border-slate-200 dark:border-[#222836] bg-white dark:bg-[#101318] shadow-2xl p-1.5 z-50 space-y-0.5"
         >
-          <div className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+          <div className="px-2.5 py-1.5 text-[10px] font-semibold font-mono uppercase tracking-wider text-slate-400 dark:text-slate-500">
             Pipeline Flow Style
           </div>
           {FLOW_TYPE_OPTIONS.map((opt) => {
@@ -2432,8 +2434,8 @@ const PipelineFlowDropdown: React.FC<{
                 }}
                 className={`w-full text-left px-2.5 py-2 rounded-lg flex items-start justify-between gap-2.5 transition-colors cursor-pointer ${
                   selected
-                    ? 'bg-[#EA4B2B]/12 text-[#EA4B2B]'
-                    : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1D2332]'
+                    ? 'bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]'
+                    : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#181D27]'
                 }`}
               >
                 <div className="min-w-0">
@@ -2442,7 +2444,7 @@ const PipelineFlowDropdown: React.FC<{
                     {opt.description}
                   </div>
                 </div>
-                {selected && <Check className="w-3.5 h-3.5 text-[#EA4B2B] shrink-0 mt-0.5" />}
+                {selected && <Check className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA] shrink-0 mt-0.5" />}
               </button>
             );
           })}

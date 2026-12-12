@@ -94,10 +94,10 @@ const GROUP_STYLES: Record<
     swatch: 'bg-amber-500',
   },
   coral: {
-    border: 'border-[#EA4B2B]/50 dark:border-[#EA4B2B]/40',
-    bg: 'bg-[#EA4B2B]/8 dark:bg-[#EA4B2B]/10',
-    title: 'text-[#EA4B2B]',
-    swatch: 'bg-[#EA4B2B]',
+    border: 'border-[#2563EB]/50 dark:border-[#3B82F6]/45',
+    bg: 'bg-[#2563EB]/8 dark:bg-[#3B82F6]/12',
+    title: 'text-[#2563EB] dark:text-[#60A5FA]',
+    swatch: 'bg-[#2563EB]',
   },
 };
 
@@ -542,7 +542,8 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
 
   const stickyNotes = workflow.nodes.filter((n) => n.type === 'sticky_note');
   const standardNodes = workflow.nodes.filter((n) => n.type !== 'sticky_note');
-  const dotStep = 22 * zoom;
+  const minorStep = 24 * zoom;
+  const majorStep = 120 * zoom;
 
   const selectedIdsList = Array.from(activeSelectedSet);
   const searchResults=useMemo(()=>findCanvasNodes(workflow.nodes,nodeQuery),[workflow.nodes,nodeQuery]);
@@ -610,12 +611,17 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
           }
         }
       }}
-      className={`relative flex-1 h-full overflow-hidden bg-[#F4F6F9] dark:bg-[#0D1017] select-none ${
+      className={`relative flex-1 h-full overflow-hidden bg-[#F7F8FA] dark:bg-[#090B0E] select-none ${
         interactionMode === 'select' ? 'cursor-crosshair' : 'cursor-grab active:cursor-grabbing'
       }`}
       style={{
-        backgroundImage: `radial-gradient(circle, rgba(148, 163, 184, 0.28) 1px, transparent 1px)`,
-        backgroundSize: `${dotStep}px ${dotStep}px`,
+        backgroundImage: `
+          linear-gradient(to right, rgba(37, 99, 235, 0.08) 1px, transparent 1px),
+          linear-gradient(to bottom, rgba(37, 99, 235, 0.08) 1px, transparent 1px),
+          linear-gradient(to right, rgba(100, 116, 139, 0.065) 1px, transparent 1px),
+          linear-gradient(to bottom, rgba(100, 116, 139, 0.065) 1px, transparent 1px)
+        `,
+        backgroundSize: `${majorStep}px ${majorStep}px, ${majorStep}px ${majorStep}px, ${minorStep}px ${minorStep}px, ${minorStep}px ${minorStep}px`,
         backgroundPosition: `${pan.x}px ${pan.y}px`,
       }}
     >
@@ -624,24 +630,24 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
         <input aria-label="Find workflow node" placeholder="Find node…" value={nodeQuery}
           onChange={e=>setNodeQuery(e.target.value)}
           onKeyDown={e=>{if(e.key==='Escape')setNodeQuery('');if(e.key==='Enter'&&searchResults[0])focusNode(searchResults[0]);}}
-          className="w-full rounded-lg border border-slate-200 dark:border-[#2B3345] bg-white dark:bg-[#171C27] px-3 py-2 text-xs shadow-sm"/>
-        {nodeQuery.trim()&&<div className="mt-1 rounded-lg border border-slate-200 dark:border-[#2B3345] bg-white dark:bg-[#171C27] shadow-lg max-h-56 overflow-auto">
-          {searchResults.length===0?<p className="p-3 text-xs text-slate-500">No matching nodes</p>:searchResults.map(n=><button key={n.id} data-testid="canvas-search-result" type="button" onClick={()=>focusNode(n)} className="block w-full px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-slate-800 text-xs"><span className="block truncate font-medium">{n.name}</span><span className="text-slate-500">{n.type}</span></button>)}
+          className="w-full rounded-lg border border-slate-200 dark:border-[#222836] bg-white/95 dark:bg-[#101318]/95 px-3 py-2 text-xs shadow-sm focus:outline-none focus:border-[#2563EB]"/>
+        {nodeQuery.trim()&&<div className="mt-1 rounded-lg border border-slate-200 dark:border-[#222836] bg-white dark:bg-[#101318] shadow-lg max-h-56 overflow-auto">
+          {searchResults.length===0?<p className="p-3 text-xs text-slate-500">No matching nodes</p>:searchResults.map(n=><button key={n.id} data-testid="canvas-search-result" type="button" onClick={()=>focusNode(n)} className="block w-full px-3 py-2 text-left hover:bg-slate-100 dark:hover:bg-[#181D27] text-xs"><span className="block truncate font-medium">{n.name}</span><span className="font-mono text-slate-500">{n.type}</span></button>)}
         </div>}
       </div>
       {/* Multi-Select Floating Action Bar */}
       {selectedIdsList.length > 1 && (
         <div
           onMouseDown={(e) => e.stopPropagation()}
-          className="absolute top-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white dark:bg-[#171C27] border border-slate-200 dark:border-[#2B3345] shadow-md"
+          className="absolute top-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white dark:bg-[#101318] border border-slate-200 dark:border-[#222836] shadow-md"
         >
           <span className="text-xs font-medium text-slate-700 dark:text-slate-200 tabular-nums whitespace-nowrap">
             {selectedIdsList.length} selected
           </span>
-          <div className="w-px h-4 bg-slate-200 dark:bg-[#2B3345]" />
+          <div className="w-px h-4 bg-slate-200 dark:bg-[#222836]" />
           <button
             onClick={() => createGroupFromSelection(selectedIdsList)}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-semibold text-[#EA4B2B] hover:bg-[#EA4B2B]/10 cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded text-xs font-semibold text-[#2563EB] dark:text-[#60A5FA] hover:bg-[#2563EB]/10 cursor-pointer whitespace-nowrap"
           >
             <FolderPlus className="w-3.5 h-3.5" />
             Group Flows
@@ -679,8 +685,8 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
           data-canvas-bg="true"
           className="absolute inset-0 flex items-center justify-center pointer-events-none"
         >
-          <div className="pointer-events-auto text-center max-w-sm px-6 py-7 rounded-xl bg-white/95 dark:bg-[#151A24]/95 border border-slate-200 dark:border-[#283042] shadow-sm">
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+          <div className="pointer-events-auto text-center max-w-sm px-6 py-7 rounded-xl bg-white/95 dark:bg-[#101318]/95 border border-slate-200 dark:border-[#222836] shadow-sm">
+            <h3 className="text-sm font-semibold font-display text-slate-900 dark:text-slate-100">
               Start building your workflow
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 leading-relaxed">
@@ -688,7 +694,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
             </p>
             <button
               onClick={onOpenPaletteBlank}
-              className="mt-4 inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#EA4B2B] hover:bg-[#D43F21] rounded-lg transition-colors cursor-pointer"
+              className="mt-4 inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] rounded-lg transition-colors cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               Add First Step
@@ -754,7 +760,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                 });
               }}
               className={`group/grp absolute rounded-xl border border-dashed transition-colors cursor-move ${style.bg} ${
-                isSelected ? 'border-[#EA4B2B]' : style.border
+                isSelected ? 'border-[#2563EB]' : style.border
               }`}
             >
               {/* Group Header */}
@@ -776,7 +782,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') setEditingGroupId(null);
                     }}
-                    className={`text-xs font-semibold bg-white/80 dark:bg-[#0D1017]/80 px-2 py-0.5 rounded border border-[#EA4B2B] focus:outline-none ${style.title}`}
+                    className={`text-xs font-semibold bg-white/80 dark:bg-[#0D1017]/80 px-2 py-0.5 rounded border border-[#2563EB] focus:outline-none ${style.title}`}
                   />
                 ) : (
                   <div
@@ -838,7 +844,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                     origH: grp.size.height,
                   });
                 }}
-                className="absolute bottom-1 right-1 w-4 h-4 cursor-nwse-resize flex items-end justify-end p-0.5 text-slate-400 hover:text-[#EA4B2B]"
+                className="absolute bottom-1 right-1 w-4 h-4 cursor-nwse-resize flex items-end justify-end p-0.5 text-slate-400 hover:text-[#2563EB]"
                 title="Resize group"
               >
                 <svg viewBox="0 0 10 10" className="w-2.5 h-2.5 fill-current">
@@ -888,8 +894,8 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
               }}
               className={`absolute rounded-lg p-3 border transition-colors cursor-move ${
                 isSelected
-                  ? 'border-[#EA4B2B] bg-amber-50/90 dark:bg-[#1E222D]/95'
-                  : 'border-amber-300/70 dark:border-amber-500/25 bg-amber-50/75 dark:bg-[#181C26]/90'
+                  ? 'border-[#2563EB] bg-amber-50/90 dark:bg-[#1A1F2B]/95'
+                  : 'border-amber-300/70 dark:border-amber-500/25 bg-amber-50/75 dark:bg-[#141822]/90'
               }`}
             >
               <div className="flex items-center justify-between gap-2 mb-1.5">
@@ -970,11 +976,11 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                   fill="none"
                   stroke={
                     isActiveFlow
-                      ? '#EA4B2B'
+                      ? '#2563EB'
                       : isHovered
-                      ? '#EA4B2B'
+                      ? '#2563EB'
                       : hasFlow
-                      ? '#10B981'
+                      ? '#059669'
                       : '#64748B'
                   }
                   strokeOpacity={isHovered || hasFlow || isActiveFlow ? 0.95 : 0.45}
@@ -996,7 +1002,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                 ).path
               }
               fill="none"
-              stroke="#EA4B2B"
+              stroke="#2563EB"
               strokeWidth={2}
               strokeDasharray="5 5"
             />
@@ -1009,9 +1015,9 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
               y={Math.min(marquee.startY, marquee.currentY)}
               width={Math.abs(marquee.currentX - marquee.startX)}
               height={Math.abs(marquee.currentY - marquee.startY)}
-              fill="#EA4B2B"
+              fill="#2563EB"
               fillOpacity={0.08}
-              stroke="#EA4B2B"
+              stroke="#2563EB"
               strokeWidth={1.5}
               strokeDasharray="4 4"
             />
@@ -1046,7 +1052,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                       e.stopPropagation();
                       onInsertNodeOnEdge(edge);
                     }}
-                    className="p-1 rounded text-slate-600 dark:text-slate-300 hover:text-[#EA4B2B] hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                    className="p-1 rounded text-slate-600 dark:text-slate-300 hover:text-[#2563EB] hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                     title="Insert node between"
                   >
                     <Plus className="w-3 h-3" />
@@ -1147,29 +1153,29 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                 e.stopPropagation();
                 onOpenInspector(node.id);
               }}
-              className={`group absolute flex items-center gap-3 px-3.5 bg-white dark:bg-[#171C27] border transition-colors cursor-pointer ${
-                def?.isTrigger ? 'rounded-l-2xl rounded-r-xl' : 'rounded-xl'
-              } ${node.disabled ? 'opacity-55' : ''} ${
+              className={`group absolute flex flex-col rounded-lg bg-white dark:bg-[#101318] border transition-colors cursor-pointer ${
+                node.disabled ? 'opacity-55' : ''
+              } ${
                 isRunning
-                  ? 'border-[#EA4B2B] ring-2 ring-[#EA4B2B]/30'
+                  ? 'border-[#2563EB] ring-2 ring-[#2563EB]/30'
                   : isSelected
-                  ? 'border-[#EA4B2B] ring-1 ring-[#EA4B2B]/40'
+                  ? 'border-[#2563EB] ring-1 ring-[#2563EB]/40'
                   : result?.status === 'error'
                   ? 'border-red-500/80'
                   : result?.status === 'success'
                   ? 'border-emerald-500/50'
-                  : 'border-slate-200 dark:border-[#2B3345] hover:border-slate-300 dark:hover:border-[#3D4861]'
+                  : 'border-slate-200 dark:border-[#222836] hover:border-slate-300 dark:hover:border-[#343E54]'
               }`}
             >
               {/* Hover Quick Actions */}
-              <div className="opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-8 right-1 flex items-center gap-0.5 px-1 py-0.5 rounded-md bg-white dark:bg-[#1C2230] border border-slate-200 dark:border-[#2E3648] shadow-sm z-20">
+              <div className="opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-8 right-1 flex items-center gap-0.5 px-1 py-0.5 rounded-md bg-white dark:bg-[#161A22] border border-slate-200 dark:border-[#262D3D] shadow-sm z-20">
                 <button
                   onMouseDown={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
                     onRunSingleNode(node.id);
                   }}
-                  className="p-1 rounded text-slate-600 dark:text-slate-300 hover:text-[#EA4B2B] hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                  className="p-1 rounded text-slate-600 dark:text-slate-300 hover:text-[#2563EB] hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
                   title="Test up to this node"
                 >
                   <Play className="w-3 h-3" />
@@ -1198,7 +1204,40 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                 </button>
               </div>
 
-              {/* Input Ports */}
+              {/* Top Architectural Blueprint Band */}
+              <div
+                className={`h-5 px-2.5 rounded-t-[7px] border-b flex items-center justify-between gap-2 shrink-0 ${
+                  def?.isTrigger
+                    ? 'bg-[#2563EB]/8 dark:bg-[#3B82F6]/12 border-[#2563EB]/20 dark:border-[#3B82F6]/25'
+                    : 'bg-slate-50/90 dark:bg-[#141820] border-slate-100 dark:border-[#1B202C]'
+                }`}
+              >
+                <span
+                  className={`font-mono text-[9px] font-semibold uppercase tracking-wider truncate ${
+                    def?.isTrigger
+                      ? 'text-[#2563EB] dark:text-[#60A5FA]'
+                      : 'text-slate-400 dark:text-slate-500'
+                  }`}
+                >
+                  {def?.isTrigger ? 'Trigger' : def?.category || 'step'}
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {result && result.status !== 'skipped' && (
+                    <span className="font-mono text-[9px] tabular-nums text-slate-400 dark:text-slate-500">
+                      {result.status === 'error' ? 'Err' : `${totalOutItems} · ${result.durationMs}ms`}
+                    </span>
+                  )}
+                  {isRunning ? (
+                    <Loader2 className="w-3 h-3 animate-spin text-[#2563EB]" />
+                  ) : result?.status === 'success' ? (
+                    <Check className="w-3 h-3 text-emerald-500" />
+                  ) : result?.status === 'error' ? (
+                    <AlertCircle className="w-3 h-3 text-red-500" />
+                  ) : null}
+                </div>
+              </div>
+
+              {/* Input Ports (Diamond Blueprint Pins) */}
               {def?.inputs.map((inp, idx) => {
                 const topPx = getPortOffsetY(idx, def.inputs.length, NODE_HEIGHT);
                 return (
@@ -1209,17 +1248,17 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                       e.stopPropagation();
                       completeConnection(node.id, inp.id);
                     }}
-                    className="absolute -left-2 -translate-y-1/2 flex items-center"
+                    className="absolute -left-1.5 -translate-y-1/2 flex items-center"
                   >
                     <div
-                      className={`w-3.5 h-3.5 rounded-full border-2 bg-white dark:bg-[#0D1017] transition-transform ${
+                      className={`w-3 h-3 rounded-[2px] rotate-45 border-2 bg-white dark:bg-[#090B0E] transition-transform ${
                         connecting
-                          ? 'border-[#EA4B2B] scale-125'
-                          : 'border-slate-400 dark:border-slate-500 hover:border-[#EA4B2B]'
+                          ? 'border-[#2563EB] scale-125'
+                          : 'border-slate-400 dark:border-slate-500 hover:border-[#2563EB]'
                       }`}
                     />
                     {inp.label && (
-                      <span className="ml-1.5 text-[10px] font-mono text-slate-400 pointer-events-none">
+                      <span className="ml-2 text-[10px] font-mono text-slate-400 pointer-events-none">
                         {inp.label}
                       </span>
                     )}
@@ -1227,43 +1266,24 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                 );
               })}
 
-              {/* Node Icon */}
-              <div
-                className={`w-10 h-10 rounded-lg flex items-center justify-center shrink-0 border ${accent.bg} ${accent.text} ${accent.border}`}
-              >
-                {isRunning ? (
-                  <Loader2 className="w-5 h-5 animate-spin" />
-                ) : (
-                  <NodeIcon type={node.type} className="w-5 h-5" />
-                )}
-              </div>
-
-              {/* Node Title & Summary */}
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-1.5">
-                  <p className="text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+              {/* Lower Body: Icon + Title & Summary */}
+              <div className="flex-1 flex items-center gap-2.5 px-2.5 min-h-0">
+                <div
+                  className={`w-8 h-8 rounded-md flex items-center justify-center shrink-0 border ${accent.bg} ${accent.text} ${accent.border}`}
+                >
+                  <NodeIcon type={node.type} className="w-4 h-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold font-display text-slate-900 dark:text-slate-100 truncate">
                     {node.name}
                   </p>
-                  {result?.status === 'success' && (
-                    <Check className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                  )}
-                  {result?.status === 'error' && (
-                    <AlertCircle className="w-3.5 h-3.5 text-red-500 shrink-0" />
-                  )}
-                </div>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                  {node.disabled ? 'Disabled' : summary}
-                </p>
-                {result && result.status !== 'skipped' && (
-                  <p className="text-[10px] font-mono tabular-nums text-slate-400 dark:text-slate-500 mt-0.5 truncate">
-                    {result.status === 'error'
-                      ? 'Failed'
-                      : `${totalOutItems} ${totalOutItems === 1 ? 'item' : 'items'} · ${result.durationMs} ms`}
+                  <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                    {node.disabled ? 'Disabled' : summary}
                   </p>
-                )}
+                </div>
               </div>
 
-              {/* Output Ports */}
+              {/* Output Ports (Diamond Blueprint Pins) */}
               {def?.outputs.map((out, idx) => {
                 const topPx = getPortOffsetY(idx, def.outputs.length, NODE_HEIGHT);
                 const hasConnection = workflow.edges.some(
@@ -1274,10 +1294,10 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                   <div
                     key={out.id}
                     style={{ top: topPx }}
-                    className="absolute -right-2 -translate-y-1/2 flex items-center"
+                    className="absolute -right-1.5 -translate-y-1/2 flex items-center"
                   >
                     {out.label && (
-                      <span className="mr-3 text-[10px] font-mono text-slate-500 dark:text-slate-400 bg-white/90 dark:bg-[#171C27]/90 px-1 rounded pointer-events-none">
+                      <span className="mr-3 text-[10px] font-mono text-slate-500 dark:text-slate-400 bg-white/90 dark:bg-[#101318]/90 px-1 rounded pointer-events-none">
                         {out.label}
                       </span>
                     )}
@@ -1295,7 +1315,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                         });
                       }}
                       title="Drag to connect"
-                      className="w-3.5 h-3.5 rounded-full border-2 border-slate-400 dark:border-slate-500 hover:border-[#EA4B2B] bg-white dark:bg-[#0D1017] cursor-crosshair transition-colors"
+                      className="w-3 h-3 rounded-[2px] rotate-45 border-2 border-slate-400 dark:border-slate-500 hover:border-[#2563EB] bg-white dark:bg-[#090B0E] cursor-crosshair transition-colors"
                     />
                     {!hasConnection && (
                       <button
@@ -1305,7 +1325,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                           onOpenPaletteFromPort(node.id, out.id);
                         }}
                         title="Add connected node"
-                        className="ml-2 w-5 h-5 rounded border border-slate-300 dark:border-[#343E54] bg-white dark:bg-[#1B212E] text-slate-500 dark:text-slate-300 hover:border-[#EA4B2B] hover:text-[#EA4B2B] flex items-center justify-center transition-colors cursor-pointer"
+                        className="ml-2.5 w-5 h-5 rounded-md border border-slate-300 dark:border-[#262D3D] bg-white dark:bg-[#141821] text-slate-500 dark:text-slate-300 hover:border-[#2563EB] hover:text-[#2563EB] flex items-center justify-center transition-colors cursor-pointer"
                       >
                         <Plus className="w-3 h-3" />
                       </button>
@@ -1327,7 +1347,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
           onClick={() => setInteractionMode('pan')}
           className={`p-1.5 rounded cursor-pointer ${
             interactionMode === 'pan'
-              ? 'bg-[#EA4B2B]/15 text-[#EA4B2B]'
+              ? 'bg-[#2563EB]/15 text-[#2563EB] dark:text-[#60A5FA]'
               : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
           }`}
           title="Pan mode (Hold Shift to marquee select)"
@@ -1338,7 +1358,7 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
           onClick={() => setInteractionMode('select')}
           className={`p-1.5 rounded cursor-pointer ${
             interactionMode === 'select'
-              ? 'bg-[#EA4B2B]/15 text-[#EA4B2B]'
+              ? 'bg-[#2563EB]/15 text-[#2563EB] dark:text-[#60A5FA]'
               : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
           }`}
           title="Box select mode (Marquee to group flows)"
@@ -1392,20 +1412,20 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
       {/* Studio creation tools */}
       <div
         onMouseDown={(e) => e.stopPropagation()}
-        className="absolute top-4 right-4 z-20 flex items-center gap-2 rounded-xl border border-slate-200 bg-white/95 p-1.5 shadow-sm dark:border-[#2B3345] dark:bg-[#171C27]"
+        className="absolute top-4 right-4 z-20 flex items-center gap-2 rounded-xl border border-slate-200 bg-white/95 p-1.5 shadow-sm dark:border-[#222836] dark:bg-[#101318]"
       >
         <button
           onClick={() => createGroupAtPoint((200 - pan.x) / zoom, (140 - pan.y) / zoom)}
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white dark:bg-[#171C27] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-[#2B3345] hover:border-[#EA4B2B] shadow-sm transition-colors cursor-pointer whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium bg-white dark:bg-[#141821] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-[#222836] hover:border-[#2563EB] shadow-sm transition-colors cursor-pointer whitespace-nowrap"
         >
-          <FolderPlus className="w-3.5 h-3.5 text-indigo-500" />
+          <FolderPlus className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
           Group
         </button>
         <button
           onClick={onOpenPaletteBlank}
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-white dark:bg-[#171C27] text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-[#2B3345] hover:border-[#EA4B2B] shadow-sm transition-colors cursor-pointer whitespace-nowrap"
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-semibold bg-[#2563EB] hover:bg-[#1D4ED8] text-white shadow-sm transition-colors cursor-pointer whitespace-nowrap"
         >
-          <Plus className="w-3.5 h-3.5 text-[#EA4B2B]" />
+          <Plus className="w-3.5 h-3.5" />
           Add Node
         </button>
       </div>
@@ -1461,14 +1481,14 @@ export const WorkflowCanvas: React.FC<WorkflowCanvasProps> = ({
                 rx={18}
                 fill={
                   activeSelectedSet.has(n.id)
-                    ? '#EA4B2B'
+                    ? '#2563EB'
                     : nodeResults[n.id]?.status === 'success'
-                    ? '#10B981'
+                    ? '#059669'
                     : '#475569'
                 }
               />
             ))}
-            <rect x={viewRect.x} y={viewRect.y} width={viewRect.width} height={viewRect.height} fill="#EA4B2B" fillOpacity={0.05} stroke="#EA4B2B" strokeWidth={1.5} vectorEffect="non-scaling-stroke" pointerEvents="none"/>
+            <rect x={viewRect.x} y={viewRect.y} width={viewRect.width} height={viewRect.height} fill="#2563EB" fillOpacity={0.06} stroke="#2563EB" strokeWidth={1.5} vectorEffect="non-scaling-stroke" pointerEvents="none"/>
           </svg>
         </div>
       )}

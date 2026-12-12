@@ -177,7 +177,7 @@ export const DataPaneViewer: React.FC<DataPaneViewerProps> = ({
                   onClick={() => enableExpressionCopy && handleCopyExpr(expr)}
                   className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded border border-slate-200/70 dark:border-[#262D3D] bg-slate-50/70 dark:bg-[#0D1017] ${
                     enableExpressionCopy
-                      ? 'hover:border-[#EA4B2B]/60 cursor-pointer'
+                      ? 'hover:border-[#2563EB]/60 cursor-pointer'
                       : ''
                   }`}
                 >

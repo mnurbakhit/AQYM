@@ -557,7 +557,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
   if (loading) {
     return (
       <div className="flex-1 flex items-center justify-center p-8 text-xs text-slate-500 dark:text-slate-400">
-        <Loader2 className="w-5 h-5 animate-spin text-[#EA4B2B] mr-2" />
+        <Loader2 className="w-5 h-5 animate-spin text-[#2563EB] dark:text-[#60A5FA] mr-2" />
         Loading Super Admin Control Center...
       </div>
     );
@@ -586,7 +586,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2 text-xs font-semibold text-[#EA4B2B] mb-1">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#2563EB] dark:text-[#60A5FA] mb-1">
               <ShieldCheck className="w-4 h-4" />
               <span>A2U Governance · {currentUser.email}</span>
             </div>
@@ -602,10 +602,10 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
             <button
               onClick={handleTriggerSchedulerTick}
               disabled={busyAction === 'tick'}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] text-slate-700 dark:text-slate-200 hover:border-[#EA4B2B] cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] text-slate-700 dark:text-slate-200 hover:border-[#2563EB] cursor-pointer"
             >
               {busyAction === 'tick' ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#EA4B2B]" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2563EB] dark:text-[#60A5FA]" />
               ) : (
                 <Play className="w-3.5 h-3.5 text-emerald-500" />
               )}
@@ -668,7 +668,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
               <div className="p-4 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821]">
                 <div className="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
                   <span>Users</span>
-                  <Users className="w-3.5 h-3.5 text-[#EA4B2B]" />
+                  <Users className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
                 </div>
                 <div className="text-xl font-bold mt-1.5 tabular-nums">{data.metrics.totalUsers}</div>
                 <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
@@ -953,7 +953,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
             <div className="space-y-6">
               <div className="p-5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] space-y-4">
                 <div className="flex items-center gap-2 text-sm font-semibold">
-                  <Server className="w-4 h-4 text-[#EA4B2B]" />
+                  <Server className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA]" />
                   <span>Core Runtime & Security Modules</span>
                 </div>
 
@@ -1051,7 +1051,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                         checked={enabled}
                         disabled={busyAction === 'settings'}
                         onChange={(e) => handleUpdateSetting({ [item.key]: e.target.checked })}
-                        className="mt-1 w-4 h-4 accent-[#EA4B2B] cursor-pointer"
+                        className="mt-1 w-4 h-4 accent-[#2563EB] cursor-pointer"
                       />
                     </label>
                   );
@@ -1071,7 +1071,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                   <button
                     type="submit"
                     disabled={busyAction === 'sms'}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-[#EA4B2B] hover:bg-[#D43F21] disabled:opacity-50 cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 cursor-pointer"
                   >
                     {busyAction === 'sms' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
                     <span>Save SMS Config</span>
@@ -1084,7 +1084,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                       type="checkbox"
                       checked={smsDraft.enabled}
                       onChange={(e) => setSmsDraft((p) => ({ ...p, enabled: e.target.checked }))}
-                      className="w-4 h-4 accent-[#EA4B2B]"
+                      className="w-4 h-4 accent-[#2563EB]"
                     />
                     <span className="font-medium">Enable SMS Auth</span>
                   </label>
@@ -1093,7 +1093,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                       type="checkbox"
                       checked={smsDraft.requireOnRegister}
                       onChange={(e) => setSmsDraft((p) => ({ ...p, requireOnRegister: e.target.checked }))}
-                      className="w-4 h-4 accent-[#EA4B2B]"
+                      className="w-4 h-4 accent-[#2563EB]"
                     />
                     <span className="font-medium">Verify on Register</span>
                   </label>
@@ -1102,7 +1102,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                       type="checkbox"
                       checked={smsDraft.requireOnLogin}
                       onChange={(e) => setSmsDraft((p) => ({ ...p, requireOnLogin: e.target.checked }))}
-                      className="w-4 h-4 accent-[#EA4B2B]"
+                      className="w-4 h-4 accent-[#2563EB]"
                     />
                     <span className="font-medium">Verify on Login</span>
                   </label>
@@ -1234,7 +1234,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-sm font-semibold">
-                    <Mail className="w-4 h-4 text-[#EA4B2B]" />
+                    <Mail className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA]" />
                     <span>Support Inbox Email Forwarding (Super Admin)</span>
                   </div>
                   <div className="flex items-center gap-2">
@@ -1242,7 +1242,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                       type="button"
                       onClick={handleTestSupportEmail}
                       disabled={busyAction === 'support-email-test' || busyAction === 'support-email'}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-[#262D3D] text-slate-700 dark:text-slate-200 hover:border-[#EA4B2B] hover:text-[#EA4B2B] disabled:opacity-50 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-[#262D3D] text-slate-700 dark:text-slate-200 hover:border-[#2563EB] hover:text-[#2563EB] dark:hover:text-[#60A5FA] disabled:opacity-50 cursor-pointer"
                     >
                       {busyAction === 'support-email-test' ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1254,7 +1254,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                     <button
                       type="submit"
                       disabled={busyAction === 'support-email'}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-[#EA4B2B] hover:bg-[#D43F21] disabled:opacity-50 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 cursor-pointer"
                     >
                       {busyAction === 'support-email' ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1279,7 +1279,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                     onChange={(e) =>
                       setSupportEmailDraft((p) => ({ ...p, enabled: e.target.checked }))
                     }
-                    className="w-4 h-4 accent-[#EA4B2B]"
+                    className="w-4 h-4 accent-[#2563EB]"
                   />
                 </label>
 
@@ -1310,7 +1310,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                             notifyOnNewTicket: e.target.checked,
                           }))
                         }
-                        className="accent-[#EA4B2B]"
+                        className="accent-[#2563EB]"
                       />
                       <span>Notify on new ticket</span>
                     </label>
@@ -1324,7 +1324,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                             notifyOnCustomerReply: e.target.checked,
                           }))
                         }
-                        className="accent-[#EA4B2B]"
+                        className="accent-[#2563EB]"
                       />
                       <span>Notify on customer reply</span>
                     </label>
@@ -1433,7 +1433,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                         onChange={(e) =>
                           setSupportEmailDraft((p) => ({ ...p, smtpSecure: e.target.checked }))
                         }
-                        className="accent-[#EA4B2B]"
+                        className="accent-[#2563EB]"
                       />
                       <span>Use SSL/TLS (465)</span>
                     </label>
@@ -1487,7 +1487,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                           },
                         })
                       }
-                      className="w-4 h-4 accent-[#EA4B2B] cursor-pointer"
+                      className="w-4 h-4 accent-[#2563EB] cursor-pointer"
                     />
                   </label>
                 ))}
@@ -1497,7 +1497,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
               <div className="p-5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] space-y-4">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-sm font-semibold">
-                    <WorkflowIcon className="w-4 h-4 text-[#EA4B2B]" />
+                    <WorkflowIcon className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA]" />
                     <span>Workflow Connectors Access Control</span>
                   </div>
                   <span className="text-[11px] text-slate-500 tabular-nums">
@@ -1547,7 +1547,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                             else nextSet.add(node.type);
                             handleUpdateSetting({ disabledConnectorTypes: [...nextSet] });
                           }}
-                          className="w-4 h-4 accent-[#EA4B2B] cursor-pointer shrink-0"
+                          className="w-4 h-4 accent-[#2563EB] cursor-pointer shrink-0"
                         />
                       </label>
                     );
@@ -1621,7 +1621,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                                 !row.workflow.active
                               )
                             }
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-200 dark:border-[#283042] text-[11px] font-medium hover:border-[#EA4B2B] cursor-pointer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-slate-200 dark:border-[#283042] text-[11px] font-medium hover:border-[#2563EB] cursor-pointer"
                           >
                             {row.workflow.active ? (
                               <>
@@ -1652,7 +1652,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
             <div className="lg:col-span-5 p-5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] space-y-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 text-sm font-semibold">
-                  <Globe className="w-4 h-4 text-[#EA4B2B]" />
+                  <Globe className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA]" />
                   <span>Supported Languages & AI Cache</span>
                 </div>
                 <button
@@ -1717,7 +1717,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
             <div className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] overflow-hidden">
               <div className="px-5 py-3.5 border-b border-slate-200 dark:border-[#242B3A] flex items-center justify-between">
                 <div className="flex items-center gap-2 text-sm font-semibold">
-                  <ScrollText className="w-4 h-4 text-[#EA4B2B]" />
+                  <ScrollText className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA]" />
                   <span>Super Admin Audit Trail</span>
                 </div>
                 <span className="text-[11px] text-slate-500 tabular-nums">
@@ -1734,7 +1734,7 @@ export const SuperAdminView: React.FC<SuperAdminViewProps> = ({
                       <div className="flex items-center justify-between gap-2">
                         <span
                           data-no-translate
-                          className="font-mono text-[11px] font-semibold text-[#EA4B2B]"
+                          className="font-mono text-[11px] font-semibold text-[#2563EB] dark:text-[#60A5FA]"
                         >
                           {log.action}
                         </span>

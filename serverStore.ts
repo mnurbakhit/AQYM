@@ -3641,7 +3641,7 @@ async function serverSafeFetch(args: {
   method?: string;
   headers?: Record<string, string>;
   body?: unknown;
-}): Promise<{ status: number; statusText: string; data: unknown }> {
+}): Promise<{ status: number; statusText: string; data: unknown; headers: Record<string, string> }> {
   const settings = await getPlatformSettings();
   const ssrfEnabled = settings.ssrfProtectionEnabled !== false;
   const res = await safeOutboundFetch(
@@ -3668,7 +3668,7 @@ async function serverSafeFetch(args: {
   if (res.status >= 400) {
     throw new Error(`HTTP ${res.status} ${res.statusText}`.trim());
   }
-  return { status: res.status, statusText: res.statusText, data };
+  return { status: res.status, statusText: res.statusText, data, headers: res.headers };
 }
 
 function getPathVal(obj: unknown, expr: string): unknown {
@@ -4073,7 +4073,7 @@ async function executeServerNode(
           body: {
             '@type': 'MessageCard',
             '@context': 'http://schema.org/extensions',
-            themeColor: String(params.themeColor || 'EA4B2B').replace('#', ''),
+            themeColor: String(params.themeColor || '2563EB').replace('#', ''),
             summary: title,
             title,
             text,
@@ -4318,6 +4318,480 @@ async function executeServerNode(
       });
       const tickets = (res.data as { tickets?: unknown[] })?.tickets || [res.data];
       return { main: tickets.map((t) => ({ json: t as Record<string, unknown> })) };
+    }
+
+    case 'bluesky': {
+      const cred = findCred();
+      const action = String(params.action || 'create_post');
+      const rawPds = String(params.pdsUrl || 'https://bsky.social').trim() || 'https://bsky.social';
+      let pdsUrl: string;
+      const parsedPds = new URL(rawPds);
+      if (parsedPds.protocol !== 'https:' && parsedPds.protocol !== 'http:') {
+        throw new Error('Bluesky PDS URL must use http:// or https://.');
+      }
+      pdsUrl = parsedPds.origin + parsedPds.pathname.replace(/\/+$/, '');
+
+      let accessJwt: string | undefined;
+      let did: string | undefined;
+      let handle: string | undefined;
+
+      if (cred) {
+        if (cred.type === 'bearer_token') {
+          accessJwt = cred.value;
+          handle = String(cred.username || params.handle || '').trim();
+          did = String(params.handle || cred.username || '').trim();
+          if (action === 'create_post' && !did.startsWith('did:')) {
+            const sess = await serverSafeFetch({
+              url: `${pdsUrl}/xrpc/com.atproto.server.getSession`,
+              method: 'GET',
+              headers: { Authorization: `Bearer ${accessJwt}` },
+            });
+            did = (sess.data as { did?: string })?.did || did;
+          }
+        } else {
+          const identifier = String(cred.username || params.handle || '').trim();
+          if (!identifier) throw new Error('Bluesky handle is required.');
+          const sess = await serverSafeFetch({
+            url: `${pdsUrl}/xrpc/com.atproto.server.createSession`,
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: { identifier, password: cred.value },
+          });
+          const sData = sess.data as { accessJwt?: string; did?: string; handle?: string };
+          accessJwt = sData?.accessJwt;
+          did = sData?.did;
+          handle = sData?.handle || identifier;
+        }
+      } else if (action === 'create_post') {
+        throw new Error('Select a Bluesky credential.');
+      }
+
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const out: ServerDataItem[] = [];
+      if (action === 'get_profile' || action === 'get_author_feed') {
+        const base = !accessJwt && pdsUrl === 'https://bsky.social' ? 'https://public.api.bsky.app' : pdsUrl;
+        const headers: Record<string, string> = accessJwt ? { Authorization: `Bearer ${accessJwt}` } : {};
+        const limit = Math.max(1, Math.min(100, Number(params.limit || 10)));
+        for (let i = 0; i < itemsToProcess.length; i++) {
+          const actor = String(resolveExpr(String(params.handle || handle || did || ''), itemsToProcess[i], i, byName)).trim();
+          const url =
+            action === 'get_profile'
+              ? `${base}/xrpc/app.bsky.actor.getProfile?actor=${encodeURIComponent(actor)}`
+              : `${base}/xrpc/app.bsky.feed.getAuthorFeed?actor=${encodeURIComponent(actor)}&limit=${limit}`;
+          const res = await serverSafeFetch({ url, method: 'GET', headers });
+          if (action === 'get_author_feed') {
+            const feed = (res.data as { feed?: unknown[] })?.feed || [res.data];
+            feed.forEach((entry) => out.push({ json: entry as Record<string, unknown> }));
+          } else {
+            out.push({ json: res.data as Record<string, unknown> });
+          }
+        }
+        return { main: out };
+      }
+
+      const langs = String(params.langs || 'en')
+        .split(',')
+        .map((l) => l.trim())
+        .filter(Boolean);
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const text = String(resolveExpr(String(params.text || ''), item, i, byName)).trim();
+        if (!text) throw new Error('Bluesky Post Text cannot be empty.');
+        const repo = String(did || resolveExpr(String(params.handle || cred?.username || ''), item, i, byName)).trim();
+        const linkUrl = String(resolveExpr(String(params.linkUrl || ''), item, i, byName)).trim();
+        const record: Record<string, unknown> = {
+          $type: 'app.bsky.feed.post',
+          text,
+          createdAt: new Date().toISOString(),
+          ...(langs.length > 0 ? { langs } : {}),
+        };
+        if (linkUrl) {
+          const parsedLink = new URL(linkUrl);
+          if (parsedLink.protocol !== 'https:' && parsedLink.protocol !== 'http:') {
+            throw new Error('Bluesky Link Card URL must use http:// or https://.');
+          }
+          record.embed = {
+            $type: 'app.bsky.embed.external',
+            external: { uri: parsedLink.toString(), title: parsedLink.hostname, description: text.slice(0, 140) },
+          };
+        }
+        if (!accessJwt) {
+          throw new Error('Bluesky access token is required to publish a post.');
+        }
+        const res = await serverSafeFetch({
+          url: `${pdsUrl}/xrpc/com.atproto.repo.createRecord`,
+          method: 'POST',
+          headers: { Authorization: `Bearer ${accessJwt}`, 'Content-Type': 'application/json' },
+          body: { repo, collection: 'app.bsky.feed.post', record },
+        });
+        out.push({ json: { ...(res.data as Record<string, unknown>), text, repo } });
+      }
+      return { main: out };
+    }
+
+    case 'youtube': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select a YouTube Data API v3 credential.');
+      const action = String(params.action || 'list_channel');
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (cred.type === 'api_key_header') headers[cred.headerName || 'X-Goog-Api-Key'] = cred.value;
+      else headers['Authorization'] = `Bearer ${cred.value}`;
+
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      if (action === 'list_channel') {
+        const channelId = String(resolveExpr(String(params.channelId || ''), itemsToProcess[0], 0, byName)).trim();
+        const res = await serverSafeFetch({
+          url: `https://www.googleapis.com/youtube/v3/channels?part=snippet,contentDetails,statistics&${channelId ? `id=${encodeURIComponent(channelId)}` : 'mine=true'}`,
+          method: 'GET',
+          headers,
+        });
+        const list = (res.data as { items?: unknown[] })?.items || [res.data];
+        return { main: list.map((e) => ({ json: e as Record<string, unknown> })) };
+      }
+      if (action === 'list_videos') {
+        const channelId = String(resolveExpr(String(params.channelId || ''), itemsToProcess[0], 0, byName)).trim();
+        const query = String(resolveExpr(String(params.query || ''), itemsToProcess[0], 0, byName)).trim();
+        const maxResults = Math.max(1, Math.min(50, Number(params.maxResults || 10)));
+        const qp = new URLSearchParams({ part: 'snippet', type: 'video', order: 'date', maxResults: String(maxResults) });
+        if (channelId) qp.set('channelId', channelId);
+        if (query) qp.set('q', query);
+        const res = await serverSafeFetch({
+          url: `https://www.googleapis.com/youtube/v3/search?${qp.toString()}`,
+          method: 'GET',
+          headers,
+        });
+        const list = (res.data as { items?: unknown[] })?.items || [res.data];
+        return { main: list.map((e) => ({ json: e as Record<string, unknown> })) };
+      }
+
+      const out: ServerDataItem[] = [];
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const videoId = String(resolveExpr(String(params.videoId || ''), item, i, byName)).trim();
+        if (!videoId) throw new Error('YouTube Video ID is required.');
+        if (action === 'post_comment') {
+          const commentText = String(resolveExpr(String(params.commentText || ''), item, i, byName)).trim();
+          const res = await serverSafeFetch({
+            url: 'https://www.googleapis.com/youtube/v3/commentThreads?part=snippet',
+            method: 'POST',
+            headers,
+            body: { snippet: { videoId, topLevelComment: { snippet: { textOriginal: commentText } } } },
+          });
+          out.push({ json: res.data as Record<string, unknown> });
+        } else {
+          const title = String(resolveExpr(String(params.title || ''), item, i, byName)).trim();
+          const description = String(resolveExpr(String(params.description || ''), item, i, byName));
+          const res = await serverSafeFetch({
+            url: 'https://www.googleapis.com/youtube/v3/videos?part=snippet,status',
+            method: 'PUT',
+            headers,
+            body: { id: videoId, snippet: { title, description, categoryId: '22' }, status: { privacyStatus: String(params.privacyStatus || 'public') } },
+          });
+          out.push({ json: res.data as Record<string, unknown> });
+        }
+      }
+      return { main: out };
+    }
+
+    case 'instagram': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select an Instagram Graph API credential.');
+      const action = String(params.action || 'list_media');
+      const igUserId = String(resolveExpr(String(params.igUserId || ''), inputItems[0] || { json: {} }, 0, byName)).trim();
+      if (!igUserId) throw new Error('Instagram Graph User ID is required.');
+      const headers = { Authorization: `Bearer ${cred.value}`, 'Content-Type': 'application/json' };
+      const base = `https://graph.facebook.com/v21.0/${encodeURIComponent(igUserId)}`;
+
+      if (action === 'get_account') {
+        const res = await serverSafeFetch({
+          url: `${base}?fields=id,username,name,profile_picture_url,followers_count,follows_count,media_count`,
+          method: 'GET',
+          headers,
+        });
+        return { main: [{ json: res.data as Record<string, unknown> }] };
+      }
+      if (action === 'list_media') {
+        const limit = Math.max(1, Math.min(50, Number(params.limit || 10)));
+        const res = await serverSafeFetch({
+          url: `${base}/media?fields=id,caption,media_type,media_url,permalink,timestamp&limit=${limit}`,
+          method: 'GET',
+          headers,
+        });
+        const list = (res.data as { data?: unknown[] })?.data || [res.data];
+        return { main: list.map((m) => ({ json: m as Record<string, unknown> })) };
+      }
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const out: ServerDataItem[] = [];
+      const mediaType = String(params.mediaType || 'IMAGE');
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const mediaUrl = String(resolveExpr(String(params.mediaUrl || ''), item, i, byName)).trim();
+        const caption = String(resolveExpr(String(params.caption || ''), item, i, byName));
+        if (!mediaUrl) throw new Error('Instagram Public Media URL is required.');
+        const containerRes = await serverSafeFetch({
+          url: `${base}/media`,
+          method: 'POST',
+          headers,
+          body: {
+            ...(mediaType === 'REELS' ? { media_type: 'REELS', video_url: mediaUrl } : { image_url: mediaUrl }),
+            ...(caption ? { caption } : {}),
+          },
+        });
+        const creationId = (containerRes.data as { id?: string })?.id;
+        if (!creationId) throw new Error('Instagram container creation failed.');
+        const publishRes = await serverSafeFetch({
+          url: `${base}/media_publish`,
+          method: 'POST',
+          headers,
+          body: { creation_id: creationId },
+        });
+        out.push({ json: { ...(publishRes.data as Record<string, unknown>), creationId, mediaType } });
+      }
+      return { main: out };
+    }
+
+    case 'facebook': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select a Facebook Page Access Token credential.');
+      const action = String(params.action || 'create_post');
+      const pageId = String(resolveExpr(String(params.pageId || ''), inputItems[0] || { json: {} }, 0, byName)).trim();
+      if (!pageId) throw new Error('Facebook Page ID is required.');
+      const headers = { Authorization: `Bearer ${cred.value}`, 'Content-Type': 'application/json' };
+      const base = `https://graph.facebook.com/v21.0/${encodeURIComponent(pageId)}`;
+
+      if (action === 'list_posts') {
+        const limit = Math.max(1, Math.min(50, Number(params.limit || 10)));
+        const res = await serverSafeFetch({
+          url: `${base}/posts?fields=id,message,created_time,permalink_url&limit=${limit}`,
+          method: 'GET',
+          headers,
+        });
+        const list = (res.data as { data?: unknown[] })?.data || [res.data];
+        return { main: list.map((p) => ({ json: p as Record<string, unknown> })) };
+      }
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const out: ServerDataItem[] = [];
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const message = String(resolveExpr(String(params.message || ''), item, i, byName)).trim();
+        if (action === 'post_photo') {
+          const imageUrl = String(resolveExpr(String(params.imageUrl || ''), item, i, byName)).trim();
+          const res = await serverSafeFetch({
+            url: `${base}/photos`,
+            method: 'POST',
+            headers,
+            body: { url: imageUrl, ...(message ? { caption: message } : {}) },
+          });
+          out.push({ json: res.data as Record<string, unknown> });
+        } else {
+          const linkUrl = String(resolveExpr(String(params.linkUrl || ''), item, i, byName)).trim();
+          const res = await serverSafeFetch({
+            url: `${base}/feed`,
+            method: 'POST',
+            headers,
+            body: { ...(message ? { message } : {}), ...(linkUrl ? { link: linkUrl } : {}) },
+          });
+          out.push({ json: res.data as Record<string, unknown> });
+        }
+      }
+      return { main: out };
+    }
+
+    case 'threads': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select a Meta Threads OAuth credential.');
+      const action = String(params.action || 'create_post');
+      const userId = String(resolveExpr(String(params.threadsUserId || 'me'), inputItems[0] || { json: {} }, 0, byName)).trim() || 'me';
+      const headers = { Authorization: `Bearer ${cred.value}`, 'Content-Type': 'application/json' };
+      const base = `https://graph.threads.net/v1.0/${encodeURIComponent(userId)}`;
+
+      if (action === 'get_profile') {
+        const res = await serverSafeFetch({
+          url: `${base}?fields=id,username,name,threads_profile_picture_url,threads_biography`,
+          method: 'GET',
+          headers,
+        });
+        return { main: [{ json: res.data as Record<string, unknown> }] };
+      }
+      if (action === 'list_posts') {
+        const limit = Math.max(1, Math.min(50, Number(params.limit || 10)));
+        const res = await serverSafeFetch({
+          url: `${base}/threads?fields=id,media_type,text,permalink,timestamp,username&limit=${limit}`,
+          method: 'GET',
+          headers,
+        });
+        const list = (res.data as { data?: unknown[] })?.data || [res.data];
+        return { main: list.map((t) => ({ json: t as Record<string, unknown> })) };
+      }
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const out: ServerDataItem[] = [];
+      const mediaType = String(params.mediaType || 'TEXT');
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const text = String(resolveExpr(String(params.text || ''), item, i, byName)).trim();
+        const imageUrl = String(resolveExpr(String(params.imageUrl || ''), item, i, byName)).trim();
+        const containerRes = await serverSafeFetch({
+          url: `${base}/threads`,
+          method: 'POST',
+          headers,
+          body: {
+            media_type: mediaType,
+            ...(text ? { text } : {}),
+            ...(mediaType === 'IMAGE' && imageUrl ? { image_url: imageUrl } : {}),
+          },
+        });
+        const creationId = (containerRes.data as { id?: string })?.id;
+        if (!creationId) throw new Error('Threads container creation failed.');
+        const publishRes = await serverSafeFetch({
+          url: `${base}/threads_publish`,
+          method: 'POST',
+          headers,
+          body: { creation_id: creationId },
+        });
+        out.push({ json: { ...(publishRes.data as Record<string, unknown>), creationId, text } });
+      }
+      return { main: out };
+    }
+
+    case 'tiktok': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select a TikTok OAuth 2.0 credential.');
+      const action = String(params.action || 'get_user_info');
+      const headers = { Authorization: `Bearer ${cred.value}`, 'Content-Type': 'application/json; charset=UTF-8' };
+      const base = 'https://open.tiktokapis.com/v2';
+
+      if (action === 'get_user_info') {
+        const res = await serverSafeFetch({
+          url: `${base}/user/info/?fields=open_id,union_id,avatar_url,display_name`,
+          method: 'GET',
+          headers,
+        });
+        const user = (res.data as { data?: { user?: unknown } })?.data?.user || res.data;
+        return { main: [{ json: user as Record<string, unknown> }] };
+      }
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const out: ServerDataItem[] = [];
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        if (action === 'get_publish_status') {
+          const publishId = String(resolveExpr(String(params.publishId || ''), item, i, byName)).trim();
+          const res = await serverSafeFetch({
+            url: `${base}/post/publish/status/fetch/`,
+            method: 'POST',
+            headers,
+            body: { publish_id: publishId },
+          });
+          out.push({ json: res.data as Record<string, unknown> });
+        } else {
+          const videoUrl = String(resolveExpr(String(params.videoUrl || ''), item, i, byName)).trim();
+          const title = String(resolveExpr(String(params.title || ''), item, i, byName)).trim();
+          const res = await serverSafeFetch({
+            url: `${base}/post/publish/video/init/`,
+            method: 'POST',
+            headers,
+            body: {
+              post_info: {
+                title,
+                privacy_level: String(params.privacyLevel || 'SELF_ONLY'),
+                disable_duet: false,
+                disable_comment: false,
+                disable_stitch: false,
+              },
+              source_info: { source: 'PULL_FROM_URL', video_url: videoUrl },
+            },
+          });
+          out.push({ json: res.data as Record<string, unknown> });
+        }
+      }
+      return { main: out };
+    }
+
+    case 'linkedin': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select a LinkedIn OAuth 2.0 credential.');
+      const action = String(params.action || 'create_post');
+      const headers = {
+        Authorization: `Bearer ${cred.value}`,
+        'Content-Type': 'application/json',
+        'LinkedIn-Version': '202411',
+        'X-Restli-Protocol-Version': '2.0.0',
+      };
+      if (action === 'get_profile') {
+        const res = await serverSafeFetch({ url: 'https://api.linkedin.com/v2/userinfo', method: 'GET', headers });
+        return { main: [{ json: res.data as Record<string, unknown> }] };
+      }
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const out: ServerDataItem[] = [];
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const authorUrn = String(resolveExpr(String(params.authorUrn || ''), item, i, byName)).trim();
+        const text = String(resolveExpr(String(params.text || ''), item, i, byName)).trim();
+        const linkUrl = String(resolveExpr(String(params.linkUrl || ''), item, i, byName)).trim();
+        const articleTitle = String(resolveExpr(String(params.articleTitle || ''), item, i, byName)).trim();
+        if (!authorUrn || !authorUrn.startsWith('urn:li:') || authorUrn.endsWith(':')) {
+          throw new Error('LinkedIn Author URN is required.');
+        }
+        const body: Record<string, unknown> = {
+          author: authorUrn,
+          commentary: text,
+          visibility: String(params.visibility || 'PUBLIC'),
+          distribution: { feedDistribution: 'MAIN_FEED', targetEntities: [], thirdPartyDistributionChannels: [] },
+          lifecycleState: 'PUBLISHED',
+          isReshareDisabledByAuthor: false,
+        };
+        if (linkUrl) {
+          body.content = { article: { source: linkUrl, title: articleTitle || text.slice(0, 80) } };
+        }
+        const res = await serverSafeFetch({ url: 'https://api.linkedin.com/rest/posts', method: 'POST', headers, body });
+        const restliId = res.headers?.['x-restli-id'] || res.headers?.['X-RestLi-Id'] || null;
+        const baseObj = typeof res.data === 'object' && res.data !== null ? (res.data as Record<string, unknown>) : {};
+        out.push({ json: { ...baseObj, postId: restliId, created: true, authorUrn, text } });
+      }
+      return { main: out };
+    }
+
+    case 'x_twitter': {
+      const cred = findCred();
+      if (!cred) throw new Error('Select an X API v2 credential.');
+      const action = String(params.action || 'create_post');
+      const headers = { Authorization: `Bearer ${cred.value}`, 'Content-Type': 'application/json' };
+      const base = 'https://api.x.com/2';
+      if (action === 'get_me') {
+        const res = await serverSafeFetch({
+          url: `${base}/users/me?user.fields=id,name,username,public_metrics`,
+          method: 'GET',
+          headers,
+        });
+        const user = (res.data as { data?: unknown })?.data || res.data;
+        return { main: [{ json: user as Record<string, unknown> }] };
+      }
+      if (action === 'search_recent') {
+        const query = String(resolveExpr(String(params.query || ''), inputItems[0] || { json: {} }, 0, byName)).trim();
+        const maxResults = Math.max(10, Math.min(100, Number(params.maxResults || 10)));
+        const res = await serverSafeFetch({
+          url: `${base}/tweets/search/recent?query=${encodeURIComponent(query)}&max_results=${maxResults}&tweet.fields=created_at,author_id,public_metrics`,
+          method: 'GET',
+          headers,
+        });
+        const tweets = (res.data as { data?: unknown[] })?.data || [res.data];
+        return { main: tweets.map((t) => ({ json: t as Record<string, unknown> })) };
+      }
+      const itemsToProcess = inputItems.length > 0 ? inputItems : [{ json: {} }];
+      const out: ServerDataItem[] = [];
+      for (let i = 0; i < itemsToProcess.length; i++) {
+        const item = itemsToProcess[i];
+        const text = String(resolveExpr(String(params.text || ''), item, i, byName)).trim();
+        const replyToTweetId = String(resolveExpr(String(params.replyToTweetId || ''), item, i, byName)).trim();
+        const res = await serverSafeFetch({
+          url: `${base}/tweets`,
+          method: 'POST',
+          headers,
+          body: { text, ...(replyToTweetId ? { reply: { in_reply_to_tweet_id: replyToTweetId } } : {}) },
+        });
+        const created = (res.data as { data?: unknown })?.data || res.data;
+        out.push({ json: created as Record<string, unknown> });
+      }
+      return { main: out };
     }
 
     case 'discord':

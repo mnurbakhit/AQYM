@@ -13,7 +13,7 @@ interface SupportViewProps {
 }
 
 const fieldClass = 'w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-[#262D3D] dark:bg-[#0D1017]';
-const primaryClass = 'inline-flex items-center justify-center gap-2 rounded-lg bg-[#EA4B2B] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50';
+const primaryClass = 'inline-flex items-center justify-center gap-2 rounded-lg bg-[#2563EB] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50';
 const panelClass = 'rounded-xl border border-slate-200 bg-white dark:border-[#262D3D] dark:bg-[#141821]';
 const formatDate = (date: string) => new Date(date).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
@@ -89,7 +89,7 @@ export function SupportView({ authToken, isSuperAdmin, live, revision, refresh }
       <div className="mx-auto max-w-6xl space-y-5">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h1 className="flex items-center gap-2 text-2xl font-semibold"><Headphones className="h-6 w-6 text-[#EA4B2B]" />{isSuperAdmin ? 'Support Inbox' : 'Ticket Support'}
+            <h1 className="flex items-center gap-2 text-2xl font-semibold"><Headphones className="h-6 w-6 text-[#2563EB] dark:text-[#60A5FA]" />{isSuperAdmin ? 'Support Inbox' : 'Ticket Support'}
               {isSuperAdmin && newCount > 0 && <button type="button" onClick={() => setFilter('new')} className="rounded-full bg-orange-100 px-2.5 py-1 text-xs font-semibold text-orange-800 dark:bg-orange-950/70 dark:text-orange-300">{newCount} new</button>}
             </h1>
             {tier && !isSuperAdmin && <p className="mt-1 text-xs text-slate-500">{SUPPORT_TIER_LABELS[tier]}</p>}

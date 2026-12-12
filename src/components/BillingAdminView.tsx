@@ -9,7 +9,7 @@ import { PaymentCredentialsDialog } from './PaymentConnections';
 type AdminGateway = GatewayStatus;
 type AdminBilling = { settings: BillingSettings; gateways: AdminGateway[] };
 
-const inputClass = 'block w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-normal focus-visible:outline-2 focus-visible:outline-[#EA4B2B] dark:border-[#262D3D] dark:bg-[#0D1017]';
+const inputClass = 'block w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-normal focus-visible:outline-2 focus-visible:outline-[#2563EB] dark:border-[#262D3D] dark:bg-[#0D1017]';
 const labelClass = 'block space-y-1.5 text-xs font-semibold';
 const mutedClass = 'text-xs leading-relaxed text-slate-500 dark:text-slate-400';
 
@@ -86,7 +86,7 @@ function GatewaySettings({ gateway, config, status, siteOrigin, onChange }: {
   );
 }
 
-const primaryButton = 'rounded-lg bg-[#EA4B2B] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50';
+const primaryButton = 'rounded-lg bg-[#2563EB] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50';
 const secondaryButton = 'inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium hover:bg-slate-50 dark:border-[#262D3D] dark:hover:bg-[#202636]';
 
 export function BillingAdminView({ token }: { token: string }) {
@@ -155,7 +155,7 @@ export function BillingAdminView({ token }: { token: string }) {
   return (
     <section aria-label="Payment gateways" className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 dark:border-[#262D3D] dark:bg-[#141821]">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="flex items-center gap-2 text-base font-semibold"><CreditCard className="h-4 w-4 text-[#EA4B2B]" />Payment gateways</h2>
+        <h2 className="flex items-center gap-2 text-base font-semibold"><CreditCard className="h-4 w-4 text-[#2563EB] dark:text-[#60A5FA]" />Payment gateways</h2>
         {data && (
           <div className="min-w-0 text-xs">
             <span className="text-slate-500 dark:text-slate-400">A2U site origin</span>

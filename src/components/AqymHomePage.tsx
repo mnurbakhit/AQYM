@@ -56,8 +56,9 @@ interface IntegrationGroup {
   icon: React.ReactNode;
 }
 
-const DEFAULT_HERO_IMAGE = '/src/assets/images/aqym_platform_hero_1796588414262.jpg';
-const DEFAULT_PIPELINE_IMAGE = '/src/assets/images/aqym_cloud_pipeline_1796588415060.jpg';
+const DEFAULT_HERO_IMAGE = '/src/assets/images/a2u_studio_hero_1797096549426.jpg';
+const DEFAULT_PIPELINE_IMAGE = '/src/assets/images/a2u_blueprint_pipeline_1797096550967.jpg';
+const DEFAULT_ABOUT_IMAGE = '/src/assets/images/a2u_craft_about_1797096550719.jpg';
 const DEFAULT_MISSION_TEXT =
   'Our mission is to empower every team to automate complex APIs, AI models, and everyday business operations from one dependable canvas.';
 
@@ -68,7 +69,7 @@ const INTEGRATIONS: IntegrationGroup[] = [
     category: 'ai',
     categoryLabel: 'AI Models',
     summary: 'Built-in Gemini reasoning paired with GPT-4.1, GPT-4o, and Claude Sonnet 4.',
-    icon: <Sparkles className="w-4 h-4 text-[#EA4B2B]" />,
+    icon: <Sparkles className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA]" />,
   },
   {
     id: 'open-models',
@@ -76,23 +77,23 @@ const INTEGRATIONS: IntegrationGroup[] = [
     category: 'ai',
     categoryLabel: 'AI Models',
     summary: 'Route DeepSeek R1/V3, xAI Grok, Groq, Mistral, and Perplexity search models.',
-    icon: <Bot className="w-4 h-4 text-indigo-500" />,
+    icon: <Bot className="w-4 h-4 text-sky-600 dark:text-sky-400" />,
   },
   {
     id: 'direct-bots',
-    name: 'Telegram Bot DM & WhatsApp Cloud',
+    name: 'Bluesky, YouTube, Instagram, Facebook, Threads, TikTok, LinkedIn & X',
     category: 'messaging',
-    categoryLabel: 'Messaging',
-    summary: 'Deliver direct subscriber alerts, template messages, and interactive bot updates.',
-    icon: <MessageCircle className="w-4 h-4 text-emerald-500" />,
+    categoryLabel: 'Social APIs',
+    summary: 'Publish posts, videos, reels, and fetch feeds via official REST & Graph social APIs.',
+    icon: <Globe className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA]" />,
   },
   {
     id: 'team-comms',
-    name: 'Microsoft Teams, Slack, Resend & Twilio',
+    name: 'Telegram, WhatsApp, Teams, Slack, Resend & Twilio',
     category: 'messaging',
     categoryLabel: 'Messaging',
-    summary: 'Automate channel cards, Discord webhooks, transactional email, and SMS alerts.',
-    icon: <MessageSquare className="w-4 h-4 text-sky-500" />,
+    summary: 'Deliver Bot DMs, channel cards, Discord webhooks, transactional email, and SMS alerts.',
+    icon: <MessageCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />,
   },
   {
     id: 'engineering-ops',
@@ -100,7 +101,7 @@ const INTEGRATIONS: IntegrationGroup[] = [
     category: 'tools',
     categoryLabel: 'Business Tools',
     summary: 'Sync pull requests, engineering issues, Kanban boards, and customer escalations.',
-    icon: <Code2 className="w-4 h-4 text-blue-600 dark:text-blue-400" />,
+    icon: <Code2 className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA]" />,
   },
   {
     id: 'commerce-data',
@@ -108,7 +109,7 @@ const INTEGRATIONS: IntegrationGroup[] = [
     category: 'tools',
     categoryLabel: 'Business Tools',
     summary: 'Keep storefront orders, CRM leads, Airtable bases, and spreadsheets aligned.',
-    icon: <ShoppingBag className="w-4 h-4 text-amber-500" />,
+    icon: <ShoppingBag className="w-4 h-4 text-amber-600 dark:text-amber-400" />,
   },
   {
     id: 'merchant-billing',
@@ -116,7 +117,7 @@ const INTEGRATIONS: IntegrationGroup[] = [
     category: 'payments_flow',
     categoryLabel: 'Payments',
     summary: 'Generate QR invoices or payment links and trigger flows on verified settlement.',
-    icon: <CreditCard className="w-4 h-4 text-[#EA4B2B]" />,
+    icon: <CreditCard className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA]" />,
   },
   {
     id: 'flow-engine',
@@ -124,17 +125,68 @@ const INTEGRATIONS: IntegrationGroup[] = [
     category: 'payments_flow',
     categoryLabel: 'Flow Logic',
     summary: 'Ingest HTTP events, branch batches, isolate errors, and reuse modular graphs.',
-    icon: <GitBranch className="w-4 h-4 text-emerald-500" />,
+    icon: <GitBranch className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />,
   },
 ];
 
 const INTEGRATION_TABS: { id: IntegrationCategory; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'ai', label: 'AI Models' },
-  { id: 'messaging', label: 'Messaging' },
+  { id: 'messaging', label: 'Social & Messaging' },
   { id: 'tools', label: 'Business Tools' },
   { id: 'payments_flow', label: 'Payments & Flow' },
 ];
+
+const BLUEPRINT_STAGES = [
+  {
+    index: '01',
+    label: 'Event & Schedule',
+    detail: 'Inbound webhooks, cron timers, or merchant settlement hooks.',
+  },
+  {
+    index: '02',
+    label: 'Typed Transform',
+    detail: 'Deterministic JavaScript, AI model routing, and branching logic.',
+  },
+  {
+    index: '03',
+    label: 'Transactional Commit',
+    detail: 'Persistent execution logs, checkpoint state, and verified delivery.',
+  },
+];
+
+const BlueprintMark: React.FC = () => (
+  <svg
+    viewBox="0 0 28 28"
+    fill="none"
+    aria-hidden="true"
+    className="w-7 h-7 shrink-0"
+  >
+    <rect
+      x="1.5"
+      y="1.5"
+      width="25"
+      height="25"
+      rx="5"
+      className="fill-[#2563EB] dark:fill-[#2563EB]"
+    />
+    <rect x="6" y="7" width="6" height="6" rx="1.2" className="fill-white" />
+    <rect x="16" y="15" width="6" height="6" rx="1.2" className="fill-white/90" />
+    <path
+      d="M12 10H18.5C18.7761 10 19 10.2239 19 10.5V15"
+      stroke="white"
+      strokeWidth="2"
+      strokeLinecap="square"
+    />
+    <path
+      d="M9 13V17.5C9 17.7761 9.22386 18 9.5 18H16"
+      stroke="white"
+      strokeOpacity="0.65"
+      strokeWidth="1.75"
+      strokeLinecap="square"
+    />
+  </svg>
+);
 
 export const AqymHomePage: React.FC<AqymHomePageProps> = ({
   currentUser,
@@ -173,7 +225,7 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
   const companyMission = websiteSettings?.companyMission?.trim() || DEFAULT_MISSION_TEXT;
   const showAboutPage = websiteSettings?.showAboutPage !== false;
   const showAboutImage = websiteSettings?.showAboutImage !== false;
-  const aboutImageSrc = isSafeBrowserAssetUrl(websiteSettings?.aboutImageUrl) || pipelineSrc;
+  const aboutImageSrc = isSafeBrowserAssetUrl(websiteSettings?.aboutImageUrl) || DEFAULT_ABOUT_IMAGE;
   const aboutHeadline =
     websiteSettings?.aboutHeadline?.trim() ||
     'Built to make resilient cloud automation effortless for growing teams.';
@@ -255,15 +307,15 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
   }, [activeCategory]);
 
   return (
-    <div className="min-h-screen w-full overflow-y-auto bg-slate-50 dark:bg-[#0B0E14] text-slate-900 dark:text-slate-100">
-      {/* Top Bar Contract: Exactly 3 zones separated by gap-8 */}
-      <header className="fixed top-0 inset-x-0 z-40 border-b border-slate-200 dark:border-[#1E2433] bg-white/95 dark:bg-[#0D1017]/95 backdrop-blur-md">
+    <div className="min-h-screen w-full overflow-y-auto bg-[#F7F8FA] dark:bg-[#090B0E] text-slate-900 dark:text-slate-100">
+      {/* Architectural Top Bar: Clean 3-Zone Contract */}
+      <header className="fixed top-0 inset-x-0 z-40 border-b border-slate-200/90 dark:border-[#1B202C] bg-[#F7F8FA]/92 dark:bg-[#090B0E]/92 backdrop-blur-md">
         <div className="max-w-7xl mx-auto px-6 h-16 flex items-center justify-between gap-8">
           <button
             type="button"
             onClick={() => navigateHomeSection('top')}
             aria-label={brandName}
-            className="inline-flex items-center gap-2.5 text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-2.5 text-lg font-bold tracking-tight font-display text-slate-900 dark:text-white whitespace-nowrap shrink-0 cursor-pointer"
           >
             {safeLogoUrl ? (
               <img
@@ -273,16 +325,19 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
                 className="h-8 w-auto max-w-[160px] object-contain"
               />
             ) : (
-              <span>{brandName}</span>
+              <>
+                <BlueprintMark />
+                <span>{brandName}</span>
+              </>
             )}
           </button>
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600 dark:text-slate-300">
+          <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600 dark:text-slate-300">
             {showCapabilities && (
               <button
                 type="button"
                 onClick={() => navigateHomeSection('capabilities')}
-                className="hover:text-slate-900 dark:hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {t('home.nav.platform')}
               </button>
@@ -291,7 +346,7 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
               <button
                 type="button"
                 onClick={() => navigateHomeSection('integrations')}
-                className="hover:text-slate-900 dark:hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {t('home.nav.integrations')}
               </button>
@@ -300,10 +355,10 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
               <button
                 type="button"
                 onClick={navigateAboutPage}
-                className={`hover:text-slate-900 dark:hover:text-white underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                className={`transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   resolvedPage === 'about'
-                    ? 'text-[#EA4B2B] underline font-semibold'
-                    : 'hover:underline'
+                    ? 'text-[#2563EB] dark:text-[#60A5FA] font-semibold'
+                    : 'hover:text-slate-950 dark:hover:text-white'
                 }`}
               >
                 {t('home.nav.about')}
@@ -313,7 +368,7 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
               <button
                 type="button"
                 onClick={() => navigateHomeSection('plans')}
-                className="hover:text-slate-900 dark:hover:text-white hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="hover:text-slate-950 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {t('home.nav.plans')}
               </button>
@@ -325,7 +380,7 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
               type="button"
               data-testid="home-signin"
               onClick={() => (currentUser ? onEnterWorkspace() : onOpenAuth('login'))}
-              className="px-4 py-2 rounded-lg text-xs font-semibold text-white bg-[#EA4B2B] hover:bg-[#D43F21] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="px-4 py-2 rounded-lg text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               {currentUser ? t('home.cta.open_app') : t('home.cta.signin')}
             </button>
@@ -335,26 +390,25 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
 
       {resolvedPage === 'about' ? (
         <main className="max-w-7xl mx-auto px-6 pt-24 pb-16 md:pt-28 space-y-12">
-          {/* Top navigation breadcrumb + editorial intro */}
           <div className="space-y-6">
             <button
               type="button"
               onClick={() => navigateHomeSection('top')}
-              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-[#EA4B2B] transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-[#2563EB] dark:hover:text-[#60A5FA] transition-colors cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Back to {brandName} Home</span>
             </button>
 
-            <div className={`grid grid-cols-1 ${showAboutImage ? 'lg:grid-cols-12' : ''} gap-10 items-center`}>
-              <div className={`${showAboutImage ? 'lg:col-span-7' : 'max-w-3xl'} space-y-4`}>
-                <p className="text-xs font-semibold text-[#EA4B2B] tracking-tight">
+            <div className={`grid grid-cols-1 ${showAboutImage ? 'lg:grid-cols-12' : ''} gap-10 items-stretch`}>
+              <div className={`${showAboutImage ? 'lg:col-span-7' : 'max-w-3xl'} flex flex-col justify-center space-y-4`}>
+                <p className="font-mono text-xs font-semibold text-[#2563EB] dark:text-[#60A5FA] tracking-wide uppercase">
                   {t('home.nav.about')} · {brandName}
                 </p>
 
                 <h1
-                  className="font-bold tracking-tight text-slate-900 dark:text-white text-balance leading-[1.1]"
-                  style={{ fontSize: 'clamp(2rem, 3.6vw, 3.15rem)' }}
+                  className="font-bold font-display tracking-tight text-slate-950 dark:text-white text-balance leading-[1.08]"
+                  style={{ fontSize: 'clamp(2rem, 3.6vw, 3.2rem)' }}
                 >
                   {aboutHeadline}
                 </h1>
@@ -364,9 +418,9 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
                 </p>
 
                 {(websiteSettings?.aboutFoundedYear || websiteSettings?.aboutHeadquarters) && (
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 pt-1">
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400 pt-2 border-t border-slate-200 dark:border-[#1B202C]">
                     {websiteSettings?.aboutFoundedYear && (
-                      <span className="tabular-nums">Founded {websiteSettings.aboutFoundedYear}</span>
+                      <span className="font-mono tabular-nums">Founded {websiteSettings.aboutFoundedYear}</span>
                     )}
                     {websiteSettings?.aboutFoundedYear && websiteSettings?.aboutHeadquarters && (
                       <span aria-hidden="true">·</span>
@@ -380,18 +434,18 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
 
               {showAboutImage && (
                 <div className="lg:col-span-5">
-                  <div className="rounded-2xl border border-slate-200 dark:border-[#242B3A] bg-[#0D1017] overflow-hidden">
+                  <div className="h-full min-h-[260px] rounded-xl border border-slate-200 dark:border-[#222836] bg-[#101318] overflow-hidden relative">
                     {!aboutImgError ? (
                       <img
                         src={aboutImageSrc}
                         alt={`About ${brandName}`}
                         referrerPolicy="no-referrer"
                         onError={() => setAboutImgError(true)}
-                        className="w-full h-64 lg:h-72 object-cover"
+                        className="w-full h-full object-cover aspect-4/3"
                       />
                     ) : (
                       <div className="w-full h-64 flex flex-col items-center justify-center p-8 text-slate-300">
-                        <WorkflowIcon className="w-10 h-10 text-[#EA4B2B] mb-3" />
+                        <WorkflowIcon className="w-10 h-10 text-[#2563EB] mb-3" />
                         <span className="text-sm font-semibold">{brandName}</span>
                       </div>
                     )}
@@ -401,24 +455,22 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
             </div>
           </div>
 
-          {/* Single-sentence Mission Strip */}
           {showCompanyMission && companyMission && (
-            <section className="border-t border-b border-slate-200 dark:border-[#1E2433] py-8">
+            <section className="border-y border-slate-200 dark:border-[#1B202C] py-8">
               <div className="max-w-4xl space-y-2">
-                <div className="text-xs font-semibold text-[#EA4B2B]">
+                <div className="font-mono text-xs font-semibold text-[#2563EB] dark:text-[#60A5FA] uppercase tracking-wide">
                   {t('home.mission.label')}
                 </div>
-                <p className="text-lg md:text-xl font-medium text-slate-900 dark:text-white leading-relaxed text-balance">
+                <p className="text-lg md:text-xl font-display font-medium text-slate-900 dark:text-white leading-relaxed text-balance">
                   {companyMission}
                 </p>
               </div>
             </section>
           )}
 
-          {/* Story + Team Note */}
           <section className="grid grid-cols-1 lg:grid-cols-12 gap-10">
             <div className="lg:col-span-7 space-y-4">
-              <h2 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+              <h2 className="text-xl font-bold font-display tracking-tight text-slate-950 dark:text-white">
                 Our Story
               </h2>
               <div className="space-y-4 text-sm md:text-[15px] text-slate-600 dark:text-slate-300 leading-relaxed max-w-2xl">
@@ -428,9 +480,9 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
               </div>
             </div>
 
-            <div className="lg:col-span-5 space-y-5">
-              <div className="p-6 rounded-xl border border-slate-200 dark:border-[#242B3A] bg-white dark:bg-[#12161F] space-y-3">
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+            <div className="lg:col-span-5">
+              <div className="p-6 rounded-xl border border-slate-200 dark:border-[#222836] border-t-2 border-t-[#2563EB] bg-white dark:bg-[#101318] space-y-3">
+                <h3 className="text-sm font-semibold font-display text-slate-950 dark:text-white">
                   Built by Automation Practitioners
                 </h3>
                 <p className="text-xs md:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
@@ -441,7 +493,7 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
                   <button
                     type="button"
                     onClick={() => (currentUser ? onEnterWorkspace() : onOpenAuth('register'))}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold text-white bg-[#EA4B2B] hover:bg-[#D43F21] transition-colors cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] transition-colors cursor-pointer"
                   >
                     <span>{currentUser ? t('home.cta.open_app') : t('home.cta.get_started')}</span>
                     <ArrowRight className="w-3.5 h-3.5" />
@@ -450,7 +502,7 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
                     <button
                       type="button"
                       onClick={() => navigateHomeSection('plans')}
-                      className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-[#EA4B2B] hover:underline cursor-pointer"
+                      className="text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-[#2563EB] dark:hover:text-[#60A5FA] hover:underline cursor-pointer"
                     >
                       {t('home.nav.plans')}
                     </button>
@@ -460,19 +512,18 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
             </div>
           </section>
 
-          {/* Editorial Pillars Grid */}
           {aboutHighlights.length > 0 && (
-            <section className="border-t border-slate-200 dark:border-[#1E2433] pt-10 space-y-6">
-              <h2 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+            <section className="border-t border-slate-200 dark:border-[#1B202C] pt-10 space-y-6">
+              <h2 className="text-xl font-bold font-display tracking-tight text-slate-950 dark:text-white">
                 How We Build
               </h2>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-px bg-slate-200 dark:bg-[#1B202C] border border-slate-200 dark:border-[#1B202C] rounded-xl overflow-hidden">
                 {aboutHighlights.map((item, idx) => (
                   <div
                     key={idx}
-                    className="p-6 rounded-xl border border-slate-200 dark:border-[#242B3A] bg-white dark:bg-[#12161F] space-y-2"
+                    className="p-6 bg-white dark:bg-[#101318] space-y-2"
                   >
-                    <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                    <h3 className="text-sm font-semibold font-display text-slate-950 dark:text-white">
                       {item.title}
                     </h3>
                     <p className="text-xs md:text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
@@ -486,18 +537,18 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
         </main>
       ) : (
         <>
-          {/* Hero Split */}
+          {/* Hero Split: Asymmetric Swiss Architectural Composition */}
           <section id="top" className="max-w-7xl mx-auto px-6 pt-24 pb-10 md:pt-28 md:pb-14 scroll-mt-20">
             <div className={`grid grid-cols-1 ${showHeroImage ? 'lg:grid-cols-12' : ''} gap-10 items-stretch`}>
               <div className={`${showHeroImage ? 'lg:col-span-6' : 'max-w-3xl'} flex flex-col justify-between space-y-6`}>
                 <div className="space-y-5">
-                  <p className="text-xs font-semibold text-[#EA4B2B] tracking-tight">
+                  <p className="font-mono text-xs font-semibold text-[#2563EB] dark:text-[#60A5FA] tracking-wide uppercase">
                     {t('home.hero.kicker')}
                   </p>
 
                   <h1
-                    className="font-bold tracking-tight text-slate-900 dark:text-white text-balance leading-[1.08]"
-                    style={{ fontSize: 'clamp(2.25rem, 3.8vw, 3.5rem)' }}
+                    className="font-bold font-display tracking-tight text-slate-950 dark:text-white text-balance leading-[1.06]"
+                    style={{ fontSize: 'clamp(2.35rem, 4vw, 3.6rem)' }}
                   >
                     {t('home.hero.title')}
                   </h1>
@@ -506,12 +557,12 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
                     {t('home.hero.subtitle')}
                   </p>
 
-                  <div className="flex flex-wrap items-center gap-4 pt-1">
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
                     {currentUser ? (
                       <button
                         type="button"
                         onClick={onEnterWorkspace}
-                        className="inline-flex items-center gap-2 px-5 py-3 rounded-lg text-sm font-semibold text-white bg-[#EA4B2B] hover:bg-[#D43F21] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                        className="inline-flex items-center gap-2 px-5 py-3 rounded-lg text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                       >
                         <span>{t('home.cta.open_app')}</span>
                         <ArrowRight className="w-4 h-4" />
@@ -521,7 +572,7 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
                         <button
                           type="button"
                           onClick={() => onOpenAuth('register')}
-                          className="inline-flex items-center gap-2 px-5 py-3 rounded-lg text-sm font-semibold text-white bg-[#EA4B2B] hover:bg-[#D43F21] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                          className="inline-flex items-center gap-2 px-5 py-3 rounded-lg text-sm font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           <span>{t('home.cta.get_started')}</span>
                           <ArrowRight className="w-4 h-4" />
@@ -529,7 +580,7 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
                         <button
                           type="button"
                           onClick={() => onOpenAuth('login')}
-                          className="text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-[#EA4B2B] dark:hover:text-[#EA4B2B] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0 cursor-pointer px-2 py-2"
+                          className="px-4 py-3 rounded-lg text-sm font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-[#242B3A] bg-white/70 dark:bg-[#101318] hover:border-[#2563EB] dark:hover:border-[#3B82F6] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                         >
                           {t('home.cta.signin')}
                         </button>
@@ -539,9 +590,9 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
                 </div>
 
                 {showLanguageSwitcher && (
-                  <div className="pt-4 border-t border-slate-200 dark:border-[#1E2433] flex flex-wrap items-center gap-1.5">
+                  <div className="pt-4 border-t border-slate-200 dark:border-[#1B202C] flex flex-wrap items-center gap-1.5">
                     <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 dark:text-slate-400 mr-2">
-                      <Globe className="w-3.5 h-3.5 text-[#EA4B2B]" />
+                      <Globe className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
                       <span>{t('lang.title')}</span>
                     </span>
                     {languages.map((lang) => (
@@ -549,10 +600,10 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
                         key={lang.code}
                         type="button"
                         onClick={() => setLocale(lang.code)}
-                        className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                        className={`px-2.5 py-1 rounded-md text-xs font-medium font-mono transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
                           locale === lang.code
-                            ? 'bg-[#EA4B2B] text-white'
-                            : 'bg-white dark:bg-[#141821] border border-slate-200 dark:border-[#262D3D] text-slate-700 dark:text-slate-300 hover:border-[#EA4B2B]'
+                            ? 'bg-[#2563EB] text-white'
+                            : 'bg-white dark:bg-[#101318] border border-slate-200 dark:border-[#222836] text-slate-700 dark:text-slate-300 hover:border-[#2563EB]'
                         }`}
                       >
                         {lang.short}
@@ -564,25 +615,25 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
 
               {showHeroImage && (
                 <div className="lg:col-span-6">
-                  <div className="h-full min-h-[280px] rounded-2xl border border-slate-200 dark:border-[#242B3A] bg-[#0D1017] overflow-hidden relative">
+                  <div className="h-full min-h-[290px] rounded-xl border border-slate-200 dark:border-[#222836] bg-[#090B0E] overflow-hidden relative">
                     {!heroImgError ? (
                       <img
                         src={heroSrc}
-                        alt={`${brandName} modular automation canvas`}
+                        alt={`${brandName} modular automation studio`}
                         referrerPolicy="no-referrer"
                         onError={() => setHeroImgError(true)}
                         className="w-full h-full object-cover aspect-video lg:aspect-auto"
                       />
                     ) : (
-                      <div className="w-full h-full min-h-[300px] flex flex-col items-center justify-center p-8 bg-gradient-to-br from-[#141821] to-[#0B0E14] text-slate-300">
-                        <WorkflowIcon className="w-10 h-10 text-[#EA4B2B] mb-3" />
-                        <span className="text-sm font-semibold">{brandName} Automation Canvas</span>
+                      <div className="w-full h-full min-h-[300px] flex flex-col items-center justify-center p-8 bg-gradient-to-br from-[#101318] to-[#090B0E] text-slate-300">
+                        <WorkflowIcon className="w-10 h-10 text-[#2563EB] mb-3" />
+                        <span className="text-sm font-semibold">{brandName} Blueprint Studio</span>
                       </div>
                     )}
-                    <div className="absolute inset-x-0 bottom-0 p-5 bg-gradient-to-t from-black/85 via-black/40 to-transparent">
-                      <div className="flex items-center justify-between text-xs text-slate-200">
-                        <span>Visual Flow Canvas</span>
-                        <span>Webhook · Schedule · AI</span>
+                    <div className="absolute inset-x-0 bottom-0 p-5 bg-gradient-to-t from-[#090B0E]/90 via-[#090B0E]/45 to-transparent">
+                      <div className="flex items-center justify-between text-xs text-slate-200 font-mono">
+                        <span>{brandName} Blueprint Studio</span>
+                        <span>Webhook · Schedule · AI · Ledger</span>
                       </div>
                     </div>
                   </div>
@@ -590,80 +641,123 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
               )}
             </div>
 
-            {/* One-Sentence Company Mission Band */}
-            {showCompanyMission && companyMission && (
-              <div className="mt-10 pt-6 border-t border-slate-200 dark:border-[#1E2433] flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="space-y-1 max-w-4xl">
-                  <div className="text-xs font-semibold text-[#EA4B2B]">
-                    {t('home.mission.label')}
+            {/* Mission + Quantitative Ledger Strip */}
+            {(showCompanyMission && companyMission) || showMetrics ? (
+              <div className="mt-12 rounded-xl border border-slate-200 dark:border-[#1D222E] bg-white dark:bg-[#101318] overflow-hidden">
+                {showCompanyMission && companyMission && (
+                  <div className="px-6 py-6 flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200 dark:border-[#1D222E]">
+                    <div className="space-y-1.5 max-w-4xl">
+                      <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#2563EB] dark:text-[#60A5FA]">
+                        {t('home.mission.label')}
+                      </div>
+                      <p className="text-base md:text-lg font-display font-medium text-slate-900 dark:text-slate-100 leading-relaxed">
+                        {companyMission}
+                      </p>
+                    </div>
+                    {showAboutPage && (
+                      <button
+                        type="button"
+                        onClick={navigateAboutPage}
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2563EB] dark:text-[#60A5FA] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <span>{t('home.nav.about')} {brandName}</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
-                  <p className="text-base md:text-lg font-medium text-slate-900 dark:text-slate-100 leading-relaxed">
-                    {companyMission}
-                  </p>
-                </div>
-                {showAboutPage && (
-                  <button
-                    type="button"
-                    onClick={navigateAboutPage}
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#EA4B2B] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <span>{t('home.nav.about')} {brandName}</span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
+                )}
+
+                {showMetrics && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 divide-y sm:divide-y-0 sm:divide-x divide-slate-200 dark:divide-[#1D222E]">
+                    <div className="px-6 py-5">
+                      <div className="font-mono text-[11px] text-slate-400 dark:text-slate-500 uppercase tracking-wider">
+                        01 · Runtime Registry
+                      </div>
+                      <div className="mt-1.5 text-3xl font-bold font-display text-slate-950 dark:text-white tabular-nums">
+                        {connectorCount}+
+                      </div>
+                      <div className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                        {t('home.metrics.connectors')}
+                      </div>
+                    </div>
+                    <div className="px-6 py-5">
+                      <div className="font-mono text-[11px] text-slate-400 dark:text-slate-500 uppercase tracking-wider">
+                        02 · Blueprint Catalog
+                      </div>
+                      <div className="mt-1.5 text-3xl font-bold font-display text-slate-950 dark:text-white tabular-nums">
+                        {WORKFLOW_TEMPLATES.length}
+                      </div>
+                      <div className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                        {t('home.metrics.templates')}
+                      </div>
+                    </div>
+                    <div className="px-6 py-5">
+                      <div className="font-mono text-[11px] text-slate-400 dark:text-slate-500 uppercase tracking-wider">
+                        03 · Interface Locales
+                      </div>
+                      <div className="mt-1.5 text-3xl font-bold font-display text-slate-950 dark:text-white tabular-nums">
+                        {languages.length}
+                      </div>
+                      <div className="text-xs text-slate-600 dark:text-slate-400 mt-1">
+                        {t('home.metrics.languages')}
+                      </div>
+                    </div>
+                  </div>
                 )}
               </div>
-            )}
-
-            {/* Platform metrics */}
-            {showMetrics && (
-              <div className="mt-8 grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div className="p-5 rounded-xl border border-slate-200 dark:border-[#242B3A] bg-white dark:bg-[#12161F]">
-                  <div className="text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
-                    {connectorCount}+
-                  </div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                    {t('home.metrics.connectors')}
-                  </div>
-                </div>
-                <div className="p-5 rounded-xl border border-slate-200 dark:border-[#242B3A] bg-white dark:bg-[#12161F]">
-                  <div className="text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
-                    {WORKFLOW_TEMPLATES.length}
-                  </div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                    {t('home.metrics.templates')}
-                  </div>
-                </div>
-                <div className="p-5 rounded-xl border border-slate-200 dark:border-[#242B3A] bg-white dark:bg-[#12161F]">
-                  <div className="text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
-                    {languages.length}
-                  </div>
-                  <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                    {t('home.metrics.languages')}
-                  </div>
-                </div>
-              </div>
-            )}
+            ) : null}
           </section>
 
-          {/* Capabilities Asymmetric Grid */}
+          {/* Capabilities & Deterministic Execution Strip */}
           {showCapabilities && (
             <section
               id="capabilities"
-              className="max-w-7xl mx-auto px-6 py-12 border-t border-slate-200 dark:border-[#1E2433] scroll-mt-20"
+              className="max-w-7xl mx-auto px-6 py-12 border-t border-slate-200 dark:border-[#1B202C] scroll-mt-20 space-y-8"
             >
-              <div className="max-w-2xl mb-8 space-y-1.5">
-                <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-                  {t('home.sections.capabilities_title')}
-                </h2>
-                <p className="text-sm text-slate-600 dark:text-slate-400">
-                  {t('home.sections.capabilities_sub')}
-                </p>
+              <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6">
+                <div className="max-w-2xl space-y-1.5">
+                  <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#2563EB] dark:text-[#60A5FA]">
+                    Architecture
+                  </div>
+                  <h2 className="text-2xl font-bold font-display tracking-tight text-slate-950 dark:text-white">
+                    {t('home.sections.capabilities_title')}
+                  </h2>
+                  <p className="text-sm text-slate-600 dark:text-slate-400">
+                    {t('home.sections.capabilities_sub')}
+                  </p>
+                </div>
+
+                {/* Deterministic Pipeline Rhythm */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 lg:max-w-xl w-full">
+                  {BLUEPRINT_STAGES.map((stage) => (
+                    <div
+                      key={stage.index}
+                      className="px-3.5 py-2.5 rounded-lg border border-slate-200 dark:border-[#1D222E] bg-white dark:bg-[#101318]"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-[11px] font-semibold text-[#2563EB] dark:text-[#60A5FA]">
+                          {stage.index}
+                        </span>
+                        <ArrowRight className="w-3 h-3 text-slate-400" />
+                      </div>
+                      <div className="mt-1 text-xs font-semibold text-slate-900 dark:text-white">
+                        {stage.label}
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                        {stage.detail}
+                      </p>
+                    </div>
+                  ))}
+                </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-12 gap-5">
-                <div className="md:col-span-7 p-6 rounded-xl border border-slate-200 dark:border-[#242B3A] bg-white dark:bg-[#12161F] space-y-2.5">
-                  <WorkflowIcon className="w-5 h-5 text-[#EA4B2B]" />
-                  <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-px bg-slate-200 dark:bg-[#1D222E] border border-slate-200 dark:border-[#1D222E] rounded-xl overflow-hidden">
+                <div className="md:col-span-7 p-7 bg-white dark:bg-[#101318] space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-xs font-semibold text-[#2563EB] dark:text-[#60A5FA]">01.</span>
+                    <WorkflowIcon className="w-5 h-5 text-[#2563EB] dark:text-[#60A5FA]" />
+                  </div>
+                  <h3 className="text-base font-semibold font-display text-slate-950 dark:text-white">
                     {t('home.sections.cap_01_title')}
                   </h3>
                   <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
@@ -671,9 +765,12 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
                   </p>
                 </div>
 
-                <div className="md:col-span-5 p-6 rounded-xl border border-slate-200 dark:border-[#242B3A] bg-white dark:bg-[#12161F] space-y-2.5">
-                  <Server className="w-5 h-5 text-emerald-500" />
-                  <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+                <div className="md:col-span-5 p-7 bg-white dark:bg-[#101318] space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-xs font-semibold text-emerald-600 dark:text-emerald-400">02.</span>
+                    <Server className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+                  </div>
+                  <h3 className="text-base font-semibold font-display text-slate-950 dark:text-white">
                     {t('home.sections.cap_02_title')}
                   </h3>
                   <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
@@ -681,9 +778,12 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
                   </p>
                 </div>
 
-                <div className="md:col-span-5 p-6 rounded-xl border border-slate-200 dark:border-[#242B3A] bg-white dark:bg-[#12161F] space-y-2.5">
-                  <Wrench className="w-5 h-5 text-[#EA4B2B]" />
-                  <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+                <div className="md:col-span-5 p-7 bg-white dark:bg-[#101318] space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-xs font-semibold text-[#2563EB] dark:text-[#60A5FA]">03.</span>
+                    <Wrench className="w-5 h-5 text-[#2563EB] dark:text-[#60A5FA]" />
+                  </div>
+                  <h3 className="text-base font-semibold font-display text-slate-950 dark:text-white">
                     {t('home.sections.cap_03_title')}
                   </h3>
                   <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
@@ -691,9 +791,12 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
                   </p>
                 </div>
 
-                <div className="md:col-span-7 p-6 rounded-xl border border-slate-200 dark:border-[#242B3A] bg-white dark:bg-[#12161F] space-y-2.5">
-                  <BarChart3 className="w-5 h-5 text-sky-500" />
-                  <h3 className="text-base font-semibold text-slate-900 dark:text-white">
+                <div className="md:col-span-7 p-7 bg-white dark:bg-[#101318] space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="font-mono text-xs font-semibold text-sky-600 dark:text-sky-400">04.</span>
+                    <BarChart3 className="w-5 h-5 text-sky-600 dark:text-sky-400" />
+                  </div>
+                  <h3 className="text-base font-semibold font-display text-slate-950 dark:text-white">
                     {t('home.sections.cap_04_title')}
                   </h3>
                   <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
@@ -708,32 +811,39 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
           {showIntegrations && (
             <section
               id="integrations"
-              className="max-w-7xl mx-auto px-6 py-12 border-t border-slate-200 dark:border-[#1E2433] scroll-mt-20"
+              className="max-w-7xl mx-auto px-6 py-12 border-t border-slate-200 dark:border-[#1B202C] scroll-mt-20"
             >
               <div className={`grid grid-cols-1 ${showPipelineImage ? 'lg:grid-cols-12' : ''} gap-8 items-stretch`}>
                 {showPipelineImage && (
-                  <div className="lg:col-span-5 rounded-2xl border border-slate-200 dark:border-[#242B3A] bg-[#0D1017] overflow-hidden relative">
+                  <div className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-[#222836] bg-[#090B0E] overflow-hidden relative flex flex-col">
                     {!pipelineImgError ? (
                       <img
                         src={pipelineSrc}
                         alt={`${brandName} distributed pipeline modules`}
                         referrerPolicy="no-referrer"
                         onError={() => setPipelineImgError(true)}
-                        className="w-full h-full object-cover aspect-video lg:aspect-auto"
+                        className="w-full h-full object-cover aspect-4/3 lg:aspect-auto flex-1"
                       />
                     ) : (
-                      <div className="w-full h-full min-h-[280px] flex flex-col items-center justify-center p-8 text-slate-300">
-                        <Cpu className="w-10 h-10 text-[#EA4B2B] mb-3" />
+                      <div className="w-full h-full min-h-[280px] flex flex-col items-center justify-center p-8 text-slate-300 flex-1">
+                        <Cpu className="w-10 h-10 text-[#2563EB] mb-3" />
                         <span className="text-sm font-semibold">{brandName} Pipeline Engine</span>
                       </div>
                     )}
+                    <div className="px-4 py-3 border-t border-white/10 bg-[#090B0E]/90 flex items-center justify-between text-[11px] font-mono text-slate-300">
+                      <span>Deterministic Node Mesh</span>
+                      <span className="text-[#60A5FA]">Server-Side Runtime</span>
+                    </div>
                   </div>
                 )}
 
                 <div className={`${showPipelineImage ? 'lg:col-span-7' : ''} flex flex-col justify-between space-y-6`}>
                   <div className="space-y-4">
                     <div className="space-y-1.5">
-                      <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+                      <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#2563EB] dark:text-[#60A5FA]">
+                        Connector Matrix
+                      </div>
+                      <h2 className="text-2xl font-bold font-display tracking-tight text-slate-950 dark:text-white">
                         {t('home.sections.integrations_title')}
                       </h2>
                       <p className="text-sm text-slate-600 dark:text-slate-400 max-w-2xl leading-relaxed">
@@ -741,8 +851,7 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
                       </p>
                     </div>
 
-                    {/* Interactive Category Filter Bar */}
-                    <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg bg-slate-200/70 dark:bg-[#141821] w-fit max-w-full overflow-x-auto">
+                    <div className="flex flex-wrap items-center gap-1 p-1 rounded-lg border border-slate-200 dark:border-[#1D222E] bg-white dark:bg-[#101318] w-fit max-w-full overflow-x-auto">
                       {INTEGRATION_TABS.map((tab) => (
                         <button
                           key={tab.id}
@@ -750,8 +859,8 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
                           onClick={() => setActiveCategory(tab.id)}
                           className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                             activeCategory === tab.id
-                              ? 'bg-white dark:bg-[#1E2433] text-slate-900 dark:text-white shadow-xs'
-                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                              ? 'bg-[#2563EB] text-white'
+                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
                           }`}
                         >
                           {tab.label}
@@ -759,19 +868,18 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
                       ))}
                     </div>
 
-                    {/* Curated Connector Showcase */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-1">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-px bg-slate-200 dark:bg-[#1D222E] border border-slate-200 dark:border-[#1D222E] rounded-xl overflow-hidden">
                       {visibleIntegrations.map((item) => (
                         <div
                           key={item.id}
-                          className="p-4 rounded-xl border border-slate-200 dark:border-[#242B3A] bg-white dark:bg-[#12161F] space-y-1.5"
+                          className="p-4 bg-white dark:bg-[#101318] space-y-1.5"
                         >
                           <div className="flex items-center justify-between gap-2">
                             <div className="flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white min-w-0">
                               <span className="shrink-0">{item.icon}</span>
                               <span className="truncate">{item.name}</span>
                             </div>
-                            <span className="text-[11px] text-slate-400 dark:text-slate-500 whitespace-nowrap shrink-0">
+                            <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500 whitespace-nowrap shrink-0">
                               {item.categoryLabel}
                             </span>
                           </div>
@@ -783,14 +891,14 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
                     </div>
                   </div>
 
-                  <div className="pt-2 flex items-center justify-between gap-4 border-t border-slate-200 dark:border-[#1E2433]">
-                    <span className="text-xs text-slate-500 dark:text-slate-400">
+                  <div className="pt-3 flex items-center justify-between gap-4 border-t border-slate-200 dark:border-[#1B202C]">
+                    <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
                       Browse and configure all {connectorCount}+ nodes inside the workflow editor.
                     </span>
                     <button
                       type="button"
                       onClick={() => (currentUser ? onEnterWorkspace() : onOpenAuth('register'))}
-                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#EA4B2B] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#2563EB] dark:text-[#60A5FA] hover:underline whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <span>{currentUser ? t('home.cta.open_app') : t('home.cta.get_started')}</span>
                       <ArrowRight className="w-3.5 h-3.5" />
@@ -813,11 +921,11 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
         </>
       )}
 
-      <footer className="border-t border-slate-200 dark:border-[#1E2433] bg-white dark:bg-[#0D1017]">
+      <footer className="border-t border-slate-200 dark:border-[#1B202C] bg-white dark:bg-[#0B0D11]">
         <div className="max-w-7xl mx-auto px-6 py-8 space-y-4">
           <div className="flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-slate-500 dark:text-slate-400">
             <div className="flex items-center gap-3">
-              <span className="font-bold text-slate-900 dark:text-white">{brandName}</span>
+              <span className="font-bold font-display text-slate-900 dark:text-white">{brandName}</span>
               <span aria-hidden="true">·</span>
               <span>{footerRights}</span>
             </div>
@@ -827,7 +935,7 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
                 <button
                   type="button"
                   onClick={() => navigateHomeSection('capabilities')}
-                  className="hover:text-slate-900 dark:hover:text-white whitespace-nowrap cursor-pointer"
+                  className="hover:text-slate-950 dark:hover:text-white whitespace-nowrap cursor-pointer"
                 >
                   {t('home.nav.platform')}
                 </button>
@@ -836,7 +944,7 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
                 <button
                   type="button"
                   onClick={() => navigateHomeSection('integrations')}
-                  className="hover:text-slate-900 dark:hover:text-white whitespace-nowrap cursor-pointer"
+                  className="hover:text-slate-950 dark:hover:text-white whitespace-nowrap cursor-pointer"
                 >
                   {t('home.nav.integrations')}
                 </button>
@@ -845,7 +953,7 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
                 <button
                   type="button"
                   onClick={navigateAboutPage}
-                  className="hover:text-slate-900 dark:hover:text-white whitespace-nowrap cursor-pointer"
+                  className="hover:text-slate-950 dark:hover:text-white whitespace-nowrap cursor-pointer"
                 >
                   {t('home.nav.about')}
                 </button>
@@ -862,7 +970,7 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
               <button
                 type="button"
                 onClick={onToggleDarkMode}
-                className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-white cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 hover:text-slate-950 dark:hover:text-white cursor-pointer whitespace-nowrap"
               >
                 {darkMode ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
                 <span>{darkMode ? 'Light' : 'Dark'}</span>
@@ -872,25 +980,25 @@ export const AqymHomePage: React.FC<AqymHomePageProps> = ({
 
           {showContactInfo &&
             (websiteSettings?.contactEmail || websiteSettings?.contactPhone || websiteSettings?.contactAddress) && (
-              <div className="pt-3 border-t border-slate-100 dark:border-[#1B2231] flex flex-wrap items-center gap-5 text-xs text-slate-500 dark:text-slate-400">
+              <div className="pt-3 border-t border-slate-100 dark:border-[#161B24] flex flex-wrap items-center gap-5 text-xs text-slate-500 dark:text-slate-400">
                 {websiteSettings?.contactEmail && (
                   <a
                     href={`mailto:${websiteSettings.contactEmail}`}
-                    className="inline-flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-white"
+                    className="inline-flex items-center gap-1.5 hover:text-slate-950 dark:hover:text-white"
                   >
-                    <Mail className="w-3.5 h-3.5 text-[#EA4B2B]" />
+                    <Mail className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
                     <span>{websiteSettings.contactEmail}</span>
                   </a>
                 )}
                 {websiteSettings?.contactPhone && (
                   <span className="inline-flex items-center gap-1.5 font-mono">
-                    <Phone className="w-3.5 h-3.5 text-[#EA4B2B]" />
+                    <Phone className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
                     <span>{websiteSettings.contactPhone}</span>
                   </span>
                 )}
                 {websiteSettings?.contactAddress && (
                   <span className="inline-flex items-center gap-1.5">
-                    <MapPin className="w-3.5 h-3.5 text-[#EA4B2B]" />
+                    <MapPin className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
                     <span>{websiteSettings.contactAddress}</span>
                   </span>
                 )}

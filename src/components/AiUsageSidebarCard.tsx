@@ -189,7 +189,7 @@ export const AiUsageSidebarCard: React.FC<AiUsageSidebarCardProps> = ({
           <button
             type="button"
             onClick={onOpenCredentials}
-            className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-[#EA4B2B] px-2 py-1.5 text-[10px] font-semibold text-white hover:bg-[#D43F21] transition-colors cursor-pointer"
+            className="inline-flex w-full items-center justify-center gap-1.5 rounded-md bg-[#2563EB] px-2 py-1.5 text-[10px] font-semibold text-white hover:bg-[#1D4ED8] transition-colors cursor-pointer"
           >
             <KeyRound className="h-3 w-3" />
             Configure API Credential
@@ -240,7 +240,7 @@ export const AiUsageSidebarCard: React.FC<AiUsageSidebarCardProps> = ({
             <button
               type="button"
               onClick={onOpenCredentials}
-              className="inline-flex w-full items-center justify-center gap-1 rounded border border-slate-200 px-2 py-1 text-[10px] font-medium text-slate-600 hover:border-[#EA4B2B] hover:text-[#EA4B2B] dark:border-[#262D3D] dark:text-slate-300 cursor-pointer"
+              className="inline-flex w-full items-center justify-center gap-1 rounded border border-slate-200 px-2 py-1 text-[10px] font-medium text-slate-600 hover:border-[#2563EB] hover:text-[#2563EB] dark:hover:text-[#60A5FA] dark:border-[#262D3D] dark:text-slate-300 cursor-pointer"
             >
               <KeyRound className="h-3 w-3" />
               Add own API Credential

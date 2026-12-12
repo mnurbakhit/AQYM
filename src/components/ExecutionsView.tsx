@@ -119,7 +119,7 @@ export const ExecutionsView: React.FC<ExecutionsViewProps> = ({
                   }}
                   className={`w-full text-left px-4 py-3.5 transition-colors cursor-pointer ${
                     isSelected
-                      ? 'bg-[#EA4B2B]/8 dark:bg-[#EA4B2B]/12'
+                      ? 'bg-[#2563EB]/8 dark:bg-[#3B82F6]/15'
                       : 'hover:bg-slate-50 dark:hover:bg-[#191F2C]'
                   }`}
                 >
@@ -158,7 +158,7 @@ export const ExecutionsView: React.FC<ExecutionsViewProps> = ({
               {selectedExec && onOpenWorkflow && (
                 <button
                   onClick={() => onOpenWorkflow(selectedExec.workflowId)}
-                  className="text-[11px] text-[#EA4B2B] hover:underline cursor-pointer"
+                  className="text-[11px] text-[#2563EB] dark:text-[#60A5FA] hover:underline cursor-pointer"
                 >
                   Open Editor
                 </button>
@@ -187,7 +187,7 @@ export const ExecutionsView: React.FC<ExecutionsViewProps> = ({
                   onClick={() => {setSelectedNodeId(nid);setSelectedHandle(null);}}
                   className={`w-full text-left px-3 py-2.5 rounded-lg border transition-colors cursor-pointer ${
                     isSelected
-                      ? 'border-[#EA4B2B] bg-white dark:bg-[#171C27]'
+                      ? 'border-[#2563EB] bg-white dark:bg-[#171C27]'
                       : 'border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] hover:border-slate-300 dark:hover:border-slate-600'
                   }`}
                 >

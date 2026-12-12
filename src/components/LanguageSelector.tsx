@@ -37,16 +37,16 @@ export const LanguageSelector: React.FC<LanguageSelectorProps> = ({
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
-        className={`inline-flex items-center gap-2 rounded-lg border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] hover:border-[#EA4B2B] text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors cursor-pointer whitespace-nowrap ${
+        className={`inline-flex items-center gap-2 rounded-lg border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] hover:border-[#2563EB] text-xs font-medium text-slate-700 dark:text-slate-200 transition-colors cursor-pointer whitespace-nowrap ${
           compact ? 'px-2.5 py-1.5' : 'w-full justify-between px-3 py-2'
         }`}
         title={t('lang.title')}
       >
         <span className="inline-flex items-center gap-2 min-w-0">
           {isTranslating ? (
-            <Loader2 className="w-3.5 h-3.5 text-[#EA4B2B] animate-spin shrink-0" />
+            <Loader2 className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA] animate-spin shrink-0" />
           ) : (
-            <Globe className="w-3.5 h-3.5 text-[#EA4B2B] shrink-0" />
+            <Globe className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA] shrink-0" />
           )}
           <span className="truncate">{compact ? currentLang.short : currentLang.nativeName}</span>
         </span>
@@ -67,7 +67,7 @@ export const LanguageSelector: React.FC<LanguageSelectorProps> = ({
           >
             <div className="px-2 py-1 flex items-center justify-between text-[11px] font-semibold text-slate-500 dark:text-slate-400">
               <span className="inline-flex items-center gap-1.5">
-                <Languages className="w-3.5 h-3.5 text-[#EA4B2B]" />
+                <Languages className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
                 {t('lang.title')}
               </span>
               <span className="text-[10px] font-mono">{languages.length} {t('lang.count')}</span>
@@ -83,7 +83,7 @@ export const LanguageSelector: React.FC<LanguageSelectorProps> = ({
                     onClick={() => handleSelectLanguage(opt.code)}
                     className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
                       selected
-                        ? 'bg-[#EA4B2B]/12 text-[#EA4B2B] font-semibold'
+                        ? 'bg-[#2563EB]/12 text-[#2563EB] dark:text-[#60A5FA] font-semibold'
                         : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#191F2C]'
                     }`}
                   >
@@ -109,7 +109,7 @@ export const LanguageSelector: React.FC<LanguageSelectorProps> = ({
                   type="checkbox"
                   checked={autoTranslate}
                   onChange={(e) => setAutoTranslate(e.target.checked)}
-                  className="accent-[#EA4B2B] cursor-pointer"
+                  className="accent-[#2563EB] cursor-pointer"
                 />
               </label>
 

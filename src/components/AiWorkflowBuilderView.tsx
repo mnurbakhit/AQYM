@@ -329,7 +329,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
         {/* Header */}
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
-            <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#EA4B2B]">
+            <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#2563EB] dark:text-[#60A5FA]">
               <Sparkles className="w-3.5 h-3.5" />
               <span>AI Workflow Architect</span>
             </div>
@@ -368,7 +368,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
             <button
               type="button"
               onClick={onOpenCredentials}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold text-white bg-[#EA4B2B] hover:bg-[#D43F21] transition-colors cursor-pointer shrink-0"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] transition-colors cursor-pointer shrink-0"
             >
               <KeyRound className="w-3.5 h-3.5" />
               Configure API Credential
@@ -395,7 +395,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenCredentials}
-                className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#EA4B2B] hover:underline cursor-pointer"
+                className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#2563EB] dark:text-[#60A5FA] hover:underline cursor-pointer"
               >
                 <KeyRound className="w-3 h-3" />
                 Add own API Credential
@@ -413,7 +413,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
             <button
               type="button"
               onClick={onUpgradePlan}
-              className="px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-[#EA4B2B] hover:bg-[#D43F21] cursor-pointer"
+              className="px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] cursor-pointer"
             >
               View Plans
             </button>
@@ -429,7 +429,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
-                <Bot className="w-3.5 h-3.5 text-[#EA4B2B]" />
+                <Bot className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
                 Select AI Provider & Model
               </span>
               <span className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -449,7 +449,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
                 <select
                   value={selectedProvider}
                   onChange={(e) => handleSelectProvider(e.target.value as BuilderProviderSelection)}
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-[#262D3D] bg-slate-50 dark:bg-[#0D1017] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#EA4B2B]"
+                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-[#262D3D] bg-slate-50 dark:bg-[#0D1017] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#2563EB]"
                 >
                   <option value="free_auto">Personal OpenRouter (Free only)</option>
                   {AI_MODEL_OPTIONS.map((opt) => (
@@ -474,7 +474,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
                   <select
                     value={selectedModel}
                     onChange={(e) => setSelectedModel(e.target.value)}
-                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-[#262D3D] bg-slate-50 dark:bg-[#0D1017] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#EA4B2B]"
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-[#262D3D] bg-slate-50 dark:bg-[#0D1017] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#2563EB]"
                   >
                     {(providerConfig?.models ?? []).map((m) => (
                       <option key={m.id} value={m.id}>
@@ -524,7 +524,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
                   <button
                     type="button"
                     onClick={onOpenCredentials}
-                    className="w-full px-3 py-2 text-xs rounded-lg border border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300 flex items-center gap-1.5 hover:border-[#EA4B2B] cursor-pointer"
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300 flex items-center gap-1.5 hover:border-[#2563EB] cursor-pointer"
                   >
                     <AlertCircle className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">Configure API Credential</span>
@@ -535,7 +535,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
                     <select
                       value={activeCredential?.id ?? ''}
                       onChange={(e) => setSelectedCredentialId(e.target.value)}
-                      className="w-full pl-8 pr-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-[#262D3D] bg-slate-50 dark:bg-[#0D1017] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#EA4B2B]"
+                      className="w-full pl-8 pr-3 py-2 text-xs rounded-lg border border-slate-200 dark:border-[#262D3D] bg-slate-50 dark:bg-[#0D1017] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#2563EB]"
                     >
                       {matchingCredentials.map((cred) => (
                         <option key={cred.id} value={cred.id}>
@@ -553,7 +553,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
           <div className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
-                <Layers className="w-3.5 h-3.5 text-[#EA4B2B]" />
+                <Layers className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
                 Select Platforms & Connectors ({selectedPlatforms.length} selected)
               </span>
               <div className="flex items-center gap-2">
@@ -561,7 +561,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setSelectedPlatforms([])}
-                    className="text-[11px] font-medium text-slate-500 hover:text-[#EA4B2B] cursor-pointer"
+                    className="text-[11px] font-medium text-slate-500 hover:text-[#2563EB] dark:hover:text-[#60A5FA] cursor-pointer"
                   >
                     Clear selection
                   </button>
@@ -573,7 +573,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
                     value={platformSearch}
                     onChange={(e) => setPlatformSearch(e.target.value)}
                     placeholder="Filter platforms..."
-                    className="pl-7 pr-2.5 py-1 text-[11px] rounded-md border border-slate-200 dark:border-[#262D3D] bg-slate-50 dark:bg-[#0D1017] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#EA4B2B]"
+                    className="pl-7 pr-2.5 py-1 text-[11px] rounded-md border border-slate-200 dark:border-[#262D3D] bg-slate-50 dark:bg-[#0D1017] text-slate-900 dark:text-slate-100 focus:outline-none focus:border-[#2563EB]"
                   />
                 </div>
               </div>
@@ -591,7 +591,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
                       onClick={() => togglePlatform(item.type)}
                       className={`flex items-center gap-2 px-2.5 py-2 rounded-lg border text-left transition-colors cursor-pointer ${
                         selected
-                          ? 'border-[#EA4B2B] bg-[#EA4B2B]/10 text-slate-900 dark:text-white'
+                          ? 'border-[#2563EB] bg-[#2563EB]/10 text-slate-900 dark:text-white'
                           : 'border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600'
                       }`}
                     >
@@ -599,7 +599,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
                         <NodeIcon type={item.type} className="w-3.5 h-3.5" />
                       </div>
                       <span className="text-[11px] font-medium truncate flex-1">{item.name}</span>
-                      {selected && <Check className="w-3 h-3 text-[#EA4B2B] shrink-0" />}
+                      {selected && <Check className="w-3 h-3 text-[#2563EB] dark:text-[#60A5FA] shrink-0" />}
                     </button>
                   );
                 })}
@@ -618,14 +618,14 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
               value={prompt}
               onChange={(e) => setPrompt(e.target.value)}
               placeholder="Example: Listen for incoming order webhooks, verify customer email, generate a QPay QR invoice, and send a confirmation message to Telegram and Slack."
-              className="w-full rounded-xl border border-slate-200 dark:border-[#262D3D] bg-slate-50 dark:bg-[#0D1017] p-3.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[#EA4B2B] leading-relaxed"
+              className="w-full rounded-xl border border-slate-200 dark:border-[#262D3D] bg-slate-50 dark:bg-[#0D1017] p-3.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[#2563EB] leading-relaxed"
             />
           </div>
 
           {/* Pipeline style preference */}
           <div className="space-y-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-300">
-              <GitBranch className="w-3.5 h-3.5 text-[#EA4B2B]" />
+              <GitBranch className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
               Preferred Pipeline Architecture
             </span>
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
@@ -634,7 +634,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
                 onClick={() => setFlowTypeHint('auto')}
                 className={`px-3 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
                   flowTypeHint === 'auto'
-                    ? 'border-[#EA4B2B] bg-[#EA4B2B]/10 text-[#EA4B2B]'
+                    ? 'border-[#2563EB] bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]'
                     : 'border-slate-200 dark:border-[#262D3D] text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600'
                 }`}
               >
@@ -648,7 +648,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
                   onClick={() => setFlowTypeHint(opt.id)}
                   className={`px-3 py-2 rounded-xl border text-left transition-colors cursor-pointer ${
                     flowTypeHint === opt.id
-                      ? 'border-[#EA4B2B] bg-[#EA4B2B]/10 text-[#EA4B2B]'
+                      ? 'border-[#2563EB] bg-[#2563EB]/10 text-[#2563EB] dark:text-[#60A5FA]'
                       : 'border-slate-200 dark:border-[#262D3D] text-slate-700 dark:text-slate-300 hover:border-slate-300 dark:hover:border-slate-600'
                   }`}
                 >
@@ -677,7 +677,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
             <button
               type="submit"
               disabled={generating || !prompt.trim()}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold text-white bg-[#EA4B2B] hover:bg-[#D43F21] disabled:opacity-50 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 transition-colors cursor-pointer"
             >
               {generating ? (
                 <>
@@ -709,13 +709,13 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
                   setFlowTypeHint(item.flowType);
                   setSelectedPlatforms(item.platforms.filter((p) => !disabledSet.has(p)));
                 }}
-                className="text-left p-4 rounded-xl border border-slate-200 dark:border-[#242B3A] bg-white dark:bg-[#141821] hover:border-[#EA4B2B]/60 transition-colors space-y-1.5 cursor-pointer"
+                className="text-left p-4 rounded-xl border border-slate-200 dark:border-[#242B3A] bg-white dark:bg-[#141821] hover:border-[#2563EB]/60 transition-colors space-y-1.5 cursor-pointer"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
                     {item.title}
                   </span>
-                  <span className="text-[11px] font-medium text-[#EA4B2B]">Use prompt</span>
+                  <span className="text-[11px] font-medium text-[#2563EB] dark:text-[#60A5FA]">Use prompt</span>
                 </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed line-clamp-2">
                   {item.prompt}
@@ -751,7 +751,7 @@ export const AiWorkflowBuilderView: React.FC<AiWorkflowBuilderViewProps> = ({
                 type="button"
                 disabled={atWorkflowLimit}
                 onClick={() => onOpenGeneratedWorkflow(result.workflow)}
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold text-white bg-[#EA4B2B] hover:bg-[#D43F21] disabled:opacity-50 transition-colors cursor-pointer shrink-0"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 transition-colors cursor-pointer shrink-0"
               >
                 <Rocket className="w-4 h-4" />
                 Open in Canvas Editor

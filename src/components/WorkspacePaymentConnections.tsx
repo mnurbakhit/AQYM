@@ -12,8 +12,8 @@ import { WORLD_CURRENCIES } from '../data/currencies';
 import { fetchJsonSafe } from '../utils/apiClient';
 import { AdminDialog } from './AdminDialog';
 
-const field = 'block w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900 dark:border-[#262D3D] dark:bg-[#0D1017] dark:text-slate-100 focus:outline-none focus:border-[#EA4B2B]';
-const button = 'rounded-lg bg-[#EA4B2B] hover:bg-[#D43F21] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50 cursor-pointer';
+const field = 'block w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900 dark:border-[#262D3D] dark:bg-[#0D1017] dark:text-slate-100 focus:outline-none focus:border-[#2563EB]';
+const button = 'rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50 cursor-pointer';
 
 export function useWorkspacePayments(token: string | null) {
   const [connections, setConnections] = useState<WorkspacePaymentConnection[]>();
@@ -100,15 +100,15 @@ export function WorkspacePaymentConnections({ token, initialGateway, onBack }: {
   return (
     <section ref={section} aria-label="Workflow payment connections" className="space-y-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-[#262D3D] dark:bg-[#141821]">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-sm font-semibold"><KeyRound className="h-4 w-4 text-[#EA4B2B]" />Workflow payment connections</h2>
+        <h2 className="flex items-center gap-2 text-sm font-semibold"><KeyRound className="h-4 w-4 text-[#2563EB] dark:text-[#60A5FA]" />Workflow payment connections</h2>
         <div className="flex flex-wrap items-center gap-2.5">
-          {onBack && <button type="button" className="text-xs font-semibold text-[#EA4B2B] cursor-pointer" onClick={onBack}>Back to payment node</button>}
+          {onBack && <button type="button" className="text-xs font-semibold text-[#2563EB] dark:text-[#60A5FA] cursor-pointer" onClick={onBack}>Back to payment node</button>}
           <button
             type="button"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#262D3D] px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[#EA4B2B] cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-[#262D3D] px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[#2563EB] cursor-pointer"
             onClick={() => open(undefined, 'custom')}
           >
-            <Globe className="h-3.5 w-3.5 text-[#EA4B2B]" />
+            <Globe className="h-3.5 w-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
             Add custom payment
           </button>
           <button type="button" className={`${button} inline-flex items-center gap-1.5`} onClick={() => open()}>
@@ -141,7 +141,7 @@ export function WorkspacePaymentConnections({ token, initialGateway, onBack }: {
               </p>
             )}
           </div>
-          <button type="button" onClick={() => open(connection)} className="text-xs font-semibold text-[#EA4B2B] cursor-pointer">
+          <button type="button" onClick={() => open(connection)} className="text-xs font-semibold text-[#2563EB] dark:text-[#60A5FA] cursor-pointer">
             Edit credentials
           </button>
         </div>

@@ -504,7 +504,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
         {/* Header */}
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
           <div>
-            <div className="flex items-center gap-2 text-xs font-semibold text-[#EA4B2B] mb-1">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#2563EB] dark:text-[#60A5FA] mb-1">
               <BarChart3 className="w-4 h-4" />
               <span>Workspace Analytics & Quotas</span>
             </div>
@@ -519,7 +519,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
           <div className="flex flex-wrap items-center gap-2.5 text-xs">
             {canExportCsv && <button
               onClick={handleExportCsv}
-              className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] text-slate-700 dark:text-slate-200 hover:border-[#EA4B2B] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+              className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] text-slate-700 dark:text-slate-200 hover:border-[#2563EB] inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Download className="w-3.5 h-3.5" />
               <span>Export CSV</span>
@@ -531,7 +531,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                 className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] text-slate-700 dark:text-slate-200 hover:border-slate-300 inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
               >
                 {loadingSummary ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#EA4B2B]" />
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2563EB] dark:text-[#60A5FA]" />
                 ) : (
                   <RefreshCw className="w-3.5 h-3.5" />
                 )}
@@ -548,9 +548,9 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
             ) : (
               <button
                 onClick={onOpenAuth}
-                className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] text-slate-700 dark:text-slate-200 hover:border-[#EA4B2B] inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
+                className="px-3 py-2 rounded-lg border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] text-slate-700 dark:text-slate-200 hover:border-[#2563EB] inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
               >
-                <Server className="w-3.5 h-3.5 text-[#EA4B2B]" />
+                <Server className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
                 <span>Sign in for quota metrics</span>
               </button>
             )}
@@ -588,7 +588,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Search workflow or creator..."
-                className="pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] text-slate-800 dark:text-slate-100 focus:outline-none focus:border-[#EA4B2B] w-48 sm:w-56"
+                className="pl-8 pr-3 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] text-slate-800 dark:text-slate-100 focus:outline-none focus:border-[#2563EB] w-48 sm:w-56"
               />
             </div>
 
@@ -647,7 +647,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
           <div className="p-5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821]">
             <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
               <span>Executions (Filtered)</span>
-              <Activity className="w-4 h-4 text-[#EA4B2B]" />
+              <Activity className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA]" />
             </div>
             <div className="mt-2 text-2xl font-bold text-slate-900 dark:text-slate-100 tabular-nums">
               {stats.total}
@@ -702,7 +702,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
               AI: {effectiveDailyAiReq}/{formatQuota(activeLimits.dailyAiRequestsLimit)} today ·{' '}
               <button
                 onClick={() => setActiveTab('plans')}
-                className="text-[#EA4B2B] hover:underline font-medium cursor-pointer"
+                className="text-[#2563EB] dark:text-[#60A5FA] hover:underline font-medium cursor-pointer"
               >
                 {isSuperAdmin ? 'View Usage' : 'View My Plan'}
               </button>
@@ -840,7 +840,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
               <div className="p-5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] space-y-4">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    <Layers className="w-4 h-4 text-[#EA4B2B]" />
+                    <Layers className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA]" />
                     <span>Trigger Distribution</span>
                   </div>
                   <span className="text-[11px] text-slate-400 tabular-nums">
@@ -853,7 +853,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                     [
                       ['manual', 'Manual Test Runs', 'bg-sky-500'],
                       ['schedule', 'Scheduled Triggers', 'bg-emerald-500'],
-                      ['webhook', 'Live Webhook Events', 'bg-[#EA4B2B]'],
+                      ['webhook', 'Live Webhook Events', 'bg-[#2563EB]'],
                       ['payment', 'Verified Payments', 'bg-emerald-500'],
                       ['single_node', 'Single-Node Debug', 'bg-violet-500'],
                     ] as const
@@ -948,7 +948,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                           <td className="py-2.5 px-4">
                             <button
                               onClick={() => onOpenWorkflow(row.workflow.id)}
-                              className="font-medium text-slate-900 dark:text-slate-100 hover:text-[#EA4B2B] inline-flex items-center gap-1 cursor-pointer"
+                              className="font-medium text-slate-900 dark:text-slate-100 hover:text-[#2563EB] dark:hover:text-[#60A5FA] inline-flex items-center gap-1 cursor-pointer"
                             >
                               <span className="truncate max-w-[180px]">{row.workflow.name}</span>
                               <ArrowUpRight className="w-3 h-3 opacity-60 shrink-0" />
@@ -988,7 +988,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
               <div className="rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] overflow-hidden">
                 <div className="px-5 py-3.5 border-b border-slate-200 dark:border-[#242B3A] flex items-center justify-between">
                   <div className="flex items-center gap-1.5">
-                    <Zap className="w-4 h-4 text-[#EA4B2B]" />
+                    <Zap className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA]" />
                     <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                       Node Telemetry
                     </h2>
@@ -1213,7 +1213,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                     <div className="min-w-0">
                       <button
                         onClick={() => onOpenWorkflow(wf.id)}
-                        className="font-semibold text-slate-900 dark:text-slate-100 hover:text-[#EA4B2B] inline-flex items-center gap-1 cursor-pointer"
+                        className="font-semibold text-slate-900 dark:text-slate-100 hover:text-[#2563EB] dark:hover:text-[#60A5FA] inline-flex items-center gap-1 cursor-pointer"
                       >
                         <span>{wf.name}</span>
                         <ArrowUpRight className="w-3 h-3 opacity-60" />
@@ -1306,7 +1306,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                 return (
                   <div
                     key={plan.id}
-                    className="p-5 rounded-xl border border-[#EA4B2B] bg-[#EA4B2B]/5 dark:bg-[#EA4B2B]/8"
+                    className="p-5 rounded-xl border border-[#2563EB] bg-[#2563EB]/5 dark:bg-[#3B82F6]/12"
                   >
                     <div>
                       <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
@@ -1364,7 +1364,7 @@ export const InsightsView: React.FC<InsightsViewProps> = ({
                           <dt className="text-slate-500 dark:text-slate-400">Support</dt>
                           <dd className="text-right font-semibold">
                             {plan.supportTier === 'none' ? SUPPORT_TIER_LABELS.none : (
-                              <button type="button" onClick={onOpenSupport} className="text-[#EA4B2B] underline-offset-2 hover:underline">{SUPPORT_TIER_LABELS[plan.supportTier ?? 'standard']}</button>
+                              <button type="button" onClick={onOpenSupport} className="text-[#2563EB] dark:text-[#60A5FA] underline-offset-2 hover:underline">{SUPPORT_TIER_LABELS[plan.supportTier ?? 'standard']}</button>
                             )}
                           </dd>
                         </div>

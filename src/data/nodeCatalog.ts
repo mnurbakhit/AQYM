@@ -558,7 +558,7 @@ export const NODE_CATALOG: NodeCatalogItem[] = [
       webhookUrl: '',
       title: 'A2U Workflow Notification',
       message: '{{ $json.summary }}',
-      themeColor: 'EA4B2B',
+      themeColor: '2563EB',
     },
   },
   {
@@ -682,6 +682,160 @@ export const NODE_CATALOG: NodeCatalogItem[] = [
       subject: '{{ $json.subject }}',
       comment: '{{ $json.message }}',
       priority: 'normal',
+      credentialId: '',
+    },
+  },
+  {
+    type: 'bluesky',
+    name: 'Bluesky',
+    subtitle: 'AT Protocol posts & feeds',
+    description: 'Publish posts with link cards, fetch profiles, or read author feeds via Bluesky AT Protocol HTTP API (free, instant App Password access).',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      action: 'create_post',
+      pdsUrl: 'https://bsky.social',
+      handle: '',
+      text: '{{ $json.text }}',
+      linkUrl: '',
+      langs: 'en',
+      limit: 10,
+      credentialId: '',
+    },
+  },
+  {
+    type: 'youtube',
+    name: 'YouTube',
+    subtitle: 'YouTube Data API v3',
+    description: 'Fetch channels, search videos, post comments, or update video metadata using YouTube Data API v3.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      action: 'list_channel',
+      channelId: '',
+      videoId: '',
+      query: '',
+      title: '{{ $json.title }}',
+      description: '{{ $json.description }}',
+      commentText: '{{ $json.comment }}',
+      privacyStatus: 'public',
+      maxResults: 10,
+      credentialId: '',
+    },
+  },
+  {
+    type: 'instagram',
+    name: 'Instagram',
+    subtitle: 'Instagram Graph API',
+    description: 'Publish image or Reels posts via 2-step media container publishing, list media, or inspect Business/Creator account metrics.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      action: 'list_media',
+      igUserId: '',
+      mediaType: 'IMAGE',
+      mediaUrl: '{{ $json.mediaUrl }}',
+      caption: '{{ $json.caption }}',
+      limit: 10,
+      credentialId: '',
+    },
+  },
+  {
+    type: 'facebook',
+    name: 'Facebook Pages',
+    subtitle: 'Facebook Pages API',
+    description: 'Publish feed updates, upload photos by URL, or list posts on a Facebook Page via Meta Graph API.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      action: 'create_post',
+      pageId: '',
+      message: '{{ $json.message }}',
+      linkUrl: '',
+      imageUrl: '',
+      limit: 10,
+      credentialId: '',
+    },
+  },
+  {
+    type: 'threads',
+    name: 'Threads',
+    subtitle: 'Meta Threads API',
+    description: 'Publish text or image Threads posts, list recent profile threads, or read profile info via Meta Threads API.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      action: 'create_post',
+      threadsUserId: 'me',
+      mediaType: 'TEXT',
+      text: '{{ $json.text }}',
+      imageUrl: '',
+      limit: 10,
+      credentialId: '',
+    },
+  },
+  {
+    type: 'tiktok',
+    name: 'TikTok',
+    subtitle: 'Content Posting API',
+    description: 'Publish videos from a public URL, poll publish status, or fetch creator profile details via TikTok Open API v2.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      action: 'get_user_info',
+      title: '{{ $json.title }}',
+      videoUrl: '{{ $json.videoUrl }}',
+      privacyLevel: 'SELF_ONLY',
+      publishId: '',
+      credentialId: '',
+    },
+  },
+  {
+    type: 'linkedin',
+    name: 'LinkedIn',
+    subtitle: 'LinkedIn REST API',
+    description: 'Share member or company page posts and inspect authenticated user profile info via LinkedIn REST API.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      action: 'create_post',
+      authorUrn: 'urn:li:person:',
+      text: '{{ $json.text }}',
+      linkUrl: '',
+      articleTitle: '',
+      visibility: 'PUBLIC',
+      credentialId: '',
+    },
+  },
+  {
+    type: 'x_twitter',
+    name: 'X (Twitter)',
+    subtitle: 'X API v2',
+    description: 'Publish posts, search recent posts, or inspect your authenticated profile using X API v2.',
+    category: 'integration',
+    isTrigger: false,
+    inputs: [{ id: 'main' }],
+    outputs: [{ id: 'main' }],
+    defaultParams: {
+      action: 'create_post',
+      text: '{{ $json.text }}',
+      replyToTweetId: '',
+      query: '',
+      maxResults: 10,
       credentialId: '',
     },
   },
@@ -1007,6 +1161,22 @@ export function getNodeSubtitleSummary(type: NodeTypeId, params: Record<string, 
       return `Trello · ${String(params.action || 'list_cards').replace('_', ' ')}`;
     case 'zendesk':
       return `Zendesk · ${String(params.subdomain || 'Tickets')}`;
+    case 'bluesky':
+      return `Bluesky · ${String(params.action || 'create_post').replace('_', ' ')}`;
+    case 'youtube':
+      return `YouTube · ${String(params.action || 'list_channel').replace('_', ' ')}`;
+    case 'instagram':
+      return `Instagram · ${String(params.action || 'list_media').replace('_', ' ')}`;
+    case 'facebook':
+      return `Facebook · ${String(params.action || 'create_post').replace('_', ' ')}`;
+    case 'threads':
+      return `Threads · ${String(params.action || 'create_post').replace('_', ' ')}`;
+    case 'tiktok':
+      return `TikTok · ${String(params.action || 'get_user_info').replace('_', ' ')}`;
+    case 'linkedin':
+      return `LinkedIn · ${String(params.action || 'create_post').replace('_', ' ')}`;
+    case 'x_twitter':
+      return `X · ${String(params.action || 'create_post').replace('_', ' ')}`;
     case 'http_request': {
       const method = String(params.method || 'GET');
       const rawUrl = String(params.url || '');

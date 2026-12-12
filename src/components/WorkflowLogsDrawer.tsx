@@ -80,7 +80,7 @@ export const WorkflowLogsDrawer: React.FC<WorkflowLogsDrawerProps> = ({
       <div className="px-4 py-2 border-b border-slate-200 dark:border-[#242B3A] flex flex-wrap items-center justify-between gap-2 bg-slate-50/80 dark:bg-[#141821]">
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
-            <Terminal className="w-3.5 h-3.5 text-[#EA4B2B]" />
+            <Terminal className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
             <span>Workflow Logs</span>
           </div>
 
@@ -136,7 +136,7 @@ export const WorkflowLogsDrawer: React.FC<WorkflowLogsDrawerProps> = ({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Filter logs..."
-              className="pl-6 pr-2 py-1 text-[11px] w-40 rounded bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[#EA4B2B]"
+              className="pl-6 pr-2 py-1 text-[11px] w-40 rounded bg-white dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[#2563EB]"
             />
           </div>
 

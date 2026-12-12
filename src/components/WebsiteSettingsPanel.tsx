@@ -215,13 +215,13 @@ export const WebsiteSettingsPanel: React.FC<WebsiteSettingsPanelProps> = ({
           <div className="p-5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] space-y-5">
             <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-[#202636] pb-3">
               <div className="flex items-center gap-2 text-sm font-semibold">
-                <Globe className="w-4 h-4 text-[#EA4B2B]" />
+                <Globe className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA]" />
                 <span>Website Branding, Logo & Homepage Media</span>
               </div>
               <button
                 type="submit"
                 disabled={busy}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold text-white bg-[#EA4B2B] hover:bg-[#D43F21] disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 cursor-pointer"
               >
                 {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
                 <span>Save Website Settings</span>
@@ -262,7 +262,7 @@ export const WebsiteSettingsPanel: React.FC<WebsiteSettingsPanelProps> = ({
             <div className="p-3.5 rounded-lg border border-slate-200 dark:border-[#242B3A] bg-slate-50/70 dark:bg-[#0D1017] space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
-                  <Compass className="w-3.5 h-3.5 text-[#EA4B2B]" />
+                  <Compass className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
                   Home Page Company Mission (One Sentence)
                 </span>
                 <label className="inline-flex items-center gap-1.5 text-[11px] font-medium cursor-pointer text-slate-600 dark:text-slate-300">
@@ -275,7 +275,7 @@ export const WebsiteSettingsPanel: React.FC<WebsiteSettingsPanelProps> = ({
                     type="checkbox"
                     checked={draft.showCompanyMission}
                     onChange={(e) => setDraft((p) => ({ ...p, showCompanyMission: e.target.checked }))}
-                    className="w-3.5 h-3.5 accent-[#EA4B2B]"
+                    className="w-3.5 h-3.5 accent-[#2563EB]"
                   />
                   <span>{draft.showCompanyMission ? 'Shown' : 'Hidden'}</span>
                 </label>
@@ -295,7 +295,7 @@ export const WebsiteSettingsPanel: React.FC<WebsiteSettingsPanelProps> = ({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
-                    <ImageIcon className="w-3.5 h-3.5 text-[#EA4B2B]" />
+                    <ImageIcon className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
                     Brand Logo (Light & Dark Mode)
                   </span>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
@@ -312,7 +312,7 @@ export const WebsiteSettingsPanel: React.FC<WebsiteSettingsPanelProps> = ({
                     type="checkbox"
                     checked={draft.showLogo}
                     onChange={(e) => setDraft((p) => ({ ...p, showLogo: e.target.checked }))}
-                    className="w-3.5 h-3.5 accent-[#EA4B2B]"
+                    className="w-3.5 h-3.5 accent-[#2563EB]"
                   />
                   <span>{draft.showLogo ? 'Shown' : 'Hidden'}</span>
                 </label>
@@ -353,7 +353,7 @@ export const WebsiteSettingsPanel: React.FC<WebsiteSettingsPanelProps> = ({
                       }}
                       className={`rounded-xl border p-3 space-y-2.5 transition-colors ${
                         isDragging
-                          ? 'border-[#EA4B2B] bg-[#EA4B2B]/5'
+                          ? 'border-[#2563EB] bg-[#2563EB]/5'
                           : 'border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821]'
                       }`}
                     >
@@ -388,8 +388,8 @@ export const WebsiteSettingsPanel: React.FC<WebsiteSettingsPanelProps> = ({
                       <label
                         className={`flex flex-col items-center justify-center h-20 rounded-lg border border-dashed px-3 transition-colors cursor-pointer ${
                           variant.isDarkPreview
-                            ? 'bg-[#0D1017] border-[#2C3548] hover:border-[#EA4B2B] text-slate-400'
-                            : 'bg-white border-slate-300 hover:border-[#EA4B2B] text-slate-500'
+                            ? 'bg-[#0D1017] border-[#2C3548] hover:border-[#2563EB] text-slate-400'
+                            : 'bg-white border-slate-300 hover:border-[#2563EB] text-slate-500'
                         }`}
                       >
                         {effectivePreview ? (
@@ -430,7 +430,7 @@ export const WebsiteSettingsPanel: React.FC<WebsiteSettingsPanelProps> = ({
                           placeholder="https://... or upload logo"
                           className="flex-1 min-w-0 px-2.5 py-1.5 text-[11px] rounded-md bg-slate-50 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D]"
                         />
-                        <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-[#262D3D] bg-slate-50 dark:bg-[#0D1017] text-[11px] font-medium hover:border-[#EA4B2B] cursor-pointer shrink-0">
+                        <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-[#262D3D] bg-slate-50 dark:bg-[#0D1017] text-[11px] font-medium hover:border-[#2563EB] cursor-pointer shrink-0">
                           <Upload className="w-3 h-3" />
                           <span>Upload</span>
                           <input
@@ -479,7 +479,7 @@ export const WebsiteSettingsPanel: React.FC<WebsiteSettingsPanelProps> = ({
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
-                    <ImageIcon className="w-3.5 h-3.5 text-[#EA4B2B]" />
+                    <ImageIcon className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
                     {media.label}
                   </span>
                   <label className="inline-flex items-center gap-1.5 text-[11px] font-medium cursor-pointer text-slate-600 dark:text-slate-300">
@@ -492,7 +492,7 @@ export const WebsiteSettingsPanel: React.FC<WebsiteSettingsPanelProps> = ({
                       type="checkbox"
                       checked={draft[media.showKey]}
                       onChange={(e) => setDraft((p) => ({ ...p, [media.showKey]: e.target.checked }))}
-                      className="w-3.5 h-3.5 accent-[#EA4B2B]"
+                      className="w-3.5 h-3.5 accent-[#2563EB]"
                     />
                     <span>{draft[media.showKey] ? 'Shown' : 'Hidden'}</span>
                   </label>
@@ -513,7 +513,7 @@ export const WebsiteSettingsPanel: React.FC<WebsiteSettingsPanelProps> = ({
                     placeholder={media.placeholder}
                     className="flex-1 px-2.5 py-1.5 text-xs rounded-md bg-white dark:bg-[#141821] border border-slate-200 dark:border-[#262D3D]"
                   />
-                  <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] text-[11px] font-medium hover:border-[#EA4B2B] cursor-pointer shrink-0">
+                  <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] text-[11px] font-medium hover:border-[#2563EB] cursor-pointer shrink-0">
                     <Upload className="w-3 h-3" />
                     <span>Upload</span>
                     <input
@@ -547,7 +547,7 @@ export const WebsiteSettingsPanel: React.FC<WebsiteSettingsPanelProps> = ({
                     type="checkbox"
                     checked={draft.showContactInfo}
                     onChange={(e) => setDraft((p) => ({ ...p, showContactInfo: e.target.checked }))}
-                    className="w-3.5 h-3.5 accent-[#EA4B2B]"
+                    className="w-3.5 h-3.5 accent-[#2563EB]"
                   />
                   <span>Show Contact Info on Website</span>
                 </label>
@@ -608,7 +608,7 @@ export const WebsiteSettingsPanel: React.FC<WebsiteSettingsPanelProps> = ({
           <div className="p-5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] space-y-4">
             <div className="flex items-center justify-between gap-3 border-b border-slate-100 dark:border-[#202636] pb-3">
               <div className="flex items-center gap-2 text-sm font-semibold">
-                <Building2 className="w-4 h-4 text-[#EA4B2B]" />
+                <Building2 className="w-4 h-4 text-[#2563EB] dark:text-[#60A5FA]" />
                 <span>About Page Content (Admin Editable)</span>
               </div>
               <label className="inline-flex items-center gap-1.5 text-[11px] font-medium cursor-pointer text-slate-600 dark:text-slate-300">
@@ -621,7 +621,7 @@ export const WebsiteSettingsPanel: React.FC<WebsiteSettingsPanelProps> = ({
                   type="checkbox"
                   checked={draft.showAboutPage}
                   onChange={(e) => setDraft((p) => ({ ...p, showAboutPage: e.target.checked }))}
-                  className="w-3.5 h-3.5 accent-[#EA4B2B]"
+                  className="w-3.5 h-3.5 accent-[#2563EB]"
                 />
                 <span>{draft.showAboutPage ? 'Page Visible' : 'Page Hidden'}</span>
               </label>
@@ -713,7 +713,7 @@ export const WebsiteSettingsPanel: React.FC<WebsiteSettingsPanelProps> = ({
               <div className="p-3.5 rounded-lg border border-slate-200 dark:border-[#242B3A] bg-slate-50/70 dark:bg-[#0D1017] space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200">
-                    <ImageIcon className="w-3.5 h-3.5 text-[#EA4B2B]" />
+                    <ImageIcon className="w-3.5 h-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
                     About Page Feature Image
                   </span>
                   <label className="inline-flex items-center gap-1.5 text-[11px] font-medium cursor-pointer text-slate-600 dark:text-slate-300">
@@ -721,7 +721,7 @@ export const WebsiteSettingsPanel: React.FC<WebsiteSettingsPanelProps> = ({
                       type="checkbox"
                       checked={draft.showAboutImage}
                       onChange={(e) => setDraft((p) => ({ ...p, showAboutImage: e.target.checked }))}
-                      className="w-3.5 h-3.5 accent-[#EA4B2B]"
+                      className="w-3.5 h-3.5 accent-[#2563EB]"
                     />
                     <span>{draft.showAboutImage ? 'Shown' : 'Hidden'}</span>
                   </label>
@@ -741,7 +741,7 @@ export const WebsiteSettingsPanel: React.FC<WebsiteSettingsPanelProps> = ({
                     placeholder="/src/assets/images/... or https://..."
                     className="flex-1 px-2.5 py-1.5 text-xs rounded-md bg-white dark:bg-[#141821] border border-slate-200 dark:border-[#262D3D]"
                   />
-                  <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] text-[11px] font-medium hover:border-[#EA4B2B] cursor-pointer shrink-0">
+                  <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] text-[11px] font-medium hover:border-[#2563EB] cursor-pointer shrink-0">
                     <Upload className="w-3 h-3" />
                     <span>Upload</span>
                     <input
@@ -764,7 +764,7 @@ export const WebsiteSettingsPanel: React.FC<WebsiteSettingsPanelProps> = ({
                     <button
                       type="button"
                       onClick={addHighlight}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-[#262D3D] text-[11px] font-medium hover:border-[#EA4B2B] hover:text-[#EA4B2B] cursor-pointer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 dark:border-[#262D3D] text-[11px] font-medium hover:border-[#2563EB] hover:text-[#2563EB] dark:hover:text-[#60A5FA] cursor-pointer"
                     >
                       <Plus className="w-3 h-3" />
                       <span>Add Pillar</span>
@@ -825,7 +825,7 @@ export const WebsiteSettingsPanel: React.FC<WebsiteSettingsPanelProps> = ({
                   type="checkbox"
                   checked={draft.showSeoMeta}
                   onChange={(e) => setDraft((p) => ({ ...p, showSeoMeta: e.target.checked }))}
-                  className="w-3.5 h-3.5 accent-[#EA4B2B]"
+                  className="w-3.5 h-3.5 accent-[#2563EB]"
                 />
                 <span>{draft.showSeoMeta ? 'Active' : 'Hidden'}</span>
               </label>
@@ -910,7 +910,7 @@ export const WebsiteSettingsPanel: React.FC<WebsiteSettingsPanelProps> = ({
                   type="checkbox"
                   checked={draft[key]}
                   onChange={(e) => setDraft((p) => ({ ...p, [key]: e.target.checked }))}
-                  className="w-4 h-4 accent-[#EA4B2B] cursor-pointer"
+                  className="w-4 h-4 accent-[#2563EB] cursor-pointer"
                 />
               </label>
             ))}
@@ -919,7 +919,7 @@ export const WebsiteSettingsPanel: React.FC<WebsiteSettingsPanelProps> = ({
               <button
                 type="submit"
                 disabled={busy}
-                className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold text-white bg-[#EA4B2B] hover:bg-[#D43F21] disabled:opacity-50 cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-50 cursor-pointer"
               >
                 {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
                 <span>Publish Website Changes</span>

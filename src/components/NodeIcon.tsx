@@ -49,9 +49,9 @@ export function getCategoryAccent(category: NodeCategory): {
   switch (category) {
     case 'trigger':
       return {
-        bg: 'bg-[#EA4B2B]/12 dark:bg-[#EA4B2B]/18',
-        text: 'text-[#EA4B2B]',
-        border: 'border-[#EA4B2B]/30',
+        bg: 'bg-[#2563EB]/12 dark:bg-[#3B82F6]/18',
+        text: 'text-[#2563EB] dark:text-[#60A5FA]',
+        border: 'border-[#2563EB]/30 dark:border-[#3B82F6]/35',
       };
     case 'ai':
       return {
@@ -166,6 +166,65 @@ export const NodeIcon: React.FC<{
       return <FileSpreadsheet className={className} />;
     case 'shopify':
       return <ShoppingBag className={className} />;
+    case 'bluesky':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className}>
+          <path d="M12 10.5C10.1 6.7 5.5 3.6 3.5 5.1c-1.8 1.3-.9 6.6.4 8.4 1.3 1.8 4.4 2.1 6.5 1.1-2.5.9-4.5 3.1-2.6 5.1 1.7 1.7 3.8-.3 4.2-2.7.4 2.4 2.5 4.4 4.2 2.7 1.9-2-.1-4.2-2.6-5.1 2.1 1 5.2.7 6.5-1.1 1.3-1.8 2.2-7.1.4-8.4-2-1.5-6.6 1.6-8.5 5.4Z" />
+        </svg>
+      );
+    case 'youtube':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className}>
+          <rect x="2.5" y="5.5" width="19" height="13" rx="3.5" />
+          <polygon points="10,9.5 15.5,12 10,14.5" fill="currentColor" stroke="none" />
+        </svg>
+      );
+    case 'instagram':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className}>
+          <rect x="3" y="3" width="18" height="18" rx="5" />
+          <circle cx="12" cy="12" r="4" />
+          <circle cx="17.2" cy="6.8" r="1" fill="currentColor" stroke="none" />
+        </svg>
+      );
+    case 'facebook':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className}>
+          <rect x="3" y="3" width="18" height="18" rx="4" />
+          <path d="M15 8h-1.8A2.2 2.2 0 0 0 11 10.2V21" />
+          <path d="M9 13.5h5.5" />
+        </svg>
+      );
+    case 'threads':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className}>
+          <path d="M19 12a7 7 0 1 0-2.6 5.4" />
+          <path d="M15.5 12c0-2.3-1.4-3.7-3.4-3.7-1.9 0-3.3 1.3-3.3 3.2 0 1.8 1.3 3 3.1 3 1.6 0 2.7-.9 3.1-2.5.4-1.7.2-4-1.3-5.2" />
+        </svg>
+      );
+    case 'tiktok':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className}>
+          <path d="M14 4v10.5a3.5 3.5 0 1 1-3.5-3.5c.4 0 .8.06 1.15.18" />
+          <path d="M14 4c.8 2.4 2.7 4 5 4.3" />
+        </svg>
+      );
+    case 'linkedin':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className}>
+          <rect x="3" y="3" width="18" height="18" rx="3.5" />
+          <path d="M8 10.5V16" />
+          <circle cx="8" cy="7.5" r="0.9" fill="currentColor" stroke="none" />
+          <path d="M11.5 16v-3.2a2.3 2.3 0 0 1 4.5 0V16" />
+        </svg>
+      );
+    case 'x_twitter':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" className={className}>
+          <path d="M4 4l16 16" />
+          <path d="M20 4L4 20" />
+        </svg>
+      );
     case 'http_request':
       return <Globe className={className} />;
     case 'slack_webhook':

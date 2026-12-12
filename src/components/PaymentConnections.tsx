@@ -6,7 +6,7 @@ import { AdminDialog } from './AdminDialog';
 
 type CredentialStatus = Record<PaymentMode, Record<string, boolean>>;
 const inputClass = 'block w-full rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs font-normal dark:border-[#262D3D] dark:bg-[#0D1017]';
-const actionClass = 'rounded-lg bg-[#EA4B2B] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50';
+const actionClass = 'rounded-lg bg-[#2563EB] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50';
 const mutedClass = 'text-xs text-slate-500 dark:text-slate-400';
 
 export function PaymentCredentialsDialog({ token, gateway, initialMode, onClose, onSaved }: {

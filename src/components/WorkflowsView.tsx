@@ -100,7 +100,10 @@ export const WorkflowsView: React.FC<WorkflowsViewProps> = ({
         {/* Header Row */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-100">
+            <div className="font-mono text-[11px] font-semibold uppercase tracking-wider text-[#2563EB] dark:text-[#60A5FA]">
+              Studio Directory
+            </div>
+            <h1 className="mt-0.5 text-2xl font-bold font-display tracking-tight text-slate-950 dark:text-slate-100">
               Workflows
             </h1>
             <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
@@ -117,14 +120,14 @@ export const WorkflowsView: React.FC<WorkflowsViewProps> = ({
             />
             <button
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-slate-200 dark:border-[#283042] bg-white dark:bg-[#141821] text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-600 transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium border border-slate-200 dark:border-[#222836] bg-white dark:bg-[#101318] text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-slate-600 transition-colors cursor-pointer whitespace-nowrap"
             >
               <Upload className="w-3.5 h-3.5" />
               Import JSON
             </button>
             <button
               onClick={onCreateBlankWorkflow}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold text-white bg-[#EA4B2B] hover:bg-[#D43F21] transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] transition-colors cursor-pointer whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
               New Workflow
@@ -147,7 +150,7 @@ export const WorkflowsView: React.FC<WorkflowsViewProps> = ({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Filter workflows..."
-              className="w-full pl-9 pr-3 py-2 text-xs bg-white dark:bg-[#141821] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[#EA4B2B]"
+              className="w-full pl-9 pr-3 py-2 text-xs bg-white dark:bg-[#101318] border border-slate-200 dark:border-[#222836] rounded-lg text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[#2563EB]"
             />
           </div>
 
@@ -155,7 +158,7 @@ export const WorkflowsView: React.FC<WorkflowsViewProps> = ({
             <select
               value={flowTypeFilter}
               onChange={(e) => setFlowTypeFilter(e.target.value as 'all' | WorkflowFlowType)}
-              className="px-3 py-1.5 text-xs bg-white dark:bg-[#141821] border border-slate-200 dark:border-[#262D3D] rounded-lg text-slate-700 dark:text-slate-200 focus:outline-none focus:border-[#EA4B2B]"
+              className="px-3 py-1.5 text-xs bg-white dark:bg-[#101318] border border-slate-200 dark:border-[#222836] rounded-lg text-slate-700 dark:text-slate-200 focus:outline-none focus:border-[#2563EB]"
             >
               <option value="all">All Flow Types</option>
               {FLOW_TYPE_OPTIONS.map((ft) => (
@@ -200,25 +203,25 @@ export const WorkflowsView: React.FC<WorkflowsViewProps> = ({
             </p>
           </div>
         ) : (
-          <div className="border border-slate-200 dark:border-[#262D3D] rounded-xl bg-white dark:bg-[#141821] divide-y divide-slate-200 dark:divide-[#262D3D] overflow-hidden">
+          <div className="border border-slate-200 dark:border-[#1D222E] rounded-xl bg-white dark:bg-[#101318] divide-y divide-slate-200 dark:divide-[#1D222E] overflow-hidden">
             {filtered.map((wf) => {
               const nodeCount = wf.nodes.filter((n) => n.type !== 'sticky_note').length;
               const isCurrent = wf.id === activeWorkflowId;
               return (
                 <div
                   key={wf.id}
-                  className="px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-slate-50/70 dark:hover:bg-[#181D29] transition-colors"
+                  className="px-5 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:bg-slate-50/80 dark:hover:bg-[#161A22] transition-colors"
                 >
                   <div
                     onClick={() => onOpenWorkflow(wf.id)}
                     className="min-w-0 flex-1 cursor-pointer"
                   >
                     <div className="flex items-center gap-2.5">
-                      <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 hover:text-[#EA4B2B] transition-colors truncate">
+                      <h3 className="text-sm font-semibold font-display text-slate-900 dark:text-slate-100 hover:text-[#2563EB] dark:hover:text-[#60A5FA] transition-colors truncate">
                         {wf.name}
                       </h3>
                       {isCurrent && (
-                        <span className="text-[11px] font-medium text-[#EA4B2B] shrink-0">
+                        <span className="text-[11px] font-medium font-mono text-[#2563EB] dark:text-[#60A5FA] shrink-0">
                           · Open in editor
                         </span>
                       )}
@@ -260,7 +263,7 @@ export const WorkflowsView: React.FC<WorkflowsViewProps> = ({
 
                     <button
                       onClick={() => onOpenWorkflow(wf.id)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-[#283042] text-slate-700 dark:text-slate-200 hover:border-[#EA4B2B] hover:text-[#EA4B2B] transition-colors cursor-pointer whitespace-nowrap"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 dark:border-[#222836] text-slate-700 dark:text-slate-200 hover:border-[#2563EB] hover:text-[#2563EB] dark:hover:text-[#60A5FA] transition-colors cursor-pointer whitespace-nowrap"
                     >
                       <FolderOpen className="w-3.5 h-3.5" />
                       Open
@@ -309,13 +312,13 @@ export const WorkflowsView: React.FC<WorkflowsViewProps> = ({
             {WORKFLOW_TEMPLATES.map((tpl) => (
               <div
                 key={tpl.id}
-                className="p-5 rounded-xl border border-slate-200 dark:border-[#262D3D] bg-white dark:bg-[#141821] flex flex-col justify-between gap-4"
+                className="p-5 rounded-xl border border-slate-200 dark:border-[#1D222E] bg-white dark:bg-[#101318] flex flex-col justify-between gap-4"
               >
                 <div>
-                  <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                  <div className="text-[11px] font-mono font-medium text-slate-500 dark:text-slate-400 tabular-nums">
                     {tpl.category} · {tpl.nodeCount} nodes
                   </div>
-                  <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 mt-1">
+                  <h3 className="text-sm font-semibold font-display text-slate-900 dark:text-slate-100 mt-1">
                     {tpl.name}
                   </h3>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-1.5 leading-relaxed">
@@ -324,7 +327,7 @@ export const WorkflowsView: React.FC<WorkflowsViewProps> = ({
                 </div>
                 <button
                   onClick={() => onCloneTemplate(tpl)}
-                  className="w-full py-2 px-3 rounded-lg text-xs font-semibold border border-slate-200 dark:border-[#283042] text-slate-800 dark:text-slate-100 hover:border-[#EA4B2B] hover:text-[#EA4B2B] transition-colors cursor-pointer"
+                  className="w-full py-2 px-3 rounded-lg text-xs font-semibold border border-slate-200 dark:border-[#222836] text-slate-800 dark:text-slate-100 hover:border-[#2563EB] hover:text-[#2563EB] dark:hover:text-[#60A5FA] transition-colors cursor-pointer"
                 >
                   Use Template
                 </button>

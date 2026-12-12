@@ -323,6 +323,94 @@ const CUSTOM_DOCS: Partial<Record<NodeTypeId, NodeDocumentation>> = {
     constraints: ['Avoid circular loops where Workflow A invokes itself directly or indirectly.'],
     expressions: ['{{ $json }}'],
   },
+  bluesky: {
+    title: 'Bluesky (AT Protocol) Guide',
+    overview: 'Publishes posts, fetches profiles, and reads author feeds directly via Bluesky AT Protocol HTTP endpoints (free, instant setup with App Password).',
+    steps: [
+      'Create a Bluesky credential (Basic Auth) using your Bluesky handle as Username and a Bluesky App Password as Secret Value, or supply a Bearer accessJwt.',
+      'Choose an action: Create Post, Get Profile, or Get Author Feed.',
+      'Compose post text with {{ $json.* }} expressions and optional link preview URL.',
+    ],
+    credentialsNote: 'Use Bluesky Basic Auth (handle + App Password) or a Bearer accessJwt.',
+    expressions: ['{{ $json.text }}', '{{ $json.url }}'],
+  },
+  youtube: {
+    title: 'YouTube Data API v3 Guide',
+    overview: 'Queries channels, searches public videos, posts comments, or updates video metadata using official YouTube Data API v3 endpoints.',
+    steps: [
+      'Create a YouTube credential in Google Cloud with an OAuth 2.0 Bearer token (or API Key Header X-Goog-Api-Key for read-only search/channel actions).',
+      'Select List Channel, Search Videos, Post Comment, or Update Video.',
+      'Provide Channel ID, Video ID, or Search Query as needed.',
+    ],
+    credentialsNote: 'Requires a Google Cloud Project OAuth Bearer token for writes (comments/updates) or API key for public reads.',
+    expressions: ['{{ $json.title }}', '{{ $json.videoId }}', '{{ $json.comment }}'],
+  },
+  instagram: {
+    title: 'Instagram Graph API Guide',
+    overview: 'Publishes images or Reels via Meta 2-step media container publishing, lists media posts, and reads Business/Creator account stats.',
+    steps: [
+      'Connect a Meta Graph API Bearer Token with instagram_basic and instagram_content_publish permissions.',
+      'Enter your Instagram Graph User ID (IG Business/Creator ID).',
+      'For Publish Media, supply a publicly reachable image or video URL plus caption.',
+    ],
+    credentialsNote: 'Requires a Meta App Review / Business or Creator Instagram Graph API token.',
+    expressions: ['{{ $json.mediaUrl }}', '{{ $json.caption }}'],
+  },
+  facebook: {
+    title: 'Facebook Pages API Guide',
+    overview: 'Posts status updates, link shares, or photos to a Facebook Page and fetches recent Page posts via Graph API v21.0.',
+    steps: [
+      'Save a Facebook Page Access Token (Bearer) with pages_manage_posts and pages_read_engagement scopes.',
+      'Enter the numeric Facebook Page ID.',
+      'Choose Create Post, Post Photo by URL, or List Posts.',
+    ],
+    credentialsNote: 'Requires a Page Access Token from Meta Graph API.',
+    expressions: ['{{ $json.message }}', '{{ $json.linkUrl }}'],
+  },
+  threads: {
+    title: 'Threads API Guide',
+    overview: 'Creates text or image posts using the official 2-step Threads publishing flow and retrieves recent profile threads.',
+    steps: [
+      'Save a Meta Threads OAuth 2.0 Bearer Token with threads_basic and threads_content_publish scopes.',
+      'Use "me" or a specific numeric Threads User ID.',
+      'Pick Create Post (Text or Image), List Posts, or Get Profile.',
+    ],
+    credentialsNote: 'Requires a public Threads profile and Meta Threads API access token.',
+    expressions: ['{{ $json.text }}', '{{ $json.imageUrl }}'],
+  },
+  tiktok: {
+    title: 'TikTok Content Posting API Guide',
+    overview: 'Publishes videos from a verified public URL (PULL_FROM_URL), checks publish status, or reads creator info via TikTok Open API v2.',
+    steps: [
+      'Save a TikTok OAuth 2.0 Bearer Token with user.info.basic and video.publish scopes.',
+      'For Publish Video by URL, enter a verified HTTPS video URL, title, and privacy level.',
+      'Note: Unaudited developer apps can post with SELF_ONLY privacy until TikTok app review completes.',
+    ],
+    credentialsNote: 'Requires a TikTok Developer App OAuth 2.0 access token.',
+    expressions: ['{{ $json.videoUrl }}', '{{ $json.title }}'],
+  },
+  linkedin: {
+    title: 'LinkedIn REST API Guide',
+    overview: 'Publishes posts to personal profiles or company pages and reads authenticated user profile info via LinkedIn REST API.',
+    steps: [
+      'Save a LinkedIn OAuth 2.0 Bearer Token with w_member_social (or w_organization_social) and openid/profile scopes.',
+      'Specify Author URN (e.g. urn:li:person:12345 or urn:li:organization:67890).',
+      'Compose post commentary and optional article URL.',
+    ],
+    credentialsNote: 'Requires a LinkedIn Developer App Bearer token with Share on LinkedIn product approval.',
+    expressions: ['{{ $json.text }}', '{{ $json.url }}'],
+  },
+  x_twitter: {
+    title: 'X (Twitter) API v2 Guide',
+    overview: 'Publishes posts, runs recent search queries, and reads authenticated account details via X API v2.',
+    steps: [
+      'Save an X API v2 OAuth 2.0 User Access Token (tweet.read, tweet.write, users.read) as a Bearer credential.',
+      'Choose Create Post, Search Recent Posts, or Get Authenticated User.',
+      'Respect X API tier limits (pay-per-use / paid tiers apply).',
+    ],
+    credentialsNote: 'Requires an X Developer Account API v2 Bearer/OAuth 2.0 token.',
+    expressions: ['{{ $json.text }}', '{{ $json.query }}'],
+  },
 };
 
 export function getNodeDocumentation(type: NodeTypeId): NodeDocumentation {

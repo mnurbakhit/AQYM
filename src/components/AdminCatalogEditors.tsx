@@ -10,7 +10,7 @@ import type { PlanLimits, SupportTier, UsagePlanDefinition, WorkspaceLanguage } 
 import { STATIC_TRANSLATIONS } from '../i18n/translations';
 
 const fieldClass = 'w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-[#262D3D] dark:bg-[#0D1017]';
-const buttonClass = 'rounded-lg bg-[#EA4B2B] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50 cursor-pointer';
+const buttonClass = 'rounded-lg bg-[#2563EB] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50 cursor-pointer';
 const panelClass = 'space-y-4 rounded-xl border border-slate-200 bg-white p-5 text-sm dark:border-[#262D3D] dark:bg-[#141821]';
 const limitFields: { key: keyof PlanLimits; label: string; minimum?: number }[] = [
   { key: 'maxWorkflows', label: 'Maximum workflows' },
@@ -115,13 +115,13 @@ export function UsagePlanEditor({ plans, busy, error, onSave, onRemove }: {
           <h2 className="text-base font-semibold">Plan catalog</h2>
           {rate && (
             <p className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-              <ArrowLeftRight className="h-3.5 w-3.5 text-[#EA4B2B]" />
+              <ArrowLeftRight className="h-3.5 w-3.5 text-[#2563EB] dark:text-[#60A5FA]" />
               <span>Auto FX: 1 USD = {rate.mntPerUsd.toLocaleString()} MNT ({rate.source || 'Live'} · {rate.date})</span>
               <button
                 type="button"
                 onClick={() => void fetchRate()}
                 disabled={rateRefreshing}
-                className="inline-flex items-center gap-1 text-[#EA4B2B] hover:underline disabled:opacity-50 cursor-pointer"
+                className="inline-flex items-center gap-1 text-[#2563EB] dark:text-[#60A5FA] hover:underline disabled:opacity-50 cursor-pointer"
                 title="Refresh live rate now"
               >
                 <RefreshCw className={`h-3 w-3 ${rateRefreshing ? 'animate-spin' : ''}`} />
@@ -200,7 +200,7 @@ export function UsagePlanEditor({ plans, busy, error, onSave, onRemove }: {
                   <span>{rateError || (rate
                     ? `Live FX (${rate.source || 'MongolBank'} · ${rate.date}): 1 USD = ${rate.mntPerUsd.toLocaleString()} MNT · Bidirectional auto-sync active`
                     : 'Syncing USD ⇄ MNT exchange rate…')}</span>
-                  <button type="button" onClick={() => void fetchRate()} className="text-[#EA4B2B] font-semibold hover:underline cursor-pointer shrink-0">Sync</button>
+                  <button type="button" onClick={() => void fetchRate()} className="text-[#2563EB] dark:text-[#60A5FA] font-semibold hover:underline cursor-pointer shrink-0">Sync</button>
                 </p>
                 <label>Ticket support
                   <select className={fieldClass} value={draft.supportTier ?? 'standard'} onChange={(event) => setDraft({ ...draft, supportTier: event.target.value as SupportTier })}>
@@ -326,7 +326,7 @@ export function WorkspaceLanguageEditor({ languages, busy, onSave, onRemove, onT
           <div key={language.code} className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span>{language.nativeName} · {language.code}</span>
             <div className="flex gap-3">
-              <button type="button" disabled={generating} className="text-[#EA4B2B]" onClick={() => {
+              <button type="button" disabled={generating} className="text-[#2563EB] dark:text-[#60A5FA]" onClick={() => {
                 setEditingCode(language.code);
                 setDraft({ ...language, dictionary: JSON.stringify(language.translations ?? STATIC_TRANSLATIONS[language.code] ?? {}, null, 2) });
               }}>Edit {language.nativeName}</button>

@@ -74,7 +74,7 @@ export const NodePaletteDialog: React.FC<NodePaletteDialogProps> = ({
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search nodes"
-            className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-100 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-md text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[#EA4B2B]"
+            className="w-full pl-8 pr-3 py-1.5 text-xs bg-slate-100 dark:bg-[#0D1017] border border-slate-200 dark:border-[#262D3D] rounded-md text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:border-[#2563EB]"
           />
         </div>
 
@@ -88,7 +88,7 @@ export const NodePaletteDialog: React.FC<NodePaletteDialogProps> = ({
               onClick={() => setCategory(cat.id)}
               className={`px-2.5 py-1 text-xs font-medium rounded-md whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 category === cat.id
-                  ? 'bg-[#EA4B2B] text-white'
+                  ? 'bg-[#2563EB] text-white'
                   : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
             >
@@ -125,7 +125,7 @@ export const NodePaletteDialog: React.FC<NodePaletteDialogProps> = ({
                 </div>
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 group-hover:text-[#EA4B2B] transition-colors truncate">
+                    <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 group-hover:text-[#2563EB] dark:group-hover:text-[#60A5FA] transition-colors truncate">
                       {item.name}
                     </span>
                     <span className="text-[11px] text-slate-400 dark:text-slate-500 capitalize shrink-0">

@@ -294,7 +294,7 @@ export const AiErrorFixModal: React.FC<AiErrorFixModalProps> = ({
                           onFocusNode(issue.nodeId!);
                           onClose();
                         }}
-                        className="text-[11px] font-medium text-[#EA4B2B] hover:underline shrink-0 cursor-pointer"
+                        className="text-[11px] font-medium text-[#2563EB] dark:text-[#60A5FA] hover:underline shrink-0 cursor-pointer"
                       >
                         Inspect
                       </button>
@@ -582,7 +582,7 @@ export const AiErrorFixModal: React.FC<AiErrorFixModalProps> = ({
                       onApplyFix(fixResult, { rerunAfter: true });
                       onClose();
                     }}
-                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold text-white bg-[#EA4B2B] hover:bg-[#D43F21] cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-xs font-semibold text-white bg-[#2563EB] hover:bg-[#1D4ED8] cursor-pointer"
                   >
                     <Play className="w-3.5 h-3.5" />
                     Apply & Retest

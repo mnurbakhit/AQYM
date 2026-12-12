@@ -35,11 +35,27 @@ sandbox_start(){
   sandboxns=$(readlink "/proc/$pid/ns/net") || return 1
   [[ "$hostns" != "$sandboxns" ]]
 }
+validate_public_origins(){
+  local file="$1" key value
+  for key in A2U_SITE_ORIGIN APP_URL A2U_PERSONAL_AI_ORIGIN; do
+    value="$(env_value "$key" "$file")" || die "Duplicate origin setting: $key"
+    python3 -c 'import re,sys
+from urllib.parse import urlsplit
+v=sys.argv[1]
+try:
+ p=urlsplit(v)
+ valid=bool(re.fullmatch(r"https://[A-Za-z0-9.-]+(?::[0-9]+)?",v)) and bool(p.hostname) and all(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?",x) for x in p.hostname.split(".")) and (p.port is None or 1<=p.port<=65535)
+except ValueError:
+ valid=False
+sys.exit(0 if valid else 1)' "$value" || die "Invalid or missing HTTPS origin: $key"
+  done
+}
 sandbox_candidate_env(){
   local file="$1" tmp
+  validate_public_origins "$file"
   tmp=$(mktemp "$ROOT/backups/sandbox-env.XXXXXXXX")
-  sed -E '/^(A2U_LOCAL_SANDBOX_ENABLED|A2U_LOCAL_SANDBOX_APPROVED|A2U_LOCAL_SANDBOX_TOKEN|A2U_PERSONAL_AI_ORIGIN)=/d' "$file" > "$tmp"
-  printf '\nA2U_LOCAL_SANDBOX_ENABLED=true\nA2U_LOCAL_SANDBOX_APPROVED=true\nA2U_PERSONAL_AI_ORIGIN=https://a2u.hurd.academy\n' >> "$tmp"
+  sed -E '/^(A2U_LOCAL_SANDBOX_ENABLED|A2U_LOCAL_SANDBOX_APPROVED|A2U_LOCAL_SANDBOX_TOKEN)=/d' "$file" > "$tmp"
+  printf '\nA2U_LOCAL_SANDBOX_ENABLED=true\nA2U_LOCAL_SANDBOX_APPROVED=true\n' >> "$tmp"
   chmod 600 "$tmp"
   mv -f "$tmp" "$file"
 }

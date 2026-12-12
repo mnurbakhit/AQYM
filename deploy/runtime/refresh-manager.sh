@@ -16,6 +16,7 @@ for u in a2u-runtime.service a2u-runtime-check.service a2u-runtime-check.timer; 
   cmp -s "$RUNTIME_DIR/$u" "/etc/systemd/system/$u" || die "Installed unit differs: $u"
 done
 changed=false
+lock_held=false
 backup=
 timer_active=false
 if systemctl is-active --quiet a2u-runtime-check.timer; then timer_active=true; fi
@@ -24,7 +25,7 @@ finish(){
   trap - EXIT
   if [[ "$rc" != 0 && "$changed" == true ]]; then
     # Restore exactly the previous script set, including absent legacy background.sh.
-    if [[ ! -e /proc/$/fd/8 ]]; then lock_runtime; fi
+    if [[ "$lock_held" != true ]]; then lock_runtime; fi
     for f in "${files[@]}"; do
       rm -f -- "$ROOT/runtime-service/$f.new"
       if [[ -f "$backup/$f" ]]; then
@@ -43,6 +44,7 @@ trap finish EXIT
 systemctl stop a2u-runtime-check.timer
 systemctl stop a2u-runtime-check.service
 lock_runtime
+lock_held=true
 backup=$(mktemp -d "$ROOT/backups/manager-v245.XXXXXXXX")
 for f in "${files[@]}"; do
   if [[ -f "$ROOT/runtime-service/$f" ]]; then
@@ -56,5 +58,6 @@ for f in "${files[@]}"; do
 done
 # Release lock before invoking the installed service, which uses its own lock.
 exec 8>&-
+lock_held=false
 systemctl start a2u-runtime-check.service
 echo "Installed manager refreshed; previous scripts: $backup"

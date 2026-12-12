@@ -10,6 +10,7 @@ source_schema="${A2U_TEST_SOURCE_SCHEMA:-6}"
 case "$source_schema" in
   6) base=e49fe5bf3ef09b23233c6d41381bea1ea18f08ea; mode=--approve-additive-v7;;
   7) base=36f57949811121ec92ddf613455eb260496fffc8; mode=--approve-schema-v7-image-only;;
+  production7) base=aa2e6408629b7bf19faabbdc16489a5316afa900; source_schema=7; mode=--approve-schema-v7-image-only;;
   *) exit 2;;
 esac
 [[ ! -e /opt/a2u ]] || { echo "Refusing existing /opt/a2u"; exit 1; }

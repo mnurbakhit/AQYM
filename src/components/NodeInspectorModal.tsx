@@ -40,6 +40,8 @@ import { useWorkspacePayments } from './WorkspacePaymentConnections';
 import { DataPaneViewer } from './DataPaneViewer';
 import { getCategoryAccent, NodeIcon } from './NodeIcon';
 import { fetchJsonSafe } from '../utils/apiClient';
+import {JavaScriptCodeField} from './JavaScriptCodeField';
+import {ExpressionField} from './ExpressionField';
 
 interface NodeInspectorModalProps {
   node: WorkflowNode;
@@ -1691,19 +1693,13 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                       items · $input · $now
                     </span>
                   </div>
-                  <textarea
-                    rows={14}
-                    spellCheck={false}
-                    value={String(params.jsCode || '')}
-                    onChange={(e) => setParam('jsCode', e.target.value)}
-                    className="w-full p-3 text-xs font-mono leading-relaxed bg-[#0D1017] text-slate-100 border border-slate-200 dark:border-[#262D3D] rounded-lg focus:outline-none focus:border-[#EA4B2B]"
-                  />
+                  <JavaScriptCodeField key={node.id} value={String(params.jsCode || '')} onChange={v=>setParam('jsCode',v)} readOnly={isExecuting}/>
                 </div>
               )}
 
               {(node.type === 'if' || node.type === 'filter') && (
                 <div className="space-y-3">
-                  <FieldInput label="Value 1 (Expression)" value={String(params.leftValue || '')} onChange={(v) => setParam('leftValue', v)} mono placeholder="{{ $json.status }}" />
+                  <ExpressionField key={node.id+':leftValue'} label="Value 1 (Expression)" value={String(params.leftValue || '')} onChange={v=>setParam('leftValue',v)} items={inputItems} readOnly={isExecuting}/>
                   <div>
                     <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                       Condition
@@ -1721,14 +1717,14 @@ export const NodeInspectorModal: React.FC<NodeInspectorModalProps> = ({
                     </select>
                   </div>
                   {params.operator !== 'is_empty' && params.operator !== 'not_empty' && (
-                    <FieldInput label="Value 2" value={String(params.rightValue || '')} onChange={(v) => setParam('rightValue', v)} mono />
+                    <ExpressionField key={node.id+':rightValue'} label="Value 2" value={String(params.rightValue || '')} onChange={v=>setParam('rightValue',v)} items={inputItems} readOnly={isExecuting}/>
                   )}
                 </div>
               )}
 
               {node.type === 'switch' && (
                 <div className="space-y-3">
-                  <FieldInput label="Expression to Match" value={String(params.expression || '')} onChange={(v) => setParam('expression', v)} mono />
+                  <ExpressionField key={node.id+':expression'} label="Expression to Match" value={String(params.expression || '')} onChange={v=>setParam('expression',v)} items={inputItems} readOnly={isExecuting}/>
                   <FieldInput label="Case 1 Value" value={String(params.case0Value || '')} onChange={(v) => setParam('case0Value', v)} mono />
                   <FieldInput label="Case 2 Value" value={String(params.case1Value || '')} onChange={(v) => setParam('case1Value', v)} mono />
                 </div>

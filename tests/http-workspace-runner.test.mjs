@@ -77,3 +77,8 @@ assert.equal((await call('/api/workspace/queue?workflowId=a&workflowId=b',denied
 assert.equal((await call('/api/workspace/queue/job_missing/cancel',null,'POST',{})).status,401);
 assert.equal((await call('/api/workspace/queue/job_missing/cancel',denied.token,'POST',{userId:admin.user.id})).status,404);
 console.log('Queue HTTP authentication, filter validation and tenant boundary: PASS');
+
+const stateRuntime=await call('/api/workspace/state',denied.token);
+assert.equal(stateRuntime.status,200);
+assert.deepEqual(stateRuntime.data.backgroundRuntime,{inlineSchedulerEnabled:false,inlineWorkerEnabled:false,externalRuntimeVerified:false});
+console.log('Manual workspace and unverified background runtime distinguished: PASS');

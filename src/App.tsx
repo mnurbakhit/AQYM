@@ -155,6 +155,12 @@ export default function App() {
   }, [supportAdminToken, supportEvents.revision]);
 
   const [platformSettings, setPlatformSettings] = useState<PlatformModuleSettings | null>(null);
+  const [backgroundRuntime,setBackgroundRuntime]=useState<{inlineSchedulerEnabled:boolean;inlineWorkerEnabled:boolean;externalRuntimeVerified:boolean}|null>(null);
+  const backgroundLabel=backgroundRuntime && (!backgroundRuntime.inlineSchedulerEnabled||!backgroundRuntime.inlineWorkerEnabled)
+    ? 'Background not verified' : 'Server runtime unverified';
+  const backgroundHint=backgroundRuntime && (!backgroundRuntime.inlineSchedulerEnabled||!backgroundRuntime.inlineWorkerEnabled)
+    ? 'Published workflow saved. Inline scheduler or worker is disabled; separate server runtime has not been verified. Manual testing is independent.'
+    : 'Published workflow saved. A published flag is not proof that server jobs are running. Check execution history and runtime status.';
   const [codePermission, setCodePermission] = useState<{ allowed: boolean; reason: string }>({ allowed: false, reason: 'JavaScript permission has not been verified.' });
   const [authModalState, setAuthModalState] = useState<{
     open: boolean;
@@ -385,9 +391,11 @@ export default function App() {
           limits?: PlanLimits;
           plan?: string | null;
           codePermission?: { allowed: boolean; reason: string };
+          backgroundRuntime?: {inlineSchedulerEnabled:boolean;inlineWorkerEnabled:boolean;externalRuntimeVerified:boolean};
         };
         if (signal?.aborted || sessionTokenRef.current !== authToken) return;
         if (data.codePermission) setCodePermission(data.codePermission);
+        setBackgroundRuntime(data.backgroundRuntime??null);
         if (data.plan !== undefined) setCurrentUser((user) => user && user.plan !== data.plan ? { ...user, plan: data.plan } : user);
         if (data.limits) setWorkspaceLimits(data.limits);
         if (Array.isArray(data.executions) && data.executions.length > 0) {
@@ -450,6 +458,7 @@ export default function App() {
       logs: WorkflowLogEntry[];
       limits: PlanLimits;
       codePermission?: { allowed: boolean; reason: string };
+          backgroundRuntime?: {inlineSchedulerEnabled:boolean;inlineWorkerEnabled:boolean;externalRuntimeVerified:boolean};
     };
     if (attempt !== authAttemptRef.current || controller.signal.aborted) return;
     let userWorkflows = data.workflows ?? [];
@@ -468,6 +477,7 @@ export default function App() {
     syncBlocked.current = false;
     setWorkspaceLimits(data.limits);
     setCodePermission(data.codePermission ?? { allowed: false, reason: 'JavaScript permission has not been verified.' });
+    setBackgroundRuntime(data.backgroundRuntime??null);
     pendingWorkspaceSync.current = false;
     setWorkflows(userWorkflows);
     setCredentials(data.credentials ?? []);
@@ -548,6 +558,7 @@ export default function App() {
     setAuthToken(null);
     setWorkspaceLimits(undefined);
     setCodePermission({ allowed: false, reason: 'Sign in to verify JavaScript permission.' });
+    setBackgroundRuntime(null);
     setApiSessionToken(null);
     setCurrentUser(null);
     setSection('editor');
@@ -1126,8 +1137,8 @@ export default function App() {
       setRunNotice({
         type: 'success',
         text: authToken
-          ? `Published v${publishedVer} · Running on server`
-          : `Published v${publishedVer} · Sign in to keep running when browser closes`,
+          ? `Published v${publishedVer} · Background runtime not verified`
+          : `Published v${publishedVer} · Sign in to save workflow to server`,
       });
     },
     [workflows, credentials, authToken, pushWorkspaceToServer, userLimits.maxPublishedWorkflows, currentUser]
@@ -1662,17 +1673,13 @@ export default function App() {
                     }}
                     className={`hidden xl:inline-flex items-center gap-1.5 text-[11px] font-medium whitespace-nowrap cursor-pointer ${
                       currentUser
-                        ? 'text-emerald-600 dark:text-emerald-400'
+                        ? 'text-amber-600 dark:text-amber-400'
                         : 'text-amber-600 dark:text-amber-400 hover:underline'
                     }`}
-                    title={
-                      currentUser
-                        ? 'Running on server continuously even when browser closes'
-                        : 'Sign in so this published workflow keeps running on the server after you exit'
-                    }
+                    title={currentUser ? backgroundHint : 'Sign in to save workflow to the server'}
                   >
                     <Server className="w-3 h-3" />
-                    <span>{currentUser ? t('editor.server_live') : 'Sign in for server runs'}</span>
+                    <span>{currentUser ? backgroundLabel : 'Sign in to save workflow'}</span>
                   </button>
                 )}
 
@@ -1826,6 +1833,7 @@ export default function App() {
               <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
                 <div className="relative flex-1 flex min-h-0 overflow-hidden">
                   <WorkflowCanvas
+                    key={(currentUser?.id??'guest')+':'+activeWorkflow.id}
                     workflow={activeWorkflow}
                     selectedNodeId={selectedNodeId}
                     activeRunningNodeId={activeRunningNodeId}
@@ -1894,6 +1902,7 @@ export default function App() {
                   />
 
                   <NodePaletteDialog
+                    key={currentUser?.id??'guest'}
                     isOpen={paletteState.open}
                     onClose={() => setPaletteState({ open: false })}
                     onSelectNode={handleAddNode}

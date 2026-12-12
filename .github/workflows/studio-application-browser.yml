@@ -63,22 +63,36 @@ jobs:
             const page=await browser.newPage({locale:'en-US'});
             const origin='http://127.0.0.1:4174';
             await page.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
-            await page.goto(origin);
-            await page.getByRole('button',{name:/get started/i}).first().click();
+            const errors=[];
+            page.on('pageerror',e=>errors.push(e.name));
+            try {
+              const navigation=await page.goto(origin);
+              assert.equal(navigation.status(),200);
+              await page.getByTestId('home-signin').click();
+              const form=page.locator('form').filter({has:page.getByPlaceholder('you@company.com')});
+              await form.waitFor();
+              const registerTab=page.getByRole('button',{name:/register|sign up|create account/i}).filter({hasNot:page.locator('svg')});
+              await registerTab.first().click();
             await page.getByPlaceholder('Alex Rivera').fill('Browser Fixture');
             await page.getByPlaceholder('you@company.com').fill('browser-fixture@example.invalid');
             await page.getByPlaceholder('Minimum 6 characters').fill('DisposableTest-1234!');
             const registered=page.waitForResponse(r=>r.url().endsWith('/api/auth/register')&&r.request().method()==='POST');
-            await page.locator('form button[type=submit]').click();
+            await form.locator('button[type=submit]').click();
             assert.equal((await registered).status(),201);
-            const workspace=page.getByRole('button',{name:/open app/i}).first();
-            if(await workspace.isVisible()) await workspace.click();
-            await page.getByText('New Workflow',{exact:true}).first().waitFor({timeout:30000});
+            const shell=page.getByTestId('workspace-shell');
+            await shell.waitFor({timeout:30000});
+            const userId=await shell.getAttribute('data-user-id');
+            assert.ok(userId);
             await page.reload();
-            await page.getByText('New Workflow',{exact:true}).first().waitFor({timeout:30000});
+            await shell.waitFor({timeout:30000});
+            assert.equal(await shell.getAttribute('data-user-id'),userId);
             const anonymous=await browser.newContext();
             const denied=await anonymous.request.get(origin+'/api/workspace/state');
             assert.equal(denied.status(),401);
             await anonymous.close();
+            } catch(e) {
+              console.error('Browser diagnostics:',JSON.stringify({path:new URL(page.url()).pathname,pageErrors:errors,homeSignin:await page.getByTestId('home-signin').count(),workspace:await page.getByTestId('workspace-shell').count()}));
+              throw e;
+            }
           } finally {await browser.close();}
           JS

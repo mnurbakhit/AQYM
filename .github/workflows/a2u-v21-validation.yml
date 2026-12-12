@@ -1,7 +1,7 @@
-name: A2U v2.4.5 production stability validation
+name: A2U v2.4.6 execution queue validation
 on:
   push:
-    branches: [feature/a2u-v24-paid-js-runtime, feature/a2u-v241-workflow-execution-fix, feature/a2u-v242-personal-ai, feature/a2u-v243-plan-js-runtime, feature/a2u-v244-secure-sandbox, feature/a2u-v245-production-stability]
+    branches: [feature/a2u-v24-paid-js-runtime, feature/a2u-v241-workflow-execution-fix, feature/a2u-v242-personal-ai, feature/a2u-v243-plan-js-runtime, feature/a2u-v244-secure-sandbox, feature/a2u-v245-production-stability, feature/a2u-v246-execution-queue]
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,7 +18,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: node --experimental-transform-types --test tests/runner-bridge.test.mjs tests/workspace-identity.test.mjs tests/code-policy.test.mjs tests/paid-code-entitlement.test.mjs tests/paid-payment-events.test.mjs tests/invoice-recipe.test.mjs tests/free-recipe-quota.test.mjs tests/personal-ai.test.mjs tests/plan-code-quota.test.mjs
       - run: for f in deploy/scripts/*.sh deploy/runtime/*.sh deploy/local-sandbox/*.sh; do bash -n "$f"; done
-      - run: bash tests/runtime-shell.test.sh
+      - run: bash -n tests/runtime-podman.integration.sh && bash tests/runtime-shell.test.sh
       - run: node --check execution-runner/server.mjs && node --check execution-runner/execute.mjs
   wasm:
     runs-on: ubuntu-latest
@@ -76,6 +76,7 @@ jobs:
       - run: node --experimental-transform-types --test tests/legacy-migration.test.ts
       - run: node --experimental-transform-types --test tests/code-runtime.integration.test.ts
       - run: node --experimental-transform-types --test tests/background-runtime.integration.test.ts
+      - run: node --experimental-transform-types --test tests/queue-management.integration.test.ts
       - run: node --experimental-transform-types --test tests/ai-account-usage.integration.test.ts
       - run: node --experimental-transform-types --test tests/personal-ai-postgres.integration.test.ts
       - run: |

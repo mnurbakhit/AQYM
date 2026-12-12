@@ -2,9 +2,11 @@ import React, { useMemo, useState } from 'react';
 import { AlertCircle, CheckCircle2, Clock, Play, Sparkles, Trash2 } from 'lucide-react';
 import { ExecutionRecord } from '../types/workflow';
 import { DataPaneViewer } from './DataPaneViewer';
+import {ExecutionQueuePanel} from './ExecutionQueuePanel';
 
 interface ExecutionsViewProps {
   executions: ExecutionRecord[];
+  queueToken?:string|null;
   filterWorkflowId?: string;
   onClearExecutions: () => void;
   onRetry?: (workflowId:string,nodeId?:string)=>void;
@@ -15,6 +17,7 @@ interface ExecutionsViewProps {
 
 export const ExecutionsView: React.FC<ExecutionsViewProps> = ({
   executions,
+  queueToken,
   filterWorkflowId,
   onClearExecutions,
   onRetry,retryDisabled,
@@ -73,6 +76,7 @@ export const ExecutionsView: React.FC<ExecutionsViewProps> = ({
         )}
       </div>
 
+      {queueToken&&<ExecutionQueuePanel key={queueToken+':'+(filterWorkflowId??'all')} token={queueToken} workflowId={filterWorkflowId}/>}
       {scoped.length === 0 ? (
         <div className="flex-1 flex items-center justify-center p-8 text-center">
           <div className="max-w-sm">

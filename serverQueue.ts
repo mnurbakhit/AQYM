@@ -136,12 +136,15 @@ export async function claimExecutionJobs(
          FROM a2u_execution_jobs j
          LEFT JOIN running_counts rc ON rc.workspace_user_id = j.workspace_user_id
          WHERE j.status = 'queued' AND j.run_after <= NOW()
+           AND j.attempts < j.max_attempts AND NOT j.side_effect_dispatched
        ),
        candidates AS (
          SELECT j.id
          FROM a2u_execution_jobs j
          JOIN ranked r ON r.id = j.id
          WHERE r.active_cnt + r.ws_rn <= $2
+           AND j.status = 'queued' AND NOT j.side_effect_dispatched
+           AND j.attempts < j.max_attempts
          ORDER BY j.run_after ASC, j.created_at ASC
          LIMIT $1
          FOR UPDATE OF j SKIP LOCKED
@@ -155,7 +158,8 @@ export async function claimExecutionJobs(
            leased_until = NOW() + ($4 * INTERVAL '1 second'),
            updated_at = NOW()
        FROM candidates
-       WHERE target.id = candidates.id
+       WHERE target.id = candidates.id AND target.status = 'queued'
+         AND NOT target.side_effect_dispatched AND target.attempts < target.max_attempts
        RETURNING target.*`,
       [safeLimit, safeMaxWs, workerId, safeLeaseSec]
     );
@@ -330,4 +334,37 @@ export async function getQueueStats(): Promise<{
     failed: counts.failed ?? 0,
     activeSchedules: Number(schedRes.rows[0]?.cnt ?? 0),
   };
+}
+
+/** Tenant queue metadata only; never expose raw payload, worker identity, idempotency key or errors. */
+export async function listWorkspaceQueue(userId:string,workflowId?:string){
+  if(!hasSqlConfig())throw Error('PostgreSQL queue unavailable');
+  await ensureMigrationsApplied();
+  const result=await getPool().query(
+    `SELECT j.id,j.workflow_id,j.mode,j.status,j.attempts,j.max_attempts,j.run_after,j.created_at,j.updated_at,j.completed_at,
+       (j.status='queued' AND NOT j.side_effect_dispatched AND j.attempts=0) AS cancellable,
+       (j.status='failed' AND j.last_error='Cancelled before dispatch by workspace owner.') AS cancelled
+       FROM a2u_execution_jobs j
+       WHERE j.workspace_user_id=$1 AND ($2::text IS NULL OR j.workflow_id=$2)
+       ORDER BY CASE WHEN j.status IN ('queued','running') THEN 0 ELSE 1 END,
+                j.created_at DESC,j.id DESC LIMIT 100`,[userId,workflowId??null]);
+  return result.rows.map(r=>({id:String(r.id),workflowId:String(r.workflow_id),mode:String(r.mode),status:r.cancelled?'cancelled':String(r.status),
+    attempts:Number(r.attempts),maxAttempts:Number(r.max_attempts),runAfter:new Date(r.run_after).toISOString(),
+    createdAt:new Date(r.created_at).toISOString(),updatedAt:new Date(r.updated_at).toISOString(),
+    completedAt:r.completed_at?new Date(r.completed_at).toISOString():null,cancellable:r.cancellable===true}));
+}
+/** Atomic compare-and-set; retains receipt/idempotency tombstone. Never cancels dispatched work. */
+export async function cancelWorkspaceQueuedJob(userId:string,jobId:string):Promise<'cancelled'|'not_found'|'not_cancellable'>{
+  if(!hasSqlConfig())throw Error('PostgreSQL queue unavailable');
+  await ensureMigrationsApplied();
+  const pool=getPool();
+  const result=await pool.query(
+    `UPDATE a2u_execution_jobs SET status='failed',last_error='Cancelled before dispatch by workspace owner.',
+       completed_at=NOW(),updated_at=NOW(),leased_until=NULL,worker_id=NULL
+       WHERE id=$1 AND workspace_user_id=$2 AND status='queued' AND attempts=0 AND NOT side_effect_dispatched
+       RETURNING id`,[jobId,userId]);
+  if(result.rowCount===1)return 'cancelled';
+  const owned=await pool.query("SELECT status,last_error FROM a2u_execution_jobs WHERE id=$1 AND workspace_user_id=$2",[jobId,userId]);
+  if(!owned.rowCount)return 'not_found';
+  return owned.rows[0].status==='failed'&&owned.rows[0].last_error==='Cancelled before dispatch by workspace owner.'?'cancelled':'not_cancellable';
 }

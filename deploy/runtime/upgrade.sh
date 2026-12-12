@@ -82,7 +82,11 @@ finish(){
 }
 trap finish EXIT
 stop_named a2u-app
-A2U_PARENT_LOCK=1 bash "$RUNTIME_DIR/backup-verified.sh" --offline > "$backup/backup.log" 2>&1
+if ! A2U_PARENT_LOCK=1 bash "$RUNTIME_DIR/backup-verified.sh" --offline > "$backup/backup.log" 2>&1; then
+  echo "Backup verification failed; protected log: $backup/backup.log" >&2
+  grep -E '^BACKUP_PHASE [a-z_]+$' "$backup/backup.log" | tail -1 >&2 || true
+  exit 1
+fi
 grep -E "^Verified encrypted snapshot:|^Database restore" "$backup/backup.log"
 if [[ "$mode" == --approve-additive-v7 ]]; then
 {

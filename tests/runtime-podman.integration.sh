@@ -29,6 +29,13 @@ cleanup(){
     # Only readiness, container status and safe phase labels; no inspect/env/compose logs.
     podman ps -a --format '{{.Names}} {{.Status}}' || true
     curl -sS --max-time 3 http://127.0.0.1:3100/api/ready || true
+    for log in /opt/a2u/backups/release-v24.*/backup.log; do
+      [[ -f "$log" ]] || continue
+      grep -E '^BACKUP_PHASE [a-z_]+$|^ERROR: (Sandbox credential file not private|Environment files must be root-only \(600\)|Missing backup password|Restored counts differ|Restore test database not ready|Expected one restored dump)$' "$log" || true
+      for signal in 'permission denied' 'no space left' 'connection refused' 'invalid snapshot' 'wrong password' 'Fatal:' 'ERROR:'; do
+        if grep -qiF "$signal" "$log"; then printf 'Backup log signal: %s\n' "$signal"; fi
+      done
+    done
   fi
   for n in a2u-app a2u-runner a2u-local-sandbox a2u-worker a2u-scheduler a2u-postgres ci-unrelated-sentinel; do podman rm -f "$n" >/dev/null 2>&1 || true;done
   for v in a2u-postgres-data a2u-app-data a2u-app-logs; do podman volume rm "$v" >/dev/null 2>&1 || true;done
@@ -103,13 +110,18 @@ if [[ "$source_schema" == 7 ]]; then
   podman build -f local-sandbox/Containerfile -t localhost/a2u-local-sandbox:ci local-sandbox > "$work/local-build.log" 2>&1
   install -d -m 700 "$ROOT/sandbox-runtime"
   install -d -m 700 -o 1001 -g 1001 "$ROOT/sandbox-runtime/socket"
+  install -m 600 -o 0 -g 0 /dev/null "$ROOT/sandbox-runtime/runner.env"
   printf 'A2U_LOCAL_SANDBOX_TOKEN=%s\n' "$(openssl rand -hex 32)" > "$ROOT/sandbox-runtime/runner.env"
+  [[ "$(stat -c '%a:%u' "$ROOT/sandbox-runtime/runner.env")" == 600:0 ]]
   podman run -d --name a2u-local-sandbox --network none --pid private --ipc private --user 1001:1001 --read-only --read-only-tmpfs=false --cap-drop ALL --security-opt no-new-privileges --pids-limit 16 --cpus 1 --ulimit core=0:0 --tmpfs /tmp:rw,noexec,nosuid,nodev,size=8m --env-file "$ROOT/sandbox-runtime/runner.env" -v "$ROOT/sandbox-runtime/socket:/socket:rw,z" localhost/a2u-local-sandbox:ci >/dev/null
   python3 - "$ROOT/sandbox-runtime/socket/runner.sock" "$ROOT/sandbox-runtime/runner.env" <<'PY'
 import sys,runpy
 sys.argv[2]=open(sys.argv[2]).read().strip().split("=",1)[1]
 runpy.run_path("tests/local-sandbox-smoke.py",run_name="__main__")
 PY
+  # Validate file metadata after Podman/probe, without exposing token.
+  stat -c 'Sandbox fixture after probe: mode=%a uid=%u' "$ROOT/sandbox-runtime/runner.env"
+  [[ "$(stat -c '%a:%u' "$ROOT/sandbox-runtime/runner.env")" == 600:0 ]]
   A2U_ACTIVATE_LOCAL_SANDBOX=1 bash deploy/runtime/upgrade.sh --candidate "$candidate" --apply "$mode"
   [[ "$(env_value A2U_LOCAL_SANDBOX_ENABLED "$ENV_FILE")" == true ]]
   local_sandbox_ready

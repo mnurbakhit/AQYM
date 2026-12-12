@@ -70,3 +70,10 @@ assert.equal(runtime.status,200);assert.equal(typeof runtime.data.sandbox.reason
 assert.equal((await call('/api/ai/personal/check',null,'POST',{})).status,401);
 assert.equal((await call('/api/ai/personal/check',denied.token,'POST',{})).status,401);
 console.log('Runtime overview authorization and personal connection diagnostic: PASS');
+
+assert.equal((await call('/api/workspace/queue',null)).status,401);
+const q=await call('/api/workspace/queue',denied.token);assert.equal(q.status,200);assert.ok(Array.isArray(q.data.jobs));
+assert.equal((await call('/api/workspace/queue?workflowId=a&workflowId=b',denied.token)).status,400);
+assert.equal((await call('/api/workspace/queue/job_missing/cancel',null,'POST',{})).status,401);
+assert.equal((await call('/api/workspace/queue/job_missing/cancel',denied.token,'POST',{userId:admin.user.id})).status,404);
+console.log('Queue HTTP authentication, filter validation and tenant boundary: PASS');
